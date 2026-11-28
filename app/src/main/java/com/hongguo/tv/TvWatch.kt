@@ -149,7 +149,20 @@ private fun WatchPlayer(state: HongguoUiState, model: HongguoViewModel, account:
         if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) model.onPlayerForeground(true)
         onDispose { lifecycle.removeObserver(listener); model.onPlayerForeground(false) }
     }
-    val playback = rememberVideoPlayback(state.video, state.resumePositionMs, model, playbackSpeed = state.playbackSpeed)
+    val playback = rememberVideoPlayback(
+        video = state.video,
+        initialPositionMs = state.resumePositionMs,
+        model = model,
+        playbackSpeed = state.playbackSpeed,
+        queuedNextVideo = state.queuedNextVideo,
+        autoPlayNext = state.autoPlayNext,
+    )
+    val loadingAllowed = rememberEpisodeLoadingAllowed(
+        episodeId = episode.id,
+        firstFrameRendered = state.firstFrameRendered && state.video?.episodeId == episode.id,
+        playbackFailed = state.playbackError != null,
+        pageSettled = true,
+    )
     var chrome by rememberSaveable { mutableStateOf(true) }
     var panel by rememberSaveable { mutableStateOf("") }
     var activity by remember { mutableIntStateOf(0) }
@@ -199,14 +212,14 @@ private fun WatchPlayer(state: HongguoUiState, model: HongguoViewModel, account:
             else -> if (event.repeatCount == 0) toggle()
         }; true
     }.testTag("tv_player")) {
-        VideoSurface(playback, Modifier.fillMaxSize())
+        VideoSurface(playback, Modifier.fillMaxSize(), keepContentOnReset = true)
         if (state.danmaku.enabled && state.firstFrameRendered && playback.durationMs > 0 && playback.player != null) {
             val band = maxHeight * DanmakuPrefs.coverageFraction(state.danmaku.coverage)
             DanmakuOverlay(detail.id, episode.id, playback.durationMs, playback.player, state.danmaku,
                 bandHeightPx = with(LocalDensity.current) { band.toPx() }, modifier = Modifier.fillMaxWidth().height(band))
         }
         if (!chrome) Box(Modifier.fillMaxSize().focusRequester(picture).focusable())
-        if (state.preparing || playback.isBuffering) CircularProgressIndicator(Modifier.align(Alignment.Center))
+        if (loadingAllowed && (state.preparing || (playback.isBuffering && playback.playWhenReady))) CircularProgressIndicator(Modifier.align(Alignment.Center))
         if (chrome) {
             Column(Modifier.align(Alignment.TopStart).fillMaxWidth().background(Color.Black.copy(alpha = .78f)).padding(horizontal = 30.dp, vertical = 14.dp)) {
                 Text(detail.title, color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)

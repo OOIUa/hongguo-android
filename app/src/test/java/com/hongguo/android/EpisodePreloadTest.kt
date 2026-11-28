@@ -108,4 +108,19 @@ class EpisodePreloadTest {
         assertEquals(0, warmups)
         assertTrue(released.isEmpty())
     }
+
+    @Test fun readyCallbackHandsOffOwnershipWithoutWarmupOrDiscardRelease() = runTest {
+        var handedOff: PreparedVideo? = null
+        var warmups = 0
+        preload.start(this, { video }, onReady = { ready ->
+            handedOff = ready
+            true
+        }) { _, _ -> warmups++ }
+        runCurrent()
+        assertSame(video, handedOff)
+        assertEquals(0, warmups)
+        assertNull(preload.takeReady())
+        preload.discard()
+        assertTrue(released.isEmpty())
+    }
 }

@@ -113,12 +113,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -233,7 +235,8 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
     val selected = state.episodePosition.coerceIn(detail.episodes.indices)
     val pager = rememberPagerState(initialPage = selected, pageCount = { detail.episodes.size })
     val latestSelected = rememberUpdatedState(selected)
-    var synchronizing by remember { mutableStateOf<Int?>(null) }
+    var scrollSyncing by remember { mutableStateOf<Int?>(null) }
+    var animatingSync by remember { mutableStateOf<Int?>(null) }
     var showEpisodes by rememberSaveable(detail.id) { mutableStateOf(false) }
     var showSpeed by rememberSaveable(detail.id) { mutableStateOf(false) }
     var showFavorites by rememberSaveable(detail.id) { mutableStateOf(false) }
@@ -248,24 +251,28 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
     // Where a sideways drag across the picture began; non-null while that drag moves the progress.
     var dragSeekFrom by remember(state.video?.requestId) { mutableStateOf<Long?>(null) }
 
-    // Model-driven changes (continue, sheet selection and autoplay) never count as a user swipe. They slide like a
-    // swipe. User scrolling is off until the slide ends, so a touch cannot stop it half-way on another episode.
-    // In the small window (小窗) the change is instant: a slide there showed the frozen last frame and the next
-    // episode's number and title across the tiny picture (issue #4).
+    // Model-driven manual changes (sheet selection and next button) slide like a swipe.
+    // Automatic sequential连播 and small-window (小窗) playback jump silently without sliding through
+    // an episode placeholder, keeping the shared video surface intact across episodes.
     val pipActivity = LocalActivity.current as? ComponentActivity
-    LaunchedEffect(selected, detail.id) {
+    LaunchedEffect(selected, detail.id, state.episodeTransitionToken) {
         if (pager.currentPage != selected || pager.settledPage != selected) {
-            synchronizing = selected
+            val instant = pipActivity?.isInPictureInPictureMode == true || state.lastTransitionAutomatic
+            scrollSyncing = selected
+            if (!instant) animatingSync = selected
             // animateScrollToPage itself jumps close first when the target is several pages away.
             try {
-                if (pipActivity?.isInPictureInPictureMode == true) pager.scrollToPage(selected)
+                if (instant) pager.scrollToPage(selected)
                 else pager.animateScrollToPage(selected, animationSpec = tween(EpisodeSlideMillis, easing = FastOutSlowInEasing))
-            } finally { synchronizing = null }
+            } finally {
+                animatingSync = null
+                scrollSyncing = null
+            }
         }
     }
     LaunchedEffect(pager, detail.id) {
         var userScrollArmed = false
-        snapshotFlow { PagerMovement(pager.isScrollInProgress, pager.settledPage, synchronizing) }.collect { movement ->
+        snapshotFlow { PagerMovement(pager.isScrollInProgress, pager.settledPage, scrollSyncing) }.collect { movement ->
             if (movement.scrolling && movement.synchronizing == null) userScrollArmed = true
             if (!movement.scrolling && userScrollArmed) {
                 userScrollArmed = false
@@ -276,16 +283,23 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
     }
 
     // The current episode stays attached while the user drags, so its picture slides away with the page instead of
-    // vanishing at drag start. It is released once another page settles (or a model-driven slide starts).
+    // vanishing at drag start. Automatic sequential transitions stay attached continuously without waiting on a slide.
     val selectedEpisodeId = detail.episodes[selected].id
-    val selectedPageSettled = pager.settledPage == selected && synchronizing == null
+    val selectedPageSettled = animatingSync == null && (state.lastTransitionAutomatic || pager.settledPage == selected)
     val activeVideo = state.video?.takeIf { selectedPageSettled && it.episodeId == selectedEpisodeId }
     // A temporary drag disables the owner without discarding this request's pause/resume intent.
     val sheetOpen = showEpisodes || showSpeed || showFavorites || showInfo || showDanmaku
     val temporaryDoubleSpeed = doubleSpeedHeld && activeVideo != null && !sheetOpen
     val holdSpeed = maxOf(2f, state.playbackSpeed)
-    val playback = rememberVideoPlayback(state.video, state.resumePositionMs, model, enabled = activeVideo != null,
-        playbackSpeed = if (temporaryDoubleSpeed) holdSpeed else state.playbackSpeed)
+    val playback = rememberVideoPlayback(
+        video = activeVideo,
+        initialPositionMs = state.resumePositionMs,
+        model = model,
+        enabled = active,
+        playbackSpeed = if (temporaryDoubleSpeed) holdSpeed else state.playbackSpeed,
+        queuedNextVideo = if (activeVideo != null) state.queuedNextVideo else null,
+        autoPlayNext = state.autoPlayNext,
+    )
     val loadingAllowed = rememberEpisodeLoadingAllowed(
         episodeId = selectedEpisodeId,
         firstFrameRendered = state.firstFrameRendered && state.video?.episodeId == selectedEpisodeId,
@@ -383,23 +397,37 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
     LaunchedEffect(pager) {
         pager.interactionSource.interactions.collect { if (it is DragInteraction.Start) hold.value(true) }
     }
-    val dragging = pager.isScrollInProgress && synchronizing == null
+    val dragging = pager.isScrollInProgress && scrollSyncing == null
     LaunchedEffect(dragging, playback.player) {
         if (playback.player == null) return@LaunchedEffect
         if (dragging) hold.value(true)
         else if (pager.settledPage == latestSelected.value) hold.value(false)
     }
-    // Fade the picture in once its first frame is on screen, instead of popping from black. Read only in the draw
-    // layer, so the fade does not recompose the page.
-    val pictureCover = animateFloatAsState(if (state.firstFrameRendered) 0f else 1f,
-        tween(if (state.firstFrameRendered) 240 else 0), label = "first_frame_fade")
+    // Fade the picture in from black on first open or manual jumps. Automatic sequential连播 keeps the
+    // persistent surface uncovered so gapless playback (or the held last frame on fallback) never flashes black.
+    var hasRenderedInDrama by remember(detail.id) { mutableStateOf(false) }
+    if (state.firstFrameRendered) hasRenderedInDrama = true
+    val showBlackCover = !state.firstFrameRendered && !(state.lastTransitionAutomatic && hasRenderedInDrama)
+    val pictureCover = animateFloatAsState(
+        targetValue = if (showBlackCover) 1f else 0f,
+        animationSpec = tween(if (showBlackCover || state.lastTransitionAutomatic) 0 else 240),
+        label = "first_frame_fade",
+    )
+    // During an instant automatic advance, keep the currently visible page transparent for the single frame
+    // before LaunchedEffect syncs pager.scrollToPage(selected), preventing even a 1-frame placeholder flash.
+    val videoPage = if (state.lastTransitionAutomatic && !pager.isScrollInProgress && pager.currentPage != selected) {
+        pager.currentPage
+    } else {
+        selected
+    }
     val view = LocalView.current
     // A sheet owns another window and can reveal system bars or change their icons without resuming the Activity.
     val fullScreen = playerHidesSystemBars(LocalConfiguration.current.orientation)
     LaunchedEffect(sheetOpen, activity, view, fullScreen, active) {
         if (active && !sheetOpen) activity?.window?.let { applyPlayerSystemBars(WindowCompat.getInsetsController(it, view), fullScreen) }
     }
-    val visibleIndex = pager.currentPage.coerceIn(detail.episodes.indices)
+    val visibleIndex = (if (state.lastTransitionAutomatic && !pager.isScrollInProgress) selected else pager.currentPage)
+        .coerceIn(detail.episodes.indices)
     val visibleEpisode = detail.episodes[visibleIndex]
     val favorite = state.favorites.any { it.card.id == detail.id }
     val cloudState = accountModel?.state?.collectAsStateWithLifecycle()?.value
@@ -410,19 +438,35 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
     val card = state.selectedCard ?: DramaCard(detail.id, detail.title, detail.cover, detail.episodes.size, detail.summary)
     // Where the player and its 倍速 button sit on screen, so the speed list opens right above the button.
     var playerOrigin by remember { mutableStateOf(Offset.Zero) }
+    var pagerHeightPx by remember { mutableIntStateOf(0) }
     var speedAnchor by remember { mutableStateOf<Rect?>(null) }
 
     Box(Modifier.fillMaxSize().background(Color.Black).semantics { testTagsAsResourceId = true }
-        .onGloballyPositioned { playerOrigin = it.positionInRoot() }
+        .onGloballyPositioned {
+            playerOrigin = it.positionInRoot()
+            pagerHeightPx = it.size.height
+        }
         .playerPinch(active && !sheetOpen && !landscape && !inPip) { cleanScreen = it }) {
+        // One persistent surface across the drama; moves with the active page during manual drags and stays
+        // completely untouched during automatic sequential连播.
+        if (playback.player != null) {
+            Box(Modifier.fillMaxSize().offset {
+                val offsetPages = (videoPage - pager.currentPage) - pager.currentPageOffsetFraction
+                val y = if (pagerHeightPx > 0) (offsetPages * pagerHeightPx).roundToInt() else 0
+                IntOffset(0, y)
+            }) {
+                VideoSurface(playback, Modifier.fillMaxSize(), keepContentOnReset = true)
+                Box(Modifier.fillMaxSize().graphicsLayer { alpha = pictureCover.value }.background(Color.Black))
+            }
+        }
         VerticalPager(state = pager, modifier = Modifier.fillMaxSize().testTag("episode_pager"),
             key = { detail.episodes[it].id }, beyondViewportPageCount = 1,
-            userScrollEnabled = active && synchronizing == null && !sheetOpen && !seeking &&
+            userScrollEnabled = active && scrollSyncing == null && !sheetOpen && !seeking &&
                 !landscape && !inPip) { page ->
-            Box(Modifier.fillMaxSize().testTag("episode_page_$page"), Alignment.Center) {
-                if (page == selected && activeVideo != null && playback.player != null) {
-                    VideoSurface(playback, Modifier.fillMaxSize())
-                    Box(Modifier.fillMaxSize().graphicsLayer { alpha = pictureCover.value }.background(Color.Black))
+            val isVideoPage = page == videoPage
+            Box(Modifier.fillMaxSize().then(if (isVideoPage) Modifier else Modifier.background(Color.Black))
+                .testTag("episode_page_$page"), Alignment.Center) {
+                if (isVideoPage && activeVideo != null && playback.player != null) {
                     // 弹幕在画面之上、透明交互层之下：开关和设置都不影响单击、双击与横滑手势。
                     // 位置只跟顶栏和状态栏有关，竖屏从标题下方开始，横屏贴顶部，底部信息区不受影响。
                     if (state.danmaku.enabled && !inPip) {
@@ -470,15 +514,15 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                 }
                 when {
                     // The small window shows only the picture, or a small spinner while the next one loads.
-                    inPip -> if (page == selected && loadingAllowed && (state.preparing || playback.player == null || (playback.isBuffering && playback.playWhenReady)))
+                    inPip -> if (isVideoPage && loadingAllowed && (state.preparing || playback.player == null || (playback.isBuffering && playback.playWhenReady)))
                         CircularProgressIndicator(Modifier.size(24.dp), color = Color.White, strokeWidth = 2.dp)
-                    // Neighbouring episodes carry their number, so a swipe visibly brings the next one in.
-                    page != selected -> EpisodePlaceholder(detail.episodes[page].index, detail.title)
-                    // While sliding to an episode that has no picture yet, show its number rather than an empty frame.
-                    pager.isScrollInProgress -> if (activeVideo == null || playback.player == null)
+                    // Neighbouring episodes carry their number, so a manual swipe visibly brings the next one in.
+                    !isVideoPage -> EpisodePlaceholder(detail.episodes[page].index, detail.title)
+                    // While manually sliding to an episode that has no picture yet, show its number rather than an empty frame.
+                    pager.isScrollInProgress && !state.lastTransitionAutomatic -> if (activeVideo == null || playback.player == null)
                         EpisodePlaceholder(detail.episodes[page].index, detail.title)
                     // Only the picture while it can show; loading with no picture and errors still appear.
-                    chromeHidden && !state.preparing && playback.player != null && state.playbackError == null -> Unit
+                    chromeHidden && !state.preparing && activeVideo != null && playback.player != null && state.playbackError == null -> Unit
                     state.playbackError != null -> Column(Modifier.padding(horizontal = 34.dp), horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         Text(state.playbackError, color = Color.White, fontSize = 14.sp, lineHeight = 23.sp,
@@ -493,7 +537,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                             if (state.preparing && !touchLocked) TextButton(onClick = model::closePlayer) { Text("返回详情", color = Color.White.copy(alpha = .75f)) }
                         }
                     }
-                    playback.player != null && (!playback.playWhenReady || playback.ended) -> {
+                    activeVideo != null && playback.player != null && (!playback.playWhenReady || playback.ended) -> {
                         IconButton(onClick = togglePlayback, modifier = Modifier.size(76.dp).testTag("player_resume")
                             .semantics { contentDescription = if (playback.ended) "重新播放" else "继续播放" }) {
                             Surface(color = Color.Black.copy(alpha = .35f), shape = CircleShape) {
@@ -610,7 +654,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
             Row(Modifier.fillMaxWidth().then(if (landscape) Modifier.offset(y = (-4).dp) else Modifier),
                 verticalAlignment = Alignment.CenterVertically) {
                 if (landscape) {
-                    IconButton(onClick = togglePlayback, enabled = playback.player != null, modifier = Modifier.testTag("player_play_pause")
+                    IconButton(onClick = togglePlayback, enabled = activeVideo != null && playback.player != null, modifier = Modifier.testTag("player_play_pause")
                         .semantics { contentDescription = if (playback.playWhenReady && !playback.ended) "暂停" else "播放" }) {
                         Icon(if (playback.playWhenReady && !playback.ended) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, null,
                             tint = Color.White, modifier = Modifier.size(28.dp))
@@ -948,7 +992,7 @@ private const val FullScreenControlsMillis = 4_000L
 @Composable
 private fun EpisodePlaceholder(index: Int, title: String) {
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp),
-        modifier = Modifier.padding(horizontal = 40.dp)) {
+        modifier = Modifier.padding(horizontal = 40.dp).testTag("episode_placeholder_$index")) {
         Text("第 $index 集", color = Color.White.copy(alpha = .78f), fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
         Text(title, color = Color.White.copy(alpha = .45f), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }

@@ -18,10 +18,18 @@ internal class EpisodePreload(val episodeId: String, private val release: (Prepa
         scope: CoroutineScope,
         prepare: suspend () -> PreparedVideo,
         warm: suspend (PreparedVideo, (ProgressiveMedia.Reader?) -> Unit) -> Unit,
+    ) = start(scope, prepare, { false }, warm)
+
+    fun start(
+        scope: CoroutineScope,
+        prepare: suspend () -> PreparedVideo,
+        onReady: (PreparedVideo) -> Boolean,
+        warm: suspend (PreparedVideo, (ProgressiveMedia.Reader?) -> Unit) -> Unit,
     ) {
         job = scope.launch {
             try {
                 val prepared = prepare()
+                if (onReady(prepared)) return@launch
                 if (source.trySend(prepared).isFailure) {
                     release(prepared)
                     return@launch

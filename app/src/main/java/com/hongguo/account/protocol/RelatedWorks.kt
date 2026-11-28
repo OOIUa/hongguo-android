@@ -61,7 +61,35 @@ object RelatedWorks {
     /** Observed on 2026-11-04: 1004/1007 and 1/1002 are the on-line/upcoming pairs of the two playable drama families. */
     private val ONLINE_TYPES = setOf(1, 1004)
     private val UPCOMING_TYPES = setOf(1002, 1007)
-    private val SEASON = Regex("第(\\d{1,3})季")
+    private val SEASON_DIGITS = Regex("第(\\d{1,3})[季部]")
+    private val SEASON_CHINESE = Regex("第([一二两三四五六七八九十]{1,4})[季部]")
+
+    internal fun parseSeasonNumber(text: String): Int {
+        SEASON_DIGITS.find(text)?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it > 0 }?.let { return it }
+        val cn = SEASON_CHINESE.find(text)?.groupValues?.get(1) ?: return 0
+        return parseChineseNumber(cn)
+    }
+
+    private fun parseChineseNumber(text: String): Int {
+        fun digit(c: Char): Int = when (c) {
+            '一' -> 1; '二', '两' -> 2; '三' -> 3; '四' -> 4; '五' -> 5
+            '六' -> 6; '七' -> 7; '八' -> 8; '九' -> 9; else -> -1
+        }
+        val ten = text.indexOf('十')
+        if (ten < 0) return if (text.length == 1) digit(text[0]).coerceAtLeast(0) else 0
+        val tens = when (ten) {
+            0 -> 1
+            1 -> digit(text[0]).takeIf { it > 0 } ?: return 0
+            else -> return 0
+        }
+        val rest = text.substring(ten + 1)
+        val ones = when (rest.length) {
+            0 -> 0
+            1 -> digit(rest[0]).takeIf { it > 0 } ?: return 0
+            else -> return 0
+        }
+        return tens * 10 + ones
+    }
 
     internal fun parse(root: JSONObject, currentId: String): List<RelatedWork> {
         if (root.optInt("code", -1) != 0) throw AccountProtocolException("相关作品暂不可用")
@@ -76,11 +104,18 @@ object RelatedWorks {
                 val episodes = row.optInt("episode_cnt").coerceAtLeast(0)
                 if (id == currentId || !id.matches(Regex("[0-9]{1,30}")) || title.isBlank()) return@mapNotNull null
                 if (!upcoming && (type !in ONLINE_TYPES || row.optBoolean("disable_play") || episodes == 0)) return@mapNotNull null
-                val tag = row.optJSONObject("tag_info")?.str("text").orEmpty()
-                val season = tag.ifBlank { row.optInt("season_index").takeIf { it > 0 }?.let { "第${it}季" }.orEmpty() }
+                val tag = row.optJSONObject("tag_info")?.str("text").orEmpty().trim()
+                val rawIndex = row.optInt("season_index").coerceAtLeast(0)
+                val sameIp = tag.equals("同IP", ignoreCase = true)
+                val seasonNumber = when {
+                    sameIp -> 0
+                    else -> parseSeasonNumber(tag).takeIf { it > 0 }
+                        ?: rawIndex.takeIf { it > 0 }
+                        ?: parseSeasonNumber(title)
+                }
+                val season = tag.ifBlank { seasonNumber.takeIf { it > 0 }?.let { "第${it}季" }.orEmpty() }
                 RelatedWork(Series(id, title, cleanUrl(row.str("cover")), row.str("video_desc"),
-                    if (upcoming) "待上线" else "全 $episodes 集"), season, upcoming,
-                    SEASON.find(season)?.groupValues?.get(1)?.toIntOrNull() ?: 0, episodes)
+                    if (upcoming) "待上线" else "全 $episodes 集"), season, upcoming, seasonNumber, episodes)
             }.distinctBy { it.series.id }.take(30)
     }
 

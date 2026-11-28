@@ -138,6 +138,7 @@ public final class ProgressiveMedia {
         private final List<Span> media = new ArrayList<>();
         private final List<Span> freeTop = new ArrayList<>();
         private final Reader defaultReader;
+        private int refs = 1;
         private volatile boolean closed;
         private volatile boolean opening = true;
         private long length = -1, downloadedBytes;
@@ -480,10 +481,20 @@ public final class ProgressiveMedia {
             throw new IOException("媒体重定向异常");
         }
 
+        /** Shares ownership with an active player slot; every successful retain pairs with one close(). */
+        public boolean retain() {
+            synchronized (readers) {
+                if (closed) return false;
+                refs++;
+                return true;
+            }
+        }
+
         @Override public void close() {
             List<Reader> copy;
             synchronized (readers) {
                 if (closed) return;
+                if (--refs > 0) return;
                 closed = true; copy = new ArrayList<>(readers); readers.clear();
             }
             for (Reader reader : copy) reader.close();

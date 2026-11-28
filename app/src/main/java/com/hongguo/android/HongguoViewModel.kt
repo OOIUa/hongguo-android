@@ -33,7 +33,12 @@ import com.hongguo.android.comments.SeriesReviewPage
 import com.hongguo.android.danmaku.DanmakuPrefs
 import com.hongguo.android.danmaku.DanmakuSettings
 
-private val mediaCleanup = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+internal val mediaCleanup = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+internal fun releaseSessionAsync(session: com.hongguo.api.service.ProgressiveMedia.Session?) {
+    if (session == null) return
+    mediaCleanup.launch { runCatching { session.close() } }
+}
 
 internal data class HistoryResume(val episodePosition: Int, val positionMs: Long, val seriesEnded: Boolean)
 
@@ -121,11 +126,16 @@ data class HongguoUiState(
     val preparationDone: Long = 0,
     val preparationTotal: Long = 0,
     val video: PreparedVideo? = null,
+    /** Next sequential episode already resolved for seamless playback in the active ExoPlayer queue. */
+    val queuedNextVideo: PreparedVideo? = null,
     val playbackError: String? = null,
     val playbackStatus: String = "",
     val firstFrameRendered: Boolean = false,
     val resumePositionMs: Long = 0,
     val playerOpen: Boolean = false,
+    /** True when the latest episode change came from automatic连播 rather than a manual swipe or picker choice. */
+    val lastTransitionAutomatic: Boolean = false,
+    val episodeTransitionToken: Long = 0,
     /** The detail page was opened from the player's title: back returns to the player, which kept its episode. */
     val detailReturnsToPlayer: Boolean = false,
     val autoPlayNext: Boolean = true,
@@ -219,6 +229,8 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
     @Volatile private var searchVersion = 0
     @Volatile private var detailVersion = 0
     @Volatile private var mediaVersion = 0
+    private var requestCounter = 0L
+    private fun nextRequestId(): Long = ++requestCounter
     private var homeVersion = 0
     private var categoryVersion = 0
     private var filtersVersion = 0
@@ -576,6 +588,16 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
     fun setAutoPlayNext(enabled: Boolean) {
         preferences.edit().putBoolean("auto_play_next", enabled).apply()
         mutableState.update { it.copy(autoPlayNext = enabled) }
+        if (!enabled) {
+            val queued = state.value.queuedNextVideo
+            if (queued != null) {
+                mutableState.update { it.copy(queuedNextVideo = null) }
+                releaseVideo(queued)
+            }
+        } else if (state.value.preloadNext) {
+            prefetchAttemptedFor = -1
+            prefetchNext()
+        }
     }
     fun setPreloadNext(enabled: Boolean) {
         preferences.edit().putBoolean("preload_next", enabled).apply()
@@ -670,8 +692,9 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
         val version = ++searchVersion
         mutableState.update { it.copy(tab = AppTab.SEARCH, query = query, searchedQuery = query,
             results = emptyList(), searching = true, loadingMore = false, hasMore = false, nextOffset = 0,
-            searchError = null, selectedCard = null, detail = null, reviewFirstPage = null, video = null, preparing = false,
-            playbackError = null, firstFrameRendered = false, playerOpen = false, detailReturnsToPlayer = false) }
+            searchError = null, selectedCard = null, detail = null, reviewFirstPage = null, video = null, queuedNextVideo = null,
+            preparing = false, playbackError = null, firstFrameRendered = false, playerOpen = false,
+            detailReturnsToPlayer = false, lastTransitionAutomatic = false) }
         searchJob = viewModelScope.launch {
             try {
                 val page = repository.search(query, 0)
@@ -745,9 +768,9 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
         val version = ++detailVersion
         mutableState.update {
             it.copy(selectedCard = card, detail = null, loadingDetail = true, detailError = null, related = emptyList(), reviewFirstPage = null,
-                video = null, preparing = false, preparationStage = "", playbackError = null,
+                video = null, queuedNextVideo = null, preparing = false, preparationStage = "", playbackError = null,
                 episodePosition = -1, playbackStatus = "", firstFrameRendered = false, resumePositionMs = 0, playerOpen = false,
-                detailReturnsToPlayer = false)
+                detailReturnsToPlayer = false, lastTransitionAutomatic = false)
         }
         relatedJob?.cancel()
         relatedJob = viewModelScope.launch {
@@ -824,7 +847,7 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
     private fun resumeKey(owner: String?, seriesId: String): String =
         if (owner == null) seriesId else "account.${owner.length}.$owner.$seriesId"
 
-    fun playEpisode(position: Int, restart: Boolean = false, resumeOverrideMs: Long? = null) {
+    fun playEpisode(position: Int, restart: Boolean = false, resumeOverrideMs: Long? = null, automatic: Boolean = false) {
         val current = state.value
         val detail = current.detail ?: return
         val episode = detail.episodes.getOrNull(position) ?: return
@@ -832,31 +855,47 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
         if (historyOwner != accounts.state.value.profile?.id) return
         val uploadOwner = accounts.ownerKey
         if (historyOwner != accounts.state.value.profile?.id) return
-        if (nextPreload?.episodeId != episode.id) discardPrefetch()
+        val reusedQueued = current.queuedNextVideo?.takeIf { it.episodeId == episode.id }
+        val staleQueued = current.queuedNextVideo?.takeIf { it !== reusedQueued }
+        if (reusedQueued != null) {
+            nextPreload?.discard()
+            nextPreload = null
+        } else if (nextPreload?.episodeId != episode.id) {
+            nextPreload?.discard()
+            nextPreload = null
+        }
         val preload = nextPreload
         nextPreload = null
-        val ready = preload?.takeReady()
+        val ready = reusedQueued ?: preload?.takeReady()
         ++mediaVersion
         mediaJob?.cancel()
         resumePreparationOnForeground = false
         bufferReadyForPrefetch = false
         prefetchAttemptedFor = -1
         val version = mediaVersion
-        accountPlaybacks[version.toLong()] = AccountPlayback(
+        val requestId = reusedQueued?.requestId ?: nextRequestId()
+        val readyVideo = when {
+            reusedQueued != null -> reusedQueued
+            ready != null -> ready.copy(requestId = requestId)
+            else -> null
+        }
+        accountPlaybacks[requestId] = AccountPlayback(
             LibraryEntry(cardFor(detail), episode.id, episode.index), historyOwner, library.forHistoryOwner(historyOwner), uploadOwner)
         while (accountPlaybacks.size > 16) accountPlaybacks.remove(accountPlaybacks.keys.first())
         val checkpoint = visibleHistoryFor(detail.id, historyOwner)?.let { historyResume(detail.episodes, it) }
-        val savedPosition = if (restart) 0 else resumeOverrideMs ?: checkpoint?.takeIf { it.episodePosition == position }?.positionMs
+        val savedPosition = if (restart || automatic) 0 else resumeOverrideMs ?: checkpoint?.takeIf { it.episodePosition == position }?.positionMs
             ?: preferences.getLong("${resumeKey(historyOwner, detail.id)}.${episode.id}.position", 0)
         mutableState.update {
-            it.copy(episodePosition = position, preparing = ready == null, video = ready?.copy(requestId = version.toLong()),
-                preparationStage = "正在获取片源", preparationDone = 0, preparationTotal = 0,
-                playbackError = null, playbackStatus = if (ready == null) "" else "正在载入播放器",
+            it.copy(episodePosition = position, preparing = readyVideo == null, video = readyVideo,
+                queuedNextVideo = null, preparationStage = "正在获取片源", preparationDone = 0, preparationTotal = 0,
+                playbackError = null, playbackStatus = if (readyVideo == null) "" else "正在载入播放器",
                 firstFrameRendered = false, resumePositionMs = savedPosition, playerOpen = true,
-                detailReturnsToPlayer = false)
+                detailReturnsToPlayer = false, lastTransitionAutomatic = automatic,
+                episodeTransitionToken = it.episodeTransitionToken + 1)
         }
+        releaseVideo(staleQueued)
         releaseVideo(current.video)
-        if (ready != null) return
+        if (readyVideo != null) return
         mediaJob = viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 val prepared = preload?.awaitVideo() ?: repository.prepare(episode, detail.id) { stage, done, total ->
@@ -868,7 +907,7 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
                     releaseVideo(prepared)
                     return@launch
                 }
-                mutableState.update { it.copy(video = prepared.copy(requestId = version.toLong()), preparing = false, playbackStatus = "正在载入播放器") }
+                mutableState.update { it.copy(video = prepared.copy(requestId = requestId), preparing = false, playbackStatus = "正在载入播放器") }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -923,8 +962,9 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
         mediaJob?.cancel()
         discardPrefetch()
         resumePreparationOnForeground = false
-        mutableState.update { it.copy(playerOpen = false, video = null, preparing = false,
-            preparationStage = "", playbackError = null, playbackStatus = "", firstFrameRendered = false, detailReturnsToPlayer = false) }
+        mutableState.update { it.copy(playerOpen = false, video = null, queuedNextVideo = null, preparing = false,
+            preparationStage = "", playbackError = null, playbackStatus = "", firstFrameRendered = false,
+            detailReturnsToPlayer = false, lastTransitionAutomatic = false) }
         releaseVideo(previous)
     }
 
@@ -951,7 +991,7 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
         val requestId = current.video?.requestId ?: return
         val detail = current.detail ?: return
         val episode = detail.episodes.getOrNull(current.episodePosition + 1) ?: return
-        if (nextPreload?.episodeId == episode.id) return
+        if (current.queuedNextVideo?.episodeId == episode.id || nextPreload?.episodeId == episode.id) return
         if (prefetchAttemptedFor == requestId) return
         prefetchAttemptedFor = requestId
         discardPrefetch()
@@ -959,17 +999,109 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
         nextPreload = preload
         preload.start(viewModelScope,
             prepare = { repository.prepare(episode, detail.id, allowFallback = false) { _, _, _ -> } },
-            warm = repository::warmNext)
+            warm = repository::warmNext,
+            onReady = { prepared -> acceptPreloadedNext(requestId, episode.id, preload, prepared) })
+    }
+
+    private fun acceptPreloadedNext(
+        forRequestId: Long,
+        episodeId: String,
+        preload: EpisodePreload,
+        prepared: PreparedVideo,
+    ): Boolean {
+        val current = state.value
+        if (nextPreload !== preload || !playerForeground || !current.playerOpen ||
+            !current.autoPlayNext || !current.preloadNext || current.playbackError != null) return false
+        if (current.video?.requestId != forRequestId) return false
+        val expectedNext = current.detail?.episodes?.getOrNull(current.episodePosition + 1) ?: return false
+        if (expectedNext.id != episodeId) return false
+        nextPreload = null
+        val previousQueued = current.queuedNextVideo
+        val queued = prepared.copy(requestId = nextRequestId())
+        mutableState.update { it.copy(queuedNextVideo = queued) }
+        if (previousQueued != null) releaseVideo(previousQueued)
+        return true
+    }
+
+    fun onSeamlessNextEpisode(
+        oldEpisodeId: String,
+        oldRequestId: Long,
+        oldDurationMs: Long,
+        nextEpisodeId: String,
+        nextRequestId: Long,
+    ) {
+        val current = state.value
+        val detail = current.detail ?: return
+        val oldVideo = current.video ?: return
+        val nextVideo = current.queuedNextVideo ?: return
+        if (oldVideo.episodeId != oldEpisodeId || oldVideo.requestId != oldRequestId) return
+        if (nextVideo.episodeId != nextEpisodeId || nextVideo.requestId != nextRequestId) return
+        val nextPosition = current.episodePosition + 1
+        val nextEpisode = detail.episodes.getOrNull(nextPosition) ?: return
+        if (nextEpisode.id != nextEpisodeId) return
+        val historyOwner = detailHistoryOwner
+        if (historyOwner != accounts.state.value.profile?.id) return
+        val uploadOwner = accounts.ownerKey
+        if (historyOwner != accounts.state.value.profile?.id) return
+
+        savePosition(oldEpisodeId, oldDurationMs, oldRequestId, oldDurationMs, force = true, completed = true)
+
+        ++mediaVersion
+        mediaJob?.cancel()
+        nextPreload?.discard()
+        nextPreload = null
+        resumePreparationOnForeground = false
+        bufferReadyForPrefetch = false
+        prefetchAttemptedFor = -1
+
+        val nextEntry = LibraryEntry(cardFor(detail), nextEpisode.id, nextEpisode.index)
+        val store = library.forHistoryOwner(historyOwner)
+        accountPlaybacks[nextRequestId] = AccountPlayback(nextEntry, historyOwner, store, uploadOwner, rendered = true)
+        while (accountPlaybacks.size > 16) accountPlaybacks.remove(accountPlaybacks.keys.first())
+        lastRenderedRequest = nextRequestId
+        store.recordPlayback(nextEntry.card, nextEpisode.id, nextEpisode.index, 0L)
+
+        mutableState.update {
+            it.copy(
+                episodePosition = nextPosition,
+                preparing = false,
+                video = nextVideo,
+                queuedNextVideo = null,
+                preparationStage = "",
+                preparationDone = 0,
+                preparationTotal = 0,
+                playbackError = null,
+                playbackStatus = "正在播放",
+                firstFrameRendered = true,
+                resumePositionMs = 0L,
+                playerOpen = true,
+                detailReturnsToPlayer = false,
+                lastTransitionAutomatic = true,
+                episodeTransitionToken = it.episodeTransitionToken + 1,
+            )
+        }
+        releaseVideo(oldVideo)
+    }
+
+    fun onQueuedNextFailed(requestId: Long) {
+        val queued = state.value.queuedNextVideo ?: return
+        if (queued.requestId != requestId) return
+        mutableState.update { it.copy(queuedNextVideo = null) }
+        releaseVideo(queued)
     }
 
     private fun discardPrefetch() {
         nextPreload?.discard()
         nextPreload = null
+        val queued = state.value.queuedNextVideo
+        if (queued != null) {
+            mutableState.update { it.copy(queuedNextVideo = null) }
+            releaseVideo(queued)
+        }
     }
 
     private fun releaseVideo(video: PreparedVideo?) {
-        val session = video?.session ?: return
-        mediaCleanup.launch { runCatching { session.close() } }
+        releaseSessionAsync(video?.session)
     }
 
     fun nextEpisode() {
@@ -1024,7 +1156,8 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
         if (!isCurrentVideo(episodeId, requestId) || detailHistoryOwner != accounts.state.value.profile?.id) return
         savePosition(episodeId, durationMs, requestId, durationMs, force = true, completed = true)
         if (current.episodePosition < (current.detail?.episodes?.lastIndex ?: -1)) {
-            if (current.autoPlayNext) nextEpisode() else onPlaybackStatus(episodeId, requestId, "本集已播完，上滑观看下一集")
+            if (current.autoPlayNext) playEpisode(current.episodePosition + 1, automatic = true)
+            else onPlaybackStatus(episodeId, requestId, "本集已播完，上滑观看下一集")
         } else {
             val next = RelatedWorks.nextSeason(current.related)
             when {
@@ -1077,8 +1210,9 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
         pendingAutoPlay = false
         cancelDetailAndMedia()
         mutableState.update { it.copy(selectedCard = null, detail = null, loadingDetail = false, detailError = null, reviewFirstPage = null,
-            preparing = false, video = null, playbackError = null, episodePosition = -1, playbackStatus = "", firstFrameRendered = false, playerOpen = false,
-            detailReturnsToPlayer = false) }
+            preparing = false, video = null, queuedNextVideo = null, playbackError = null, episodePosition = -1,
+            playbackStatus = "", firstFrameRendered = false, playerOpen = false, detailReturnsToPlayer = false,
+            lastTransitionAutomatic = false) }
     }
 
     private fun cancelDetailAndMedia() {

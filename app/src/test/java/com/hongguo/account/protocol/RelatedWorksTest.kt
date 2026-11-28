@@ -50,6 +50,18 @@ class RelatedWorksTest {
         assertNull("同IP 不算季", RelatedWorks.nextSeason(listOf(RelatedWork(Series("1", "a"), "同IP", false))))
     }
 
+    @Test fun parseSupportsChineseNumeralsPartsAndSeasonIndexFallback() {
+        val works = RelatedWorks.parse(JSONObject(plan(
+            row("1", 1004, "第一季"),
+            row("2", 1004, "第二部"),
+            row("3", 1004, "热播", extra = ",\"season_index\":3"),
+            """{"series_id":"4","title":"某剧第4部","content_type":1004,"episode_cnt":60,"cover":"https:\/\/p.example.invalid\/4.jpg","video_desc":"简介","tag_info":{"text":""}}""",
+            """{"series_id":"5","title":"某剧第二季","content_type":1004,"episode_cnt":60,"cover":"https:\/\/p.example.invalid\/5.jpg","video_desc":"简介","tag_info":{"text":"同IP"}}""",
+            row("6", 1004, "第十二季"),
+        )), "99")
+        assertEquals(listOf(1, 2, 3, 4, 0, 12), works.map { it.seasonNumber })
+    }
+
     @Test fun likesAndWatchRecordsParse() {
         val likes = CloudAccountClient.parseLikes(JSONObject("""{"data":{"mixed_data_list":[
             {"data_type":1,"video_data":{"series_id":"701","title":"甲","cover":"https:\\/\\/p\\/1.jpg","episode_cnt":80,"user_digg_timestamp_ms":2000}},

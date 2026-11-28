@@ -23,16 +23,20 @@ import java.io.InterruptedIOException
 class ProgressiveVideoDataSource private constructor(
     private val session: ProgressiveMedia.Session,
     private val ownerCancelled: () -> Boolean,
+    private val onFailure: () -> Unit,
 ) : BaseDataSource(false) {
-    constructor(session: ProgressiveMedia.Session) : this(session, { false })
+    constructor(session: ProgressiveMedia.Session) : this(session, { false }, {})
 
     class Factory(private val session: ProgressiveMedia.Session) : DataSource.Factory {
         private val guard = Any()
         private val sources = mutableSetOf<ProgressiveVideoDataSource>()
         @Volatile private var cancelled = false
+        @Volatile var failed: Boolean = false
+            private set
 
         override fun createDataSource(): ProgressiveVideoDataSource = synchronized(guard) {
-            ProgressiveVideoDataSource(session, { cancelled }).also { if (!cancelled) sources.add(it) }
+            ProgressiveVideoDataSource(session, { cancelled }, { if (!cancelled) failed = true })
+                .also { if (!cancelled) sources.add(it) }
         }
 
         /** Terminal for this player's factory; another factory over the same session remains usable. */
@@ -61,11 +65,15 @@ class ProgressiveVideoDataSource private constructor(
         transferInitializing(dataSpec)
         val total = session.length()
         if (dataSpec.position > total) {
+            onFailure()
             throw DataSourceException(PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE)
         }
         val available = total - dataSpec.position
         val remaining = if (dataSpec.length == C.LENGTH_UNSET.toLong()) available else minOf(available, dataSpec.length)
-        val reader = session.newReader()
+        val reader = try { session.newReader() } catch (error: IOException) {
+            if (error !is InterruptedIOException) onFailure()
+            throw error
+        }
         active = OpenRead(reader, dataSpec.uri, dataSpec.position, remaining)
         transferStarted(dataSpec)
         // Media3 requires a bounded request's original length, even when the resource ends earlier.
@@ -82,11 +90,22 @@ class ProgressiveVideoDataSource private constructor(
         }
         val wanted = minOf(length.toLong(), opened.remaining).toInt()
         // Never hold stateLock while waiting for a missing range: close must cancel this reader.
-        val count = opened.reader.read(opened.position, buffer, offset, wanted)
+        val count = try {
+            opened.reader.read(opened.position, buffer, offset, wanted)
+        } catch (error: IOException) {
+            if (error !is InterruptedIOException && !ownerCancelled()) onFailure()
+            throw error
+        }
         return synchronized(stateLock) {
             if (active !== opened) throw InterruptedIOException("MEDIA_READ_CANCELLED")
-            if (count == C.RESULT_END_OF_INPUT) throw EOFException("MEDIA_SOURCE_TRUNCATED")
-            if (count <= 0 || count > wanted) throw IOException("MEDIA_READ_INVALID")
+            if (count == C.RESULT_END_OF_INPUT) {
+                onFailure()
+                throw EOFException("MEDIA_SOURCE_TRUNCATED")
+            }
+            if (count <= 0 || count > wanted) {
+                onFailure()
+                throw IOException("MEDIA_READ_INVALID")
+            }
             opened.position += count
             opened.remaining -= count
             bytesTransferred(count)
@@ -117,8 +136,10 @@ class ProgressiveVideoDataSource private constructor(
 class VideoSourceHandle internal constructor(
     val mediaSource: MediaSource,
     private val cancelReads: () -> Unit,
+    private val hasReadFailure: () -> Boolean = { false },
 ) {
     fun cancelActiveReads() = cancelReads()
+    val failed: Boolean get() = hasReadFailure()
 }
 
 /** The URI contains no upstream address, authorization data, or content identifier. */
@@ -127,19 +148,26 @@ fun videoSourceHandleFor(video: PreparedVideo): VideoSourceHandle {
     val session = video.session
     val factory: DataSource.Factory
     val cancelReads: () -> Unit
+    val hasFailure: () -> Boolean
     val uri: Uri
     if (session != null) {
         val progressive = ProgressiveVideoDataSource.Factory(session)
         factory = progressive
         cancelReads = progressive::cancelActiveReads
+        hasFailure = { progressive.failed }
         uri = Uri.parse("hongguo-progressive://local/video.mp4")
     } else {
         factory = FileDataSource.Factory()
         cancelReads = {}
+        hasFailure = { false }
         uri = Uri.fromFile(File(video.path))
     }
-    val item = MediaItem.Builder().setUri(uri).setMimeType(MimeTypes.VIDEO_MP4).build()
-    return VideoSourceHandle(ProgressiveMediaSource.Factory(factory).createMediaSource(item), cancelReads)
+    val item = MediaItem.Builder()
+        .setMediaId(video.requestId.toString())
+        .setUri(uri)
+        .setMimeType(MimeTypes.VIDEO_MP4)
+        .build()
+    return VideoSourceHandle(ProgressiveMediaSource.Factory(factory).createMediaSource(item), cancelReads, hasFailure)
 }
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)

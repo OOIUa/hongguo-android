@@ -386,6 +386,24 @@ public class ProgressiveMediaTest {
         try (java.util.stream.Stream<Path> paths = Files.list(root)) { assertEquals(0, paths.count()); }
     }
 
+    @Test public void retainedSessionStaysReadableUntilEveryOwnerCloses() throws Exception {
+        byte[] expected = clear(fixture(false));
+        Origin origin = new Origin(expected);
+        ProgressiveMedia.Session owned = open(origin, false, null);
+        session = owned;
+        assertTrue(owned.retain());
+        // First owner releases; the retained player slot must still be able to read.
+        owned.close();
+        try (ProgressiveMedia.Reader reader = owned.newReader()) {
+            assertArrayEquals(Arrays.copyOfRange(expected, 0, 16), read(reader, 0, 16));
+        }
+        // Final owner closes; directory is deleted and further retains are refused.
+        owned.close();
+        session = null;
+        assertFalse(owned.retain());
+        try (java.util.stream.Stream<Path> paths = Files.list(root)) { assertEquals(0, paths.count()); }
+    }
+
     @Test public void rejectsSubsampleAndOversizeTableBeforeAllocatingSampleIndex() throws Exception {
         byte[] encrypted = fixture(false);
         byte[] subsample = encrypted.clone();

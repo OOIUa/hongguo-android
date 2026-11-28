@@ -57,7 +57,8 @@ class VerticalPlayerFlowTest {
             model.setAutoPlayNext(true)
             model.setPlaybackSpeed(1f)
         }
-        compose.onNodeWithTag("home_search").performClick()
+        val homeSearch = if (model.state.value.themeStyle == AppThemeStyle.IMMERSIVE) "immersive_search" else "home_search"
+        compose.onNodeWithTag(homeSearch).performClick()
         compose.onNodeWithTag("search_input").performTextClearance()
         val dramaQuery = InstrumentationRegistry.getArguments().getString("dramaQuery") ?: "总裁"
         compose.onNodeWithTag("search_input").performTextInput(dramaQuery)
@@ -165,26 +166,53 @@ class VerticalPlayerFlowTest {
 
         compose.onNodeWithTag("episode_pager").performTouchInput { swipeUp(durationMillis = 600) }
         val second = awaitEpisode(model, 1)
-        assertNotSame("A settled episode must replace the previous player", first, second)
+        assertSame("Switching episodes within one drama must reuse the single player", first, second)
         assertNotEquals(firstRequest, model.state.value.video!!.requestId)
-        compose.runOnIdle { assertEquals("The old episode must release its player", Player.STATE_IDLE, first.playbackState) }
 
         compose.onNodeWithTag("episode_pager").performTouchInput { swipeDown(durationMillis = 600) }
         val revisited = awaitEpisode(model, 0)
+        assertSame(second, revisited)
+        // Wait for the next episode to be queued into ExoPlayer so end-of-episode runs gaplessly.
+        compose.waitUntil(60_000) { model.state.value.queuedNextVideo != null }
+        val queuedNextRequestId = model.state.value.queuedNextVideo!!.requestId
         compose.runOnIdle {
-            assertEquals(Player.STATE_IDLE, second.playbackState)
             assertTrue("The actual decoder must expose a finite duration", revisited.duration > 1_000)
-            revisited.seekTo((revisited.duration - 200).coerceAtLeast(0))
+            assertEquals("The queued next episode must be appended to the active playlist", 2, revisited.mediaItemCount)
+            revisited.seekTo((revisited.duration - 400).coerceAtLeast(0))
         }
+        var droppedFirstFrameDuringAutoNext = false
+        var sawPlaceholderDuringAutoNext = false
+        try {
+            compose.waitUntil(30_000) {
+                val s = model.state.value
+                if (!s.firstFrameRendered) droppedFirstFrameDuringAutoNext = true
+                val nextIndex = s.detail?.episodes?.getOrNull(1)?.index ?: 2
+                val placeholders = compose.onAllNodes(androidx.compose.ui.test.hasTestTag("episode_placeholder_$nextIndex"))
+                    .fetchSemanticsNodes()
+                if (s.episodePosition == 1 && placeholders.isNotEmpty()) sawPlaceholderDuringAutoNext = true
+                s.episodePosition == 1 && s.video?.requestId == queuedNextRequestId && s.lastTransitionAutomatic
+            }
+        } catch (timeout: Throwable) {
+            var diag = ""
+            compose.runOnIdle {
+                val s = model.state.value
+                diag = "ep=${s.episodePosition} videoReq=${s.video?.requestId} expectedReq=$queuedNextRequestId " +
+                    "auto=${s.lastTransitionAutomatic} firstFrame=${s.firstFrameRendered} err=${s.playbackError} " +
+                    "state=${revisited.playbackState} playing=${revisited.isPlaying} pwr=${revisited.playWhenReady} " +
+                    "pos=${revisited.currentPosition}/${revisited.duration} idx=${revisited.currentMediaItemIndex}/${revisited.mediaItemCount} " +
+                    "mediaId=${revisited.currentMediaItem?.mediaId}"
+            }
+            throw AssertionError("Auto-next timed out: $diag", timeout)
+        }
+        assertFalse("Gapless auto-next must never drop firstFrameRendered back to black", droppedFirstFrameDuringAutoNext)
+        assertFalse("Gapless auto-next must never show the next-episode placeholder", sawPlaceholderDuringAutoNext)
         val automatic = awaitEpisode(model, 1)
-        assertNotSame("End-of-episode must advance to one new player", revisited, automatic)
-        compose.runOnIdle { assertEquals(Player.STATE_IDLE, revisited.playbackState) }
+        assertSame("Gapless end-of-episode must stay on the same player", revisited, automatic)
 
         compose.onNodeWithTag("player_episode_picker").performClick()
         compose.onNodeWithTag("player_episode_2").performClick()
         val selected = awaitEpisode(model, 2)
-        assertNotSame(automatic, selected)
-        compose.runOnIdle { assertEquals(Player.STATE_IDLE, automatic.playbackState) }
+        assertSame(automatic, selected)
         compose.onNodeWithTag("player_back").performClick()
         compose.waitUntil(10_000) {
             var empty = false

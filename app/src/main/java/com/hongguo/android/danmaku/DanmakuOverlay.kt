@@ -43,13 +43,15 @@ internal fun DanmakuOverlay(
             loader.durationMs = durationMs
             val active = player
             if (active != null) {
-                withContext(Dispatchers.IO) { runCatching { loader.loadUpTo(active.currentPosition) } }
-                Log.d(TAG, "loaded up to ${active.currentPosition}ms, buffered=${loader.buffered}")
+                val start = active.currentPosition.coerceAtLeast(0)
+                withContext(Dispatchers.IO) { runCatching { loader.loadUpTo(start) } }
+                Log.d(TAG, "loaded up to ${start}ms, buffered=${loader.buffered}")
             }
         }
     }
     // A plain holder, not Compose state: re-binding must not re-run composition.
     val boundPlayer = remember { arrayOfNulls<ExoPlayer>(1) }
+    val boundLoader = remember { arrayOfNulls<DanmakuLoader>(1) }
     AndroidView(
         factory = { context ->
             DanmakuView(context).also {
@@ -64,12 +66,14 @@ internal fun DanmakuOverlay(
                 settings.density)
             val active = player
             if (active == null) {
-                if (boundPlayer[0] != null) {
+                if (boundPlayer[0] != null || boundLoader[0] != null) {
                     view.unbind()
                     boundPlayer[0] = null
+                    boundLoader[0] = null
                 }
-            } else if (boundPlayer[0] !== active) {
+            } else if (boundPlayer[0] !== active || boundLoader[0] !== loader) {
                 boundPlayer[0] = active
+                boundLoader[0] = loader
                 view.bind(loader, { active.currentPosition.coerceAtLeast(0) }, needMore = { position ->
                     scope.launch(Dispatchers.IO) { runCatching { loader.loadUpTo(position) } }
                 })
@@ -83,6 +87,7 @@ internal fun DanmakuOverlay(
         onRelease = { view ->
             view.unbind()
             boundPlayer[0] = null
+            boundLoader[0] = null
         },
         modifier = modifier,
     )
