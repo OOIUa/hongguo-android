@@ -112,7 +112,7 @@ public final class AppSource {
 
     /**
      * 取某集的 App 直链。quality 为空 / best / auto 时按「H.264 优先、清晰度优先」
-     * 自动选流；指定数值（如 1080p）时只选择对应清晰度。
+     * 自动选流；指定数值（如 1080p）时优先匹配该清晰度，缺档时自动回退到最接近的可播放清晰度。
      *
      * @return 可播放轨道；任何一步失败都抛异常，由调用方决定是否回落老路
      */
@@ -210,18 +210,14 @@ public final class AppSource {
             }
         }
         checkPlaybackCancellation();
-        int wanted = pixelsOf(quality);
         if (attempts.canUseGuest()) {
             if (System.nanoTime() >= deadline) throw new SocketTimeoutException("播放取流超时");
             Stream.VideoTrack track = guest.get(seriesId, vid, deadline);
             checkPlaybackCancellation();
             if (System.nanoTime() >= deadline) throw new SocketTimeoutException("播放取流超时");
-            if (wanted > 0 && pixelsOf(track.definition) != wanted) throw new QualityUnavailableException(wanted);
             return track;
         }
-        Exception failure = attempts.failure();
-        if (wanted > 0 && failure instanceof ByteVc2Only) throw new QualityUnavailableException(wanted);
-        throw failure;
+        throw attempts.failure();
     }
 
     private static Stream.VideoTrack nativeResult(Stream.VideoTrack track, PlaybackDevice.Identity identity,
@@ -263,7 +259,7 @@ public final class AppSource {
             stopIfPlaybackTerminal(error, identity);
             if (receivedModel || !(error instanceof EmptyPlaybackResponseException
                     || error instanceof IOException || error instanceof PlaybackHttpException)) {
-                if (modelError == null || error instanceof QualityUnavailableException) modelError = error;
+                if (modelError == null) modelError = error;
                 else if (error != modelError) modelError.addSuppressed(error);
             } else if (error instanceof EmptyPlaybackResponseException) {
                 empty = true;
@@ -309,12 +305,6 @@ public final class AppSource {
 
     private static void checkPlaybackCancellation() throws InterruptedIOException {
         if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException("播放请求已取消");
-    }
-
-    public static final class QualityUnavailableException extends IllegalStateException {
-        QualityUnavailableException(int pixels) {
-            super("本集没有可播放的 " + pixels + "p 片源，请选择其他画质。");
-        }
     }
 
     public static final class PlaybackRejectedException extends IllegalStateException {
@@ -691,25 +681,22 @@ public final class AppSource {
         for (Row r : rows) {
             if (r.codecRank >= 2) continue;               // 只要 H.264 / HEVC
             if (minimumPixels > 0 && r.shortSide < minimumPixels) continue;
-            if (wantPx > 0 && r.qualityPixels() != wantPx) continue;
             ok.add(r);
         }
         if (auto) {
             ok.sort((a, b) -> a.codecRank != b.codecRank
                     ? a.codecRank - b.codecRank : b.pixels - a.pixels);
         } else {
-            ok.sort((a, b) -> Integer.compare(a.codecRank, b.codecRank));
+            ok.sort((a, b) -> compareManualQuality(a, b, wantPx));
         }
         if (ok.isEmpty()) {
             boolean compatible = false, byteVc2 = false;
             for (Row r : rows) {
-                if (wantPx > 0 && r.qualityPixels() != wantPx) continue;
                 compatible |= r.codecRank < 2;
                 byteVc2 |= r.codec.equals("bytevc2") || r.codec.equals("bvc2");
             }
             // 目前只见到备用接口的兼容请求能换编码（见 fallbackTrack）。
             if (!compatible && byteVc2) throw new ByteVc2Only();
-            if (wantPx > 0) throw new QualityUnavailableException(wantPx);
             throw new IllegalStateException("本集暂未提供兼容的 H.264/HEVC 片源");
         }
 
@@ -1279,6 +1266,17 @@ public final class AppSource {
                     item.get("quality_desc"));
             return definition.matches("(?i)[0-9]{2,5}p?") ? pixelsOf(definition) : 0;
         }
+    }
+
+    /** 优先精确或最接近目标短边像素；等距时选更清晰档位，同清晰度按 H.264 优先于 HEVC。 */
+    private static int compareManualQuality(Row a, Row b, int wantPx) {
+        int aPx = a.qualityPixels();
+        int bPx = b.qualityPixels();
+        int aDist = aPx > 0 ? Math.abs(aPx - wantPx) : Integer.MAX_VALUE;
+        int bDist = bPx > 0 ? Math.abs(bPx - wantPx) : Integer.MAX_VALUE;
+        if (aDist != bDist) return Integer.compare(aDist, bDist);
+        if (aPx != bPx) return Integer.compare(bPx, aPx);
+        return Integer.compare(a.codecRank, b.codecRank);
     }
 
     private static Row toRow(Map<String, Object> item) {

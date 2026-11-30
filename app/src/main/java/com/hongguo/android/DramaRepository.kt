@@ -65,6 +65,7 @@ data class PreparedVideo(
     val path: String,
     val requestId: Long = 0,
     val session: ProgressiveMedia.Session? = null,
+    val qualityLabel: String = "",
 )
 
 /** UI uses the on-device Java core directly; no localhost service is involved. */
@@ -196,13 +197,14 @@ class DramaRepository {
                 listener.update("resolving", 0, -1)
                 val track = AppSource.fetch(episode.id, quality, seriesId)
                 context.ensureActive()
+                val qualityLabel = track.definition.orEmpty().takeUnless { it == "?" }.orEmpty()
                 track.publicDurationSeconds?.let { duration ->
-                    Stream.cachedPath(episode.id, quality, duration)?.let { return@runInterruptible PreparedVideo(episode.id, it) }
+                    Stream.cachedPath(episode.id, quality, duration)?.let { return@runInterruptible PreparedVideo(episode.id, it, qualityLabel = qualityLabel) }
                 }
                 try {
                     allocated = ProgressiveMedia.open(track, listener)
                     opening = false
-                    PreparedVideo(episode.id, "", session = allocated)
+                    PreparedVideo(episode.id, "", session = allocated, qualityLabel = qualityLabel)
                 } catch (cancelled: CancellationException) { throw cancelled }
                 catch (unsupported: ProgressiveMedia.UnsupportedException) {
                     if (!allowFallback) throw unsupported
@@ -211,7 +213,7 @@ class DramaRepository {
                         override fun update(stage: String, done: Long, total: Long) { if (context.isActive) progress(stage, done, total) }
                         override fun isCancelled(): Boolean = !context.isActive || Thread.currentThread().isInterrupted
                     })
-                    PreparedVideo(episode.id, path)
+                    PreparedVideo(episode.id, path, qualityLabel = qualityLabel)
                 }
             }
             handedOff = true
@@ -250,7 +252,6 @@ fun readableFailure(error: Throwable, action: String): String {
         return "推荐接口暂未返回新作品（最近已去重 ${it.remembered} 部），可稍后刷新，或切换其他分类继续发现。"
     }
     chain.filterIsInstance<PublicEpisodeSource.GuestPlaybackException>().firstOrNull()?.message?.let { return it }
-    chain.filterIsInstance<AppSource.QualityUnavailableException>().firstOrNull()?.message?.let { return it }
     chain.firstNotNullOfOrNull { it as? AppSource.PlaybackRejectedException }?.let {
         return it.message ?: "播放服务拒绝请求，请稍后重试。"
     }

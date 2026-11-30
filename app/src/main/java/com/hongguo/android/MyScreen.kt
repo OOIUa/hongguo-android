@@ -939,6 +939,82 @@ internal fun PlaybackSettingsScreen(state: HongguoUiState, model: HongguoViewMod
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text("默认播放清晰度", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            text = "默认自动，本集无所选档位时自动匹配最接近画质",
+                            color = Muted,
+                            fontSize = 12.sp,
+                            lineHeight = 19.sp,
+                        )
+                    }
+                    Text(
+                        text = playbackQualityLabel(state.playbackQuality),
+                        color = AccentInk,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .selectableGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    PlaybackQualities.forEach { quality ->
+                        val selected = state.playbackQuality == quality
+                        val label = playbackQualityLabel(quality)
+                        val tagId = quality.ifEmpty { "auto" }
+                        val chipShape = RoundedCornerShape(12.dp)
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 40.dp)
+                                .clip(chipShape)
+                                .background(if (selected) SoftOrange else Canvas)
+                                .border(
+                                    width = 1.dp,
+                                    color = if (selected) Orange else Color.Transparent,
+                                    shape = chipShape,
+                                )
+                                .selectable(selected = selected, role = Role.RadioButton) {
+                                    model.setDefaultPlaybackQuality(quality)
+                                }
+                                .testTag("settings_quality_$tagId"),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = label,
+                                color = if (selected) AccentInk else Ink,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        Surface(
+            shape = cardShape,
+            color = CardSurface,
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, Line, cardShape),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text("默认播放倍速", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)

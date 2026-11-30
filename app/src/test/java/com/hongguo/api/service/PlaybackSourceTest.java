@@ -585,28 +585,45 @@ public class PlaybackSourceTest {
         assertEquals("https://v1.qznovelvod.com/1080.mp4", t.url);
     }
 
-    @Test public void manualQualityNeverSubstitutesANearbyTrack() throws Exception {
+    @Test public void manualQualityPrefersExactMatchAndFallsBackToNearestAvailableTrack() throws Exception {
         String vid = "123";
-        Map<String, Object> low = item("h264", 854, 480, "https://v1.qznovelvod.com/low.mp4", null);
-        Map<String, Object> high = item("h264", 1080, 1920, "https://v1.qznovelvod.com/high.mp4", null);
+        Map<String, Object> low = item("h264", 854, 480, "https://v1.qznovelvod.com/480.mp4", null);
+        Map<String, Object> midHevc = item("bytevc1", 720, 1280, "https://v1.qznovelvod.com/720-hevc.mp4", null);
+        Map<String, Object> midAvc = item("h264", 720, 1280, "https://v1.qznovelvod.com/720-h264.mp4", null);
+        Map<String, Object> high = item("h264", 1080, 1920, "https://v1.qznovelvod.com/1080.mp4", null);
         Map<String, Object> model = Json.obj();
-        model.put("video_list", Arrays.asList(high, low));
+        model.put("video_list", Arrays.asList(high, midHevc, midAvc, low));
         assertEquals(low.get("main_url"), AppSource.parseModel(vid, response(vid, model), "480p", Long.MAX_VALUE).url);
-        assertTrue(assertThrows(AppSource.QualityUnavailableException.class,
-                () -> AppSource.parseModel(vid, response(vid, model), "720p", Long.MAX_VALUE))
-                .getMessage().contains("720p"));
+        assertEquals("同清晰度优先 H.264", midAvc.get("main_url"),
+                AppSource.parseModel(vid, response(vid, model), "720p", Long.MAX_VALUE).url);
+
+        // 缺少 720p 时按最接近短边自动回退（480p 距 720p 为 240，1080p 距 720p 为 360）
+        model.put("video_list", Arrays.asList(high, low));
+        assertEquals(low.get("main_url"), AppSource.parseModel(vid, response(vid, model), "720p", Long.MAX_VALUE).url);
+
+        // 常见 540p + 1080p 组合下，选 480p / 720p 均就近回退到 540p，不中断播放
+        Map<String, Object> p540 = item("h264", 540, 960, "https://v1.qznovelvod.com/540.mp4", null);
+        model.put("video_list", Arrays.asList(high, p540));
+        assertEquals(p540.get("main_url"), AppSource.parseModel(vid, response(vid, model), "480p", Long.MAX_VALUE).url);
+        assertEquals(p540.get("main_url"), AppSource.parseModel(vid, response(vid, model), "720p", Long.MAX_VALUE).url);
+        assertEquals(high.get("main_url"), AppSource.parseModel(vid, response(vid, model), "1080p", Long.MAX_VALUE).url);
+
+        // 距离相等时（360p 与 1080p 均距 720p 360 像素）优先选更清晰档位
+        Map<String, Object> p360 = item("h264", 360, 640, "https://v1.qznovelvod.com/360.mp4", null);
+        model.put("video_list", Arrays.asList(p360, high));
+        assertEquals(high.get("main_url"), AppSource.parseModel(vid, response(vid, model), "720p", Long.MAX_VALUE).url);
     }
 
-    @Test public void supplementalListCannotSubstituteAHigherQuality() throws Exception {
+    @Test public void supplementalListFallsBackToNearestQualityWhenRequestedTierIsMissing() throws Exception {
         String vid = "123";
         Map<String, Object> model = Json.obj();
         model.put("fallback_api", "https://vod.snssdk.com/video/fallback");
         AppSource.setPlaybackFallbackForTest((url, deadline) -> fallbackReply("v0abc", 60, 1080));
-        assertThrows(AppSource.QualityUnavailableException.class,
-                () -> AppSource.parseModel(vid, response(vid, model), "720p", Long.MAX_VALUE));
+        assertEquals("https://v1.qznovelvod.com/keyed.mp4",
+                AppSource.parseModel(vid, response(vid, model), "720p", Long.MAX_VALUE).url);
     }
 
-    @Test public void websiteCanOnlySatisfyItsReportedManualQuality() throws Exception {
+    @Test public void websiteFallbackStillPlaysUnderManualQualityPreference() throws Exception {
         PlaybackDevice.resetForTest((url, headers, body) -> okReply());
         AppSource.setSinglePlaybackForTest((vid, quality, identity, deadline) -> {
             throw new AppSource.EmptyPlaybackResponseException();
@@ -615,11 +632,10 @@ public class PlaybackSourceTest {
         AppSource.setPlaybackPostForTest((body, identity, host, deadline) -> { throw new AppSource.EmptyPlaybackResponseException(); });
         Stream.VideoTrack track = new Stream.VideoTrack();
         AppSource.setAdditionalPlaybackForTest(null, null, (series, vid, deadline) -> track);
-        track.definition = "网页 720P";
+        track.definition = "网页 360P";
         assertSame(track, AppSource.fetch("1", "720p", "99"));
-        assertThrows(AppSource.QualityUnavailableException.class, () -> AppSource.fetch("1", "480p", "99"));
         track.definition = "网页片源";
-        assertThrows(AppSource.QualityUnavailableException.class, () -> AppSource.fetch("1", "720p", "99"));
+        assertSame(track, AppSource.fetch("1", "1080p", "99"));
     }
 
     /** 内联 1080P 缺加密信息；备用接口返回带密钥的片源。 */

@@ -94,7 +94,7 @@ public final class Stream {
         }
         String suffix = publicDuration == null ? ".play.mp4" : ".guest.play.mp4";
         String key = qualityOf(quality);
-        // Earlier numeric requests accepted a higher resolution and could cache it under the requested name.
+        // Manual quality preferences keep dedicated cache files separate from automatic and legacy entries.
         if (!"best".equals(key)) key += ".exact";
         return cacheDir().resolve(vid + "_" + key + suffix);
     }

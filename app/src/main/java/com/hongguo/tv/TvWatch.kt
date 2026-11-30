@@ -29,6 +29,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.common.Player
 import com.hongguo.account.AccountViewModel
 import com.hongguo.android.*
 import com.hongguo.android.danmaku.DanmakuOverlay
@@ -39,6 +40,8 @@ private val panelColor = Color(0xff211e22)
 private val secondaryText = Color(0xffd6cdd0)
 internal val tvSpeeds = PlaybackSpeeds
 internal fun speedLabel(value: Float) = playbackSpeedLabel(value)
+internal val tvQualities = PlaybackQualities
+internal fun qualityLabel(value: String) = playbackQualityLabel(value)
 
 @Composable
 internal fun TvWatch(state: HongguoUiState, model: HongguoViewModel, account: AccountViewModel) {
@@ -152,6 +155,7 @@ private fun WatchPlayer(state: HongguoUiState, model: HongguoViewModel, account:
     val playback = rememberVideoPlayback(
         video = state.video,
         initialPositionMs = state.resumePositionMs,
+        initialPlayWhenReady = state.resumePlayWhenReady,
         model = model,
         playbackSpeed = state.playbackSpeed,
         queuedNextVideo = state.queuedNextVideo,
@@ -241,6 +245,7 @@ private fun WatchPlayer(state: HongguoUiState, model: HongguoViewModel, account:
                     TvButton("+10 秒", { seek(10000) }, enabled = playback.durationMs > 0)
                     TvButton("下一集", model::nextEpisode, enabled = state.episodePosition < detail.episodes.lastIndex)
                     TvButton("选集", { openPanel("选集") }, focusedAction("选集"))
+                    TvButton("画质 ${qualityLabel(state.playbackQuality)}", { openPanel("画质") }, focusedAction("画质"))
                     TvButton(speedLabel(state.playbackSpeed), { openPanel("倍速") }, focusedAction("倍速"))
                     TvButton("收藏", { openPanel("收藏") }, focusedAction("收藏"))
                     TvButton("弹幕", { openPanel("弹幕") }, focusedAction("弹幕"))
@@ -250,6 +255,30 @@ private fun WatchPlayer(state: HongguoUiState, model: HongguoViewModel, account:
     }
     when (panel) {
         "选集" -> EpisodeChooser(detail, state.episodePosition, { panel = "" }) { index -> panel = ""; model.playEpisode(index) }
+        "画质" -> WatchDialog(panel, { panel = "" }) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                tvQualities.forEach { quality ->
+                    TvButton(qualityLabel(quality), {
+                        val player = playback.player.takeIf { state.video != null }
+                        val ended = player?.playbackState == Player.STATE_ENDED
+                        val positionMs = when {
+                            player == null -> -1L
+                            ended -> 0L
+                            else -> player.currentPosition
+                        }
+                        val playWhenReady = when {
+                            player == null -> state.resumePlayWhenReady
+                            ended -> true
+                            else -> player.playWhenReady
+                        }
+                        model.setPlaybackQuality(quality, positionMs, playWhenReady)
+                        panel = ""
+                    }, if (state.playbackQuality == quality) Modifier.focusRequester(panelFocus) else Modifier,
+                        selected = state.playbackQuality == quality)
+                }
+            }
+            LaunchedEffect(Unit) { panelFocus.requestFocus() }
+        }
         "倍速" -> WatchDialog(panel, { panel = "" }) {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 tvSpeeds.forEach { speed -> TvButton(speedLabel(speed), { model.setPlaybackSpeed(speed); panel = "" }, if (state.playbackSpeed == speed) Modifier.focusRequester(panelFocus) else Modifier, selected = state.playbackSpeed == speed) }

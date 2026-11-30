@@ -75,8 +75,6 @@ data class FeedState(
     val loaded: Boolean = false,
 )
 
-internal val PlaybackQualities = listOf("", "480p", "720p", "1080p")
-
 data class HongguoUiState(
     val tab: AppTab = AppTab.HOME,
     val accountPageVisit: Long = 0,
@@ -647,6 +645,14 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
         mutableState.update { it.copy(playbackSpeed = speed) }
     }
 
+    /** Updates the persisted default quality from settings without starting or reopening playback. */
+    fun setDefaultPlaybackQuality(quality: String) {
+        if (quality !in PlaybackQualities || quality == state.value.playbackQuality) return
+        discardPrefetch()
+        preferences.edit { putString("playback_quality", quality) }
+        mutableState.update { it.copy(playbackQuality = quality) }
+    }
+
     /** 弹幕开关; the panel's own switch and the player's chip both land here. */
     fun setDanmakuEnabled(enabled: Boolean) = setDanmaku(state.value.danmaku.copy(enabled = enabled))
 
@@ -774,8 +780,8 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
         mutableState.update {
             it.copy(selectedCard = card, detail = null, loadingDetail = true, detailError = null, related = emptyList(), reviewFirstPage = null,
                 video = null, queuedNextVideo = null, preparing = false, preparationStage = "", playbackError = null,
-                episodePosition = -1, playbackStatus = "", firstFrameRendered = false, resumePositionMs = 0, playerOpen = false,
-                detailReturnsToPlayer = false, lastTransitionAutomatic = false)
+                episodePosition = -1, playbackStatus = "", firstFrameRendered = false, resumePositionMs = 0,
+                resumePlayWhenReady = true, playerOpen = false, detailReturnsToPlayer = false, lastTransitionAutomatic = false)
         }
         relatedJob?.cancel()
         relatedJob = viewModelScope.launch {
@@ -943,8 +949,11 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun retryPlayback() {
-        val position = state.value.episodePosition
-        if (position >= 0) playEpisode(position)
+        val current = state.value
+        if (current.episodePosition >= 0) {
+            playEpisode(current.episodePosition, resumeOverrideMs = current.resumePositionMs,
+                playWhenReady = current.resumePlayWhenReady)
+        }
     }
 
     fun openPlayer() {
@@ -980,7 +989,7 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
         resumePreparationOnForeground = false
         mutableState.update { it.copy(playerOpen = false, video = null, queuedNextVideo = null, preparing = false,
             preparationStage = "", playbackError = null, playbackStatus = "", firstFrameRendered = false,
-            detailReturnsToPlayer = false, lastTransitionAutomatic = false) }
+            resumePlayWhenReady = true, detailReturnsToPlayer = false, lastTransitionAutomatic = false) }
         releaseVideo(previous)
     }
 
@@ -1090,6 +1099,7 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
                 playbackStatus = "正在播放",
                 firstFrameRendered = true,
                 resumePositionMs = 0L,
+                resumePlayWhenReady = true,
                 playerOpen = true,
                 detailReturnsToPlayer = false,
                 lastTransitionAutomatic = true,
@@ -1227,8 +1237,8 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
         cancelDetailAndMedia()
         mutableState.update { it.copy(selectedCard = null, detail = null, loadingDetail = false, detailError = null, reviewFirstPage = null,
             preparing = false, video = null, queuedNextVideo = null, playbackError = null, episodePosition = -1,
-            playbackStatus = "", firstFrameRendered = false, playerOpen = false, detailReturnsToPlayer = false,
-            lastTransitionAutomatic = false) }
+            playbackStatus = "", firstFrameRendered = false, resumePlayWhenReady = true, playerOpen = false,
+            detailReturnsToPlayer = false, lastTransitionAutomatic = false) }
     }
 
     private fun cancelDetailAndMedia() {

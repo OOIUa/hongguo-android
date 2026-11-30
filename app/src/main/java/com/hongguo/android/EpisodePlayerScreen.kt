@@ -41,6 +41,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
@@ -443,11 +444,26 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
     var pagerHeightPx by remember { mutableIntStateOf(0) }
     var speedAnchor by remember { mutableStateOf<Rect?>(null) }
     var qualityAnchor by remember { mutableStateOf<Rect?>(null) }
+    var pendingQualityNotice by remember(detail.id) { mutableStateOf<Pair<Long, String>?>(null) }
+    LaunchedEffect(activeVideo?.requestId) {
+        val pending = pendingQualityNotice ?: return@LaunchedEffect
+        val video = activeVideo ?: return@LaunchedEffect
+        if (video.requestId != pending.first) {
+            pendingQualityNotice = null
+            qualityFallbackNotice(pending.second, video.qualityLabel)?.let {
+                Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
     val qualityButton: @Composable () -> Unit = {
-        val currentQuality = state.playbackQuality.ifEmpty { "自动" }
-        TextButton(onClick = { showQuality = true }, modifier = Modifier.testTag("player_quality")
-            .onGloballyPositioned { qualityAnchor = it.boundsInRoot() }
-            .semantics { contentDescription = "清晰度，当前$currentQuality" }) {
+        val currentQuality = playbackQualityLabel(state.playbackQuality)
+        TextButton(
+            onClick = { showQuality = !showQuality; if (showQuality) showSpeed = false },
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+            modifier = Modifier.testTag("player_quality")
+                .onGloballyPositioned { qualityAnchor = it.boundsInRoot() }
+                .semantics { contentDescription = "清晰度，当前$currentQuality" },
+        ) {
             Text("画质 $currentQuality", color = Color.White, fontSize = 13.sp,
                 fontWeight = FontWeight.Medium, maxLines = 1)
         }
@@ -630,13 +646,15 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                         lineHeight = 25.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
                     Icon(Icons.Rounded.ChevronRight, null, tint = Color.White.copy(alpha = .8f), modifier = Modifier.size(22.dp))
                 }
-                qualityButton()
-                TextButton(onClick = { showFavorites = true }, modifier = Modifier.testTag("player_favorite_options")
-                    .semantics { contentDescription = "收藏选项" }) {
-                    Icon(if (anyFavorite) Icons.Rounded.Star else Icons.Outlined.StarBorder, null,
-                        tint = if (anyFavorite) Orange else Color.White, modifier = Modifier.size(24.dp))
-                    Spacer(Modifier.width(5.dp))
-                    Text(if (anyFavorite) "已收藏" else "收藏", color = Color.White, fontSize = 12.sp, maxLines = 1)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    qualityButton()
+                    TextButton(onClick = { showFavorites = true }, modifier = Modifier.testTag("player_favorite_options")
+                        .semantics { contentDescription = "收藏选项" }) {
+                        Icon(if (anyFavorite) Icons.Rounded.Star else Icons.Outlined.StarBorder, null,
+                            tint = if (anyFavorite) Orange else Color.White, modifier = Modifier.size(24.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text(if (anyFavorite) "已收藏" else "收藏", color = Color.White, fontSize = 12.sp, maxLines = 1)
+                    }
                 }
             }
             val duration = playback.durationMs
@@ -683,7 +701,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                 DanmakuControl(enabled = state.danmaku.enabled, onToggle = { model.setDanmakuEnabled(!state.danmaku.enabled) },
                     onSettings = { showDanmaku = true })
                 if (landscape) qualityButton()
-                TextButton(onClick = { showSpeed = !showSpeed }, modifier = Modifier.testTag("player_speed")
+                TextButton(onClick = { showSpeed = !showSpeed; if (showSpeed) showQuality = false }, modifier = Modifier.testTag("player_speed")
                     .onGloballyPositioned { speedAnchor = it.boundsInRoot() }
                     .semantics { contentDescription = "播放速度，当前${playbackSpeedLabel(state.playbackSpeed)}" }) {
                     Text("倍速 ${playbackSpeedLabel(state.playbackSpeed)}",
@@ -701,17 +719,31 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
         if (showSpeed && !chromeHidden) speedAnchor?.let { anchor ->
             PlaybackOptionPicker(state.playbackSpeed, PlaybackSpeeds.asReversed(), anchor, playerOrigin,
                 tag = "player_speed", optionName = "倍速", label = ::playbackSpeedLabel,
-                onSelect = { model.setPlaybackSpeed(it); showSpeed = false }, onDismiss = { showSpeed = false })
+                onSelect = { model.setPlaybackSpeed(it); showSpeed = false }, onDismiss = { showSpeed = false },
+                itemMinHeight = 40.dp)
         }
         if (showQuality && !chromeHidden) qualityAnchor?.let { anchor ->
             PlaybackOptionPicker(state.playbackQuality, PlaybackQualities, anchor, playerOrigin,
-                tag = "player_quality", optionName = "清晰度", label = { it.ifEmpty { "自动" } },
+                tag = "player_quality", optionName = "清晰度", label = ::playbackQualityLabel,
                 onSelect = { quality ->
-                    val player = playback.player.takeIf { activeVideo != null }
-                    model.setPlaybackQuality(quality, player?.currentPosition ?: -1L,
-                        player?.playWhenReady ?: state.resumePlayWhenReady)
+                    if (quality != state.playbackQuality) {
+                        val player = playback.player.takeIf { activeVideo != null }
+                        val ended = player?.playbackState == Player.STATE_ENDED
+                        val positionMs = when {
+                            player == null -> -1L
+                            ended -> 0L
+                            else -> player.currentPosition
+                        }
+                        val playWhenReady = when {
+                            player == null -> state.resumePlayWhenReady
+                            ended -> true
+                            else -> player.playWhenReady
+                        }
+                        pendingQualityNotice = if (quality.isNotEmpty()) (activeVideo?.requestId ?: -1L) to quality else null
+                        model.setPlaybackQuality(quality, positionMs, playWhenReady)
+                    }
                     showQuality = false
-                }, onDismiss = { showQuality = false })
+                }, onDismiss = { showQuality = false }, itemMinHeight = 48.dp)
         }
 
         PlayerSidePanel(visible = landscape && showEpisodes, onDismiss = { showEpisodes = false }, tag = "player_episode_panel") {

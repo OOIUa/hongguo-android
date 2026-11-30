@@ -165,6 +165,10 @@ private fun TvPlaybackSettings(
         Heading("播放设置")
         TvButton("自动连播下一集　${if (state.autoPlayNext) "开" else "关"}", { model.setAutoPlayNext(!state.autoPlayNext) })
         TvButton("下一集预加载　${if (state.preloadNext) "开" else "关"}", { model.setPreloadNext(!state.preloadNext) })
+        TvButton("默认清晰度　${qualityLabel(state.playbackQuality)}", {
+            val index = tvQualities.indexOf(state.playbackQuality).coerceAtLeast(0)
+            model.setDefaultPlaybackQuality(tvQualities[(index + 1) % tvQualities.size])
+        })
         TvButton("播放倍速　${speedLabel(state.playbackSpeed)}", {
             val index = tvSpeeds.indexOf(state.playbackSpeed)
             model.setPlaybackSpeed(tvSpeeds[(index + 1) % tvSpeeds.size])

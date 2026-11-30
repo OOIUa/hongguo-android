@@ -1,5 +1,6 @@
 package com.hongguo.tv
 
+import com.hongguo.android.PlaybackQualities
 import com.hongguo.android.PlaybackSpeeds
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -82,5 +83,11 @@ class TvModeTest {
         assertEquals(PlaybackSpeeds, tvSpeeds)
         assertEquals("2.5×", speedLabel(2.5f))
         assertEquals("3×", speedLabel(3f))
+    }
+
+    @Test fun tvQualitiesMatchSharedPlaybackQualities() {
+        assertEquals(PlaybackQualities, tvQualities)
+        assertEquals("自动", qualityLabel(""))
+        assertEquals("1080p", qualityLabel("1080p"))
     }
 }

@@ -3,6 +3,7 @@ package com.hongguo.android
 import com.hongguo.account.AccountSessionStatus
 import com.hongguo.account.AccountState
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -79,5 +80,17 @@ class CacheStorageAndUpdateNotesTest {
         assertEquals(listOf(.5f, .75f, 1f, 1.25f, 1.5f, 2f, 2.5f, 3f), PlaybackSpeeds)
         assertEquals("2.5×", playbackSpeedLabel(2.5f))
         assertEquals("3×", playbackSpeedLabel(3f))
+    }
+
+    @Test
+    fun playbackQualitiesDefaultToAutoAndReportFallbackCleanly() {
+        assertEquals(listOf("", "480p", "720p", "1080p"), PlaybackQualities)
+        assertEquals("自动", playbackQualityLabel(""))
+        assertEquals("720p", playbackQualityLabel("720p"))
+        assertNull(qualityFallbackNotice("", "540p"))
+        assertNull(qualityFallbackNotice("720p", "720p"))
+        assertNull(qualityFallbackNotice("720p", "716p"))
+        assertEquals("本集无 720p，已自动切换为 540p", qualityFallbackNotice("720p", "540p"))
+        assertEquals("本集无 1080p，已自动切换为 网页 360P", qualityFallbackNotice("1080p", "网页 360P"))
     }
 }
