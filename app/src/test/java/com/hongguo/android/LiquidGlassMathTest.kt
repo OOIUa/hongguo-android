@@ -85,4 +85,24 @@ class LiquidGlassMathTest {
         assertTrue(edge.top >= 0f)
         assertTrue(edge.top + edge.height <= 62f)
     }
+
+    @Test fun dropletBoundsMatchRestingPlatterAndSwellContinuouslyAlongBothAxes() {
+        val bounds = DropletBounds()
+        // At rest (liquid = 0), horizontal bounds match the exact 4dp-inset resting platter for every tab.
+        for (tab in 0..3) {
+            bounds.update(360f, 58f, 4, tab.toFloat(), 0f, 0f, density = 1f, vertical = false)
+            assertEquals(0f, bounds.liquid, 1e-4f)
+            assertEquals(tab * 90f + 4f, bounds.left, 1e-3f)
+            assertEquals(4f, bounds.top, 1e-3f)
+            assertEquals(82f, bounds.width, 1e-3f)
+            assertEquals(50f, bounds.height, 1e-3f)
+        }
+
+        // When held on vertical rail midpoint (1.5f), bounds center symmetrically between tab 1 and tab 2 and swell past edges.
+        bounds.update(60f, 256f, 4, position = 1.5f, velocity = 0f, press = 1f, density = 1f, vertical = true)
+        assertEquals(1f, bounds.liquid, 1e-4f)
+        assertEquals(128f, bounds.top + bounds.height * 0.5f, 1e-3f)
+        assertTrue(bounds.width > 60f)
+        assertTrue(bounds.height > 56f)
+    }
 }

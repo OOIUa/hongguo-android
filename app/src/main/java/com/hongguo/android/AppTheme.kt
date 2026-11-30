@@ -91,7 +91,7 @@ internal object ThemePreferences {
 /** Bottom bar look, chosen in 我的 › 设置. */
 enum class NavBarStyle(val key: String, val label: String) {
     CLASSIC("classic", "经典"),
-    GLASS("glass", "悬浮玻璃");
+    GLASS("glass", "液态玻璃");
 
     companion object {
         /** A saved choice wins; otherwise HyperOS (澎湃OS) starts with the glass capsule and other phones with the classic bar. */

@@ -8,11 +8,9 @@ import android.graphics.RuntimeShader
 import android.graphics.Shader
 import android.os.Build
 import androidx.annotation.RequiresApi
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -61,11 +59,15 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
@@ -86,6 +88,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.font.FontWeight
@@ -159,6 +162,77 @@ internal fun floatingNavClearance(): Dp =
  */
 internal fun glassBackdropScale(density: Float): Float =
     if (density <= 0f) 0.5f else (1.5f / density).coerceIn(0.45f, 0.75f)
+
+/**
+ * Shared zero-allocation bounds holder for the active selection pill / swelling crystal droplet.
+ * Used identically by the optical droplet shader AND the per-pixel tab color clip mask so active tinting
+ * stays locked pixel-for-pixel to the droplet's exact physical position (matching native iOS 26 Liquid Glass).
+ */
+internal class DropletBounds {
+    var left: Float = 0f; private set
+    var top: Float = 0f; private set
+    var width: Float = 0f; private set
+    var height: Float = 0f; private set
+    var radius: Float = 0f; private set
+    var liquid: Float = 0f; private set
+
+    fun update(
+        barWidth: Float,
+        barHeight: Float,
+        tabCount: Int,
+        position: Float,
+        velocity: Float,
+        press: Float,
+        density: Float,
+        vertical: Boolean,
+    ) {
+        val rawPress = press.coerceIn(0f, 1f)
+        val speed = abs(velocity)
+        liquid = maxOf(rawPress, (speed * 0.085f).coerceIn(0f, 0.88f))
+
+        val trackLength = if (vertical) barHeight else barWidth
+        val trackWidth = if (vertical) barWidth else barHeight
+        val itemLength = trackLength / tabCount.coerceAtLeast(1)
+        val stretch = (speed * 0.018f).coerceIn(0f, 0.26f)
+        val inset = 4f * density
+        val baseLength = (itemLength - inset * 2f).coerceAtLeast(24f)
+        val baseBreadth = (trackWidth - inset * 2f).coerceAtLeast(24f)
+
+        // Continuously grows from the exact resting platter at liquid=0 to a ~4.5dp overhanging water drop at liquid=1.
+        val alongGrow = 6f * density * liquid + itemLength * 0.22f * stretch
+        val crossGrow = 5.0f * density * liquid - 3.2f * density * stretch
+        val length = (baseLength + alongGrow).coerceAtMost(trackLength + 8f * density)
+        val breadth = (baseBreadth + crossGrow * 2f).coerceIn(baseBreadth * 0.88f, trackWidth + 10f * density)
+
+        val centerAlong = (position + 0.5f) * itemLength
+        val endMargin = inset * (1f - liquid) - 3f * density * liquid
+        val minAlong = endMargin
+        val maxAlong = trackLength - length - endMargin
+        val along = (centerAlong - length * 0.5f).coerceIn(minAlong, maxAlong.coerceAtLeast(minAlong))
+        val across = (trackWidth - breadth) * 0.5f
+
+        left = if (vertical) across else along
+        top = if (vertical) along else across
+        width = if (vertical) breadth else length
+        height = if (vertical) length else breadth
+        radius = minOf(width, height) * 0.5f
+    }
+
+    fun writeTo(path: Path) {
+        path.rewind()
+        if (width > 0f && height > 0f) {
+            path.addRoundRect(
+                RoundRect(
+                    left = left,
+                    top = top,
+                    right = left + width,
+                    bottom = top + height,
+                    cornerRadius = CornerRadius(radius, radius),
+                ),
+            )
+        }
+    }
+}
 
 /** Reusable mutable holder for the moving selection droplet so drawing allocates zero objects per frame. */
 internal class LensScratch {
@@ -464,7 +538,8 @@ internal fun LiquidGlassNavigationBar(
                         dragPos = damped.coerceIn(-.32f, count - 1 + .32f)
                         scope.launch { follow.animateTo(dragPos, followSpring) }
                         val now = dragPos.roundToInt().coerceIn(0, count - 1)
-                        if (now != hovered) {
+                        val clamped = dragPos.coerceIn(0f, (count - 1).coerceAtLeast(0).toFloat())
+                        if (now != hovered && abs(clamped - now) <= 0.36f) {
                             hovered = now
                             haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
                         }
@@ -508,14 +583,14 @@ internal fun LiquidGlassNavigationBar(
                 overVideo = overVideo,
             )
 
-            // Layer 3 (Top): Always razor-sharp tab icons & labels, gently magnified & tinted as the droplet glides under.
+            // Layer 3 (Top): Always razor-sharp tab icons & labels, with per-pixel active tint masked to the droplet.
             IosGlassTabRow(
                 tabs = tabs,
                 selectedIndex = selectedIndex,
-                highlightedIndex = if (dragging || longPressHeld) hovered else selectedIndex,
                 activeColor = activeColor,
                 idleColor = idleColor,
                 lensPosition = lensPosition,
+                lensVelocity = lensVelocity,
                 press = lensPress,
                 onSelectIndex = selectTab,
                 vertical = vertical,
@@ -682,43 +757,31 @@ private fun IosCrystalDropletLayer(
     val dropletLayer = rememberGraphicsLayer()
     val dropletEffects = remember { DropletEffectCache() }
     val brushes = remember { IosGlassBrushCache() }
+    val bounds = remember { DropletBounds() }
 
     Spacer(
         Modifier
             .fillMaxSize()
             .drawBehind {
                 if (size.width <= 0f || size.height <= 0f) return@drawBehind
-                val rawPress = press().coerceIn(0f, 1f)
-                val velocity = lensVelocity()
-                val speed = abs(velocity)
-                val liquid = maxOf(rawPress, (speed * 0.085f).coerceIn(0f, 0.88f))
+                bounds.update(
+                    barWidth = size.width,
+                    barHeight = size.height,
+                    tabCount = tabCount,
+                    position = lensPosition(),
+                    velocity = lensVelocity(),
+                    press = press(),
+                    density = density,
+                    vertical = vertical,
+                )
+                val liquid = bounds.liquid
                 if (liquid <= 0.01f) return@drawBehind
 
-                val trackLength = if (vertical) size.height else size.width
-                val trackWidth = if (vertical) size.width else size.height
-                val itemLength = trackLength / tabCount.coerceAtLeast(1)
-                val stretch = (speed * 0.018f).coerceIn(0f, 0.26f)
-                val baseLength = (itemLength - 8.dp.toPx()).coerceAtLeast(24f)
-                val baseBreadth = (trackWidth - 8.dp.toPx()).coerceAtLeast(24f)
-
-                // Smooth water-drop swell: extends ~4.5dp past the capsule's top/bottom edges when held.
-                val alongGrow = 6.dp.toPx() * liquid + itemLength * 0.22f * stretch
-                val crossGrow = 5.0.dp.toPx() * liquid - 3.2.dp.toPx() * stretch
-                val length = (baseLength + alongGrow).coerceAtMost(trackLength + 8.dp.toPx())
-                val breadth = (baseBreadth + crossGrow * 2f).coerceIn(baseBreadth * 0.88f, trackWidth + 10.dp.toPx())
-
-                val pos = lensPosition()
-                val centerAlong = (pos + 0.5f) * itemLength
-                val minAlong = -3.dp.toPx() * liquid
-                val maxAlong = trackLength - length + 3.dp.toPx() * liquid
-                val along = (centerAlong - length * 0.5f).coerceIn(minAlong, maxAlong.coerceAtLeast(minAlong))
-                val across = (trackWidth - breadth) * 0.5f
-
-                val lLeft = if (vertical) across else along
-                val lTop = if (vertical) along else across
-                val lWidth = if (vertical) breadth else length
-                val lHeight = if (vertical) length else breadth
-                val lRadius = minOf(lWidth, lHeight) * 0.5f
+                val lLeft = bounds.left
+                val lTop = bounds.top
+                val lWidth = bounds.width
+                val lHeight = bounds.height
+                val lRadius = bounds.radius
 
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     // Mild downsampling (~0.70–0.85x) keeps refraction crisp while cutting GPU fragment cost ~40%.
@@ -811,31 +874,114 @@ private fun IosCrystalDropletLayer(
 private fun IosGlassTabRow(
     tabs: List<AppNavTab>,
     selectedIndex: Int,
-    highlightedIndex: Int,
     activeColor: Color,
     idleColor: Color,
     lensPosition: () -> Float,
+    lensVelocity: () -> Float,
     press: () -> Float,
     onSelectIndex: (Int) -> Unit,
     vertical: Boolean,
 ) {
+    val pops = remember(tabs.size) { List(tabs.size) { Animatable(1f) } }
+    LaunchedEffect(selectedIndex, tabs.size) {
+        val anim = pops.getOrNull(selectedIndex) ?: return@LaunchedEffect
+        anim.snapTo(.90f)
+        anim.animateTo(1f, spring(dampingRatio = .48f, stiffness = 460f))
+    }
+
+    val idleBounds = remember { DropletBounds() }
+    val idleClipPath = remember { Path() }
+    val activeBounds = remember { DropletBounds() }
+    val activeClipPath = remember { Path() }
+
+    Box(Modifier.fillMaxSize()) {
+        // Pass 1 (Outside the droplet / resting platter): owns semantics, tags & tap hit targets; clipped OUT of the lens.
+        IosGlassTabPass(
+            tabs = tabs,
+            selectedIndex = selectedIndex,
+            pops = pops,
+            tintColor = idleColor,
+            useFilledIcon = false,
+            interactive = true,
+            lensPosition = lensPosition,
+            press = press,
+            onSelectIndex = onSelectIndex,
+            vertical = vertical,
+            modifier = Modifier
+                .fillMaxSize()
+                .drawWithContent {
+                    idleBounds.update(
+                        barWidth = size.width,
+                        barHeight = size.height,
+                        tabCount = tabs.size,
+                        position = lensPosition(),
+                        velocity = lensVelocity(),
+                        press = press(),
+                        density = density,
+                        vertical = vertical,
+                    )
+                    idleBounds.writeTo(idleClipPath)
+                    clipPath(idleClipPath, clipOp = ClipOp.Difference) {
+                        this@drawWithContent.drawContent()
+                    }
+                },
+        )
+
+        // Pass 2 (Inside the droplet / resting platter): pure visual active tint masked pixel-for-pixel to the lens.
+        IosGlassTabPass(
+            tabs = tabs,
+            selectedIndex = selectedIndex,
+            pops = pops,
+            tintColor = activeColor,
+            useFilledIcon = true,
+            interactive = false,
+            lensPosition = lensPosition,
+            press = press,
+            onSelectIndex = onSelectIndex,
+            vertical = vertical,
+            modifier = Modifier
+                .fillMaxSize()
+                .clearAndSetSemantics {}
+                .drawWithContent {
+                    activeBounds.update(
+                        barWidth = size.width,
+                        barHeight = size.height,
+                        tabCount = tabs.size,
+                        position = lensPosition(),
+                        velocity = lensVelocity(),
+                        press = press(),
+                        density = density,
+                        vertical = vertical,
+                    )
+                    activeBounds.writeTo(activeClipPath)
+                    clipPath(activeClipPath, clipOp = ClipOp.Intersect) {
+                        this@drawWithContent.drawContent()
+                    }
+                },
+        )
+    }
+}
+
+@Composable
+private fun IosGlassTabPass(
+    tabs: List<AppNavTab>,
+    selectedIndex: Int,
+    pops: List<Animatable<Float, *>>,
+    tintColor: Color,
+    useFilledIcon: Boolean,
+    interactive: Boolean,
+    lensPosition: () -> Float,
+    press: () -> Float,
+    onSelectIndex: (Int) -> Unit,
+    vertical: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val tabCount = tabs.size
     val items: @Composable (Modifier) -> Unit = { itemModifier ->
         tabs.forEachIndexed { index, item ->
             val isSelected = index == selectedIndex
-            val highlighted = index == highlightedIndex
-            val color by animateColorAsState(
-                targetValue = if (highlighted) activeColor else idleColor,
-                animationSpec = tween(120),
-                label = "ios_glass_tab_color",
-            )
-            val pop = remember { Animatable(1f) }
-            LaunchedEffect(isSelected) {
-                if (isSelected) {
-                    pop.snapTo(.90f)
-                    pop.animateTo(1f, spring(dampingRatio = .48f, stiffness = 460f))
-                }
-            }
-            Column(
+            val pop = pops[index]
+            val slotModifier = if (interactive) {
                 itemModifier
                     .selectable(
                         selected = isSelected,
@@ -843,18 +989,24 @@ private fun IosGlassTabRow(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                     ) { onSelectIndex(index) }
-                    .testTag("nav_${item.tab.name.lowercase(Locale.ROOT)}"),
+                    .testTag("nav_${item.tab.name.lowercase(Locale.ROOT)}")
+            } else {
+                itemModifier
+            }
+            Column(
+                slotModifier,
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
-                // Crisp topmost tab content: gently lifts & magnifies as the liquid lens glides right beneath it.
+                // Identical transform across both passes so clipped outside/inside pixels align with zero seam.
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                     modifier = Modifier.graphicsLayer {
                         val p = press()
-                        val delta = index - lensPosition()
-                        val near = (1f - abs(delta)).coerceIn(0f, 1f)
+                        val clampedPos = lensPosition().coerceIn(0f, (tabCount - 1).coerceAtLeast(0).toFloat())
+                        val delta = index - clampedPos
+                        val near = (1f - abs(delta) / 0.55f).coerceIn(0f, 1f)
                         val smoothNear = near * near * (3f - 2f * near)
                         val s = pop.value * (1f + 0.10f * smoothNear * p)
                         scaleX = s
@@ -865,18 +1017,18 @@ private fun IosGlassTabRow(
                     },
                 ) {
                     Icon(
-                        imageVector = if (highlighted) item.selectedIcon else item.icon,
+                        imageVector = if (useFilledIcon) item.selectedIcon else item.icon,
                         contentDescription = null,
-                        tint = color,
+                        tint = tintColor,
                         modifier = Modifier.size(21.dp),
                     )
                     Text(
                         text = item.label,
-                        color = color,
+                        color = tintColor,
                         fontSize = 10.sp,
                         lineHeight = 12.sp,
                         maxLines = 1,
-                        fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Medium,
+                        fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(top = 2.dp),
                     )
                 }
@@ -884,11 +1036,11 @@ private fun IosGlassTabRow(
         }
     }
     if (vertical) {
-        Column(Modifier.fillMaxSize().selectableGroup()) {
+        Column(if (interactive) modifier.selectableGroup() else modifier) {
             items(Modifier.weight(1f).fillMaxWidth())
         }
     } else {
-        Row(Modifier.fillMaxSize().selectableGroup(), verticalAlignment = Alignment.CenterVertically) {
+        Row(if (interactive) modifier.selectableGroup() else modifier, verticalAlignment = Alignment.CenterVertically) {
             items(Modifier.weight(1f).fillMaxHeight())
         }
     }
