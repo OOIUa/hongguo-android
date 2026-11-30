@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package com.hongguo.android
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,6 +27,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -59,38 +59,143 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalLayoutApi::class)
+/** A1 2+1 bento metrics block placed beside the detail poster: heat & favorites on top, interactive reviews bar below. */
 @Composable
 internal fun SeriesReviewStats(
     detail: DramaDetail,
     reviewCount: Int?,
     onReviews: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
+    val palette = LocalHongguoPalette.current
     val heat = detail.hotScore
-    val heatLabel = when {
-        heat > 0L -> "${SeriesReviewFormat.compactWan(heat)}热度"
-        detail.heatText.isNotBlank() -> detail.heatText.removePrefix("红果热度值").trim()
-            .let { if (it.contains("热度")) it else "${it}热度" }
+    val heatValue = when {
+        heat > 0L -> SeriesReviewFormat.compactWan(heat)
+        detail.heatText.isNotBlank() -> detail.heatText
+            .removePrefix("红果热度值")
+            .removeSuffix("热度")
+            .trim()
         else -> ""
     }
     val favorites = detail.favorites
-    val favoriteLabel = if (favorites > 0L) "${SeriesReviewFormat.compactWan(favorites)}收藏" else ""
+    val favoriteValue = if (favorites > 0L) SeriesReviewFormat.compactWan(favorites) else ""
     val reviewLabel = reviewCount?.let { "$it 条剧评" } ?: "剧评"
-    FlowRow(
-        Modifier.fillMaxWidth().testTag("detail_reviews_stats"),
-        horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+    val statCardColor = if (palette.isDark) CardSurface.copy(alpha = 0.78f) else CardSurface.copy(alpha = 0.88f)
+    val statCardBorder = if (palette.isDark) Color.White.copy(alpha = 0.11f) else Line
+    val starTint = if (palette.isDark) Color(0xFFF5B841) else Color(0xFFD68910)
+
+    Column(
+        modifier = modifier.fillMaxWidth().testTag("detail_reviews_stats"),
+        verticalArrangement = Arrangement.spacedBy(7.dp),
     ) {
-        for (label in listOf(heatLabel, favoriteLabel).filter { it.isNotBlank() }) {
-            Text(label, color = Muted, fontSize = 12.sp, modifier = Modifier.align(Alignment.CenterVertically))
+        if (heatValue.isNotBlank() || favoriteValue.isNotBlank()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
+                if (heatValue.isNotBlank()) {
+                    DetailMetricCard(
+                        icon = AppIcons.Fire,
+                        iconTint = AccentInk,
+                        label = "热度",
+                        value = heatValue,
+                        containerColor = statCardColor,
+                        borderColor = statCardBorder,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                if (favoriteValue.isNotBlank()) {
+                    DetailMetricCard(
+                        icon = AppIcons.Star,
+                        iconTint = starTint,
+                        label = "收藏",
+                        value = favoriteValue,
+                        containerColor = statCardColor,
+                        borderColor = statCardBorder,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
         }
-        Row(
-            Modifier.align(Alignment.CenterVertically).clip(RoundedCornerShape(8.dp))
-                .testTag("detail_reviews").clickable(role = Role.Button, onClickLabel = "查看剧评", onClick = onReviews)
-                .heightIn(min = 36.dp).padding(horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        Surface(
+            onClick = onReviews,
+            shape = RoundedCornerShape(12.dp),
+            color = SoftOrange,
+            border = BorderStroke(1.dp, AccentBorder),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 36.dp)
+                .testTag("detail_reviews"),
         ) {
-            Text(reviewLabel, color = AccentInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            Icon(AppIcons.ChevronRight, contentDescription = null, tint = AccentInk, modifier = Modifier.size(16.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(AppIcons.Comment, contentDescription = null, tint = AccentInk, modifier = Modifier.size(14.dp))
+                    Text(
+                        text = reviewLabel,
+                        color = AccentInk,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(1.dp),
+                ) {
+                    Text("查看", color = AccentInk, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    Icon(AppIcons.ChevronRight, contentDescription = null, tint = AccentInk, modifier = Modifier.size(14.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetailMetricCard(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    iconTint: Color,
+    label: String,
+    value: String,
+    containerColor: Color,
+    borderColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = containerColor,
+        border = BorderStroke(1.dp, borderColor),
+        modifier = modifier,
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(12.dp))
+                Text(label, color = Muted, fontSize = 10.sp, maxLines = 1)
+            }
+            Text(
+                text = value,
+                color = Ink,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }

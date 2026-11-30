@@ -204,8 +204,8 @@ private fun ImmersiveFeedPage(card: DramaCard, page: Int, favorite: Boolean, mod
         // Fixed 180dp / 380dp scrims covered a whole landscape page and dimmed the video; keep them proportional
         // on short screens and leave the portrait sizes unchanged.
         val topScrim = if (wide) minOf(180.dp, maxHeight * .32f) else 180.dp
-        // A taller bottom band in landscape: the action rail is three items high there.
-        val bottomScrim = if (wide) minOf(380.dp, maxHeight * .58f) else 380.dp
+        // A balanced bottom band in landscape for the 2-item action rail and title row.
+        val bottomScrim = if (wide) minOf(340.dp, maxHeight * .54f) else 380.dp
         // The cover stays until the first frame; then landscape episodes sit on black, not on their poster.
         if (preview?.rendered != true) PosterImage(card.cover, Modifier.fillMaxSize())
         if (playing != null) VideoSurface(VideoPlaybackUi(player = playing, isPlaying = !preview.paused),
@@ -229,24 +229,24 @@ private fun ImmersiveFeedPage(card: DramaCard, page: Int, favorite: Boolean, mod
         Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(bottomScrim).background(Brush.verticalGradient(
             listOf(Color.Transparent, Color.Black.copy(alpha = .88f)))))
         if (wide) {
-            // 横屏：标题占页面一半，接着是播放键，最右是竖排的追剧/选集/详情。
+            // 横屏：标题占页面一半（点剧名进详情），接着是播放键，最右是竖排的追剧/选集。
             Row(Modifier.align(Alignment.BottomStart).fillMaxWidth()
                 .padding(start = 16.dp + railClearance, end = 10.dp, bottom = 16.dp + LocalNavClearance.current),
                 verticalAlignment = Alignment.Bottom) {
                 Column(Modifier.fillMaxWidth(.5f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FeedTitle(card, playing != null, roomy = false)
+                    FeedTitle(card, page, playing != null, roomy = false) { model.openDrama(card) }
                 }
                 FeedPlayButton(card, page, preview, model, Modifier.weight(1f).padding(horizontal = 12.dp))
-                FeedActionRail(card, page, favorite, model, showDetail = true, spacing = 4.dp)
+                FeedActionRail(card, page, favorite, model, spacing = 6.dp)
             }
         } else {
             Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 16.dp, end = 10.dp, bottom = 16.dp + LocalNavClearance.current),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.Bottom) {
                     Column(Modifier.weight(1f).padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FeedTitle(card, playing != null, roomy)
+                        FeedTitle(card, page, playing != null, roomy) { model.openDrama(card) }
                     }
-                    FeedActionRail(card, page, favorite, model, showDetail = roomy, spacing = if (roomy) 14.dp else 4.dp)
+                    FeedActionRail(card, page, favorite, model, spacing = if (roomy) 14.dp else 6.dp)
                 }
                 FeedPlayButton(card, page, preview, model, Modifier.fillMaxWidth().padding(end = 6.dp))
                 if (roomy) Text("上滑看下一部", color = Color.White.copy(alpha = .55f), fontSize = 11.sp,
@@ -257,9 +257,41 @@ private fun ImmersiveFeedPage(card: DramaCard, page: Int, favorite: Boolean, mod
 }
 
 @Composable
-private fun FeedTitle(card: DramaCard, playing: Boolean, roomy: Boolean) {
-    Text(card.title, color = Color.White, fontSize = 20.sp, lineHeight = 27.sp, fontWeight = FontWeight.Bold,
-        maxLines = 2, overflow = TextOverflow.Ellipsis)
+private fun FeedTitle(card: DramaCard, page: Int, playing: Boolean, roomy: Boolean, onOpenDetail: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(role = Role.Button, onClickLabel = "查看详情", onClick = onOpenDetail)
+            .testTag("immersive_detail_$page")
+            .padding(end = 2.dp, top = 2.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            text = card.title,
+            color = Color.White,
+            fontSize = 20.sp,
+            lineHeight = 27.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        Box(
+            modifier = Modifier
+                .size(22.dp)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = .16f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = AppIcons.ChevronRight,
+                contentDescription = null,
+                tint = Color.White.copy(alpha = .94f),
+                modifier = Modifier.size(14.dp),
+            )
+        }
+    }
     val info = listOfNotNull("第 1 集".takeIf { playing }, card.episodeCount.takeIf { it > 0 }?.let { "全 $it 集" })
     if (info.isNotEmpty()) Text(info.joinToString(" · "), color = Color.White.copy(alpha = .8f), fontSize = 13.sp)
     if (roomy && card.summary.isNotBlank()) Text(card.summary, color = Color.White.copy(alpha = .82f), fontSize = 13.sp,
@@ -267,13 +299,11 @@ private fun FeedTitle(card: DramaCard, playing: Boolean, roomy: Boolean) {
 }
 
 @Composable
-private fun FeedActionRail(card: DramaCard, page: Int, favorite: Boolean, model: HongguoViewModel,
-                           showDetail: Boolean, spacing: Dp) {
+private fun FeedActionRail(card: DramaCard, page: Int, favorite: Boolean, model: HongguoViewModel, spacing: Dp) {
     Column(verticalArrangement = Arrangement.spacedBy(spacing), horizontalAlignment = Alignment.CenterHorizontally) {
         RailAction(if (favorite) AppIcons.StarFilled else AppIcons.Star, if (favorite) "已追" else "追剧",
             tint = if (favorite) Gold else Color.White, tag = "immersive_favorite_$page") { model.toggleFavorite(card) }
         RailAction(AppIcons.Grid, "选集", tag = "immersive_episodes_$page") { model.openDrama(card) }
-        if (showDetail) RailAction(AppIcons.Info, "详情", tag = "immersive_detail_$page") { model.openDrama(card) }
     }
 }
 

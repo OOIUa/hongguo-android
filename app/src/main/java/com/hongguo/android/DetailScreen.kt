@@ -97,7 +97,7 @@ internal fun CinemaDetailScreen(
         // During rotation the new window bounds can arrive before the orientation changes.
         // A portrait-height measurement would clamp both landscape scroll positions.
         val wide = isWideLayout() && maxWidth >= maxHeight
-        val posterWidth = if (wide) (maxHeight * .30f).coerceIn(84.dp, 156.dp) else 156.dp
+        val posterWidth = if (wide) (maxHeight * .26f).coerceIn(92.dp, 124.dp) else 120.dp
         CinemaDetailContent(state, model, accountModel, rootTag, wide, posterWidth)
     }
 }
@@ -135,8 +135,9 @@ private fun CinemaDetailContent(
     val wideEpisodeList = rememberLazyListState()
     val infoList = if (wide) wideInfoList else portraitList
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    val posterTop = if (wide) 10.dp else statusTop + 44.dp
-    val backdropHeight = posterTop + posterWidth / posterRatio + 12.dp
+    val posterTop = if (wide) 52.dp else statusTop + 52.dp
+    val posterHeight = posterWidth / posterRatio
+    val backdropHeight = posterTop + posterHeight + 24.dp
     val episodeLabel = detail?.episodes?.getOrNull(state.episodePosition)?.index
         ?: detail?.episodes?.firstOrNull()?.index
 
@@ -217,20 +218,21 @@ private fun CinemaDetailContent(
                             )
                         }
 
-                        // Foreground centered uncut vertical poster card
-                        Column(
+                        // Foreground A1 Hero: Left uncut vertical poster + Right title, single-line meta & 2+1 stats bento
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(top = posterTop, bottom = 4.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
+                                .padding(start = 16.dp, end = 16.dp, top = posterTop, bottom = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            verticalAlignment = Alignment.Top,
                         ) {
-                            val posterShape = RoundedCornerShape(18.dp)
+                            val posterShape = RoundedCornerShape(14.dp)
                             Box(
                                 modifier = Modifier
                                     .width(posterWidth)
                                     .aspectRatio(posterRatio)
                                     .shadow(
-                                        elevation = 18.dp,
+                                        elevation = 16.dp,
                                         shape = posterShape,
                                         ambientColor = Color.Black.copy(alpha = 0.42f),
                                         spotColor = Color.Black.copy(alpha = 0.42f),
@@ -258,86 +260,92 @@ private fun CinemaDetailContent(
                                     )
                                     Surface(
                                         shape = CircleShape,
-                                        color = Color.Black.copy(alpha = 0.52f),
+                                        color = Color.Black.copy(alpha = 0.54f),
                                         modifier = Modifier
                                             .align(Alignment.BottomEnd)
-                                            .padding(8.dp),
+                                            .padding(6.dp),
                                     ) {
                                         Text(
                                             text = "看原图",
                                             color = Color.White.copy(alpha = 0.92f),
                                             fontSize = 10.sp,
                                             fontWeight = FontWeight.Medium,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
                                         )
                                     }
                                 } else {
                                     Cover("", title, Modifier.fillMaxSize())
                                 }
                             }
+
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = posterHeight),
+                                verticalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                                ) {
+                                    Text(
+                                        text = title,
+                                        color = Ink,
+                                        fontSize = 19.sp,
+                                        lineHeight = 25.sp,
+                                        fontWeight = FontWeight.Black,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = when {
+                                                totalEpisodes > 0 -> "全 $totalEpisodes 集"
+                                                state.loadingDetail -> "正在读取剧集"
+                                                else -> "短剧详情"
+                                            },
+                                            color = Muted,
+                                            fontSize = 12.sp,
+                                            maxLines = 1,
+                                        )
+                                        if (episodeLabel != null) {
+                                            Text("·", color = Muted, fontSize = 12.sp)
+                                            Text(
+                                                text = "看至第 $episodeLabel 集",
+                                                color = AccentInk,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                }
+
+                                if (detail?.id == card.id) {
+                                    SeriesReviewStats(
+                                        detail = detail,
+                                        reviewCount = state.reviewCount,
+                                        onReviews = { reviewsOpen = true },
+                                        modifier = Modifier.padding(top = 10.dp),
+                                    )
+                                }
+                            }
                         }
                     }
                 }
 
-                // 2. Centered Title, Meta & Action Row cleanly BELOW the poster
+                // 2. Primary Action Row cleanly below the Hero
                 item(key = "title_and_actions") {
-                    Column(
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Text(
-                                text = title,
-                                color = Ink,
-                                fontSize = 21.sp,
-                                lineHeight = 29.sp,
-                                fontWeight = FontWeight.Black,
-                                textAlign = TextAlign.Center,
-                                maxLines = 3,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = when {
-                                        totalEpisodes > 0 -> "全 $totalEpisodes 集"
-                                        state.loadingDetail -> "正在读取剧集"
-                                        else -> "短剧详情"
-                                    },
-                                    color = Muted,
-                                    fontSize = 12.sp,
-                                )
-                                if (episodeLabel != null) {
-                                    Text("·", color = Muted, fontSize = 12.sp)
-                                    Text(
-                                        text = "看至第 $episodeLabel 集",
-                                        color = AccentInk,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                }
-                                Text("·", color = Muted, fontSize = 12.sp)
-                                Text(
-                                    text = if (state.autoPlayNext) "自动连播" else "单集播放",
-                                    color = Muted,
-                                    fontSize = 12.sp,
-                                )
-                            }
-                        }
-
                         DetailActions(card, detail, favorite, episodeLabel, state.loadingDetail, model, accountModel)
-                        if (detail?.id == card.id) {
-                            SeriesReviewStats(detail, state.reviewCount, onReviews = { reviewsOpen = true })
-                        }
                     }
                 }
 

@@ -132,8 +132,10 @@ class SeriesReviewsPanelTest {
                 )
             }
         }
-        compose.onNodeWithText("8480 万热度").assertExists()
-        compose.onNodeWithText("59 万收藏").assertExists()
+        compose.onNodeWithText("8480 万").assertExists()
+        compose.onNodeWithText("热度").assertExists()
+        compose.onNodeWithText("59 万").assertExists()
+        compose.onNodeWithText("收藏").assertExists()
         compose.onNodeWithText("42 条剧评").assertExists()
         compose.onNodeWithTag("detail_reviews").performClick()
         compose.runOnIdle { assertTrue(opened) }

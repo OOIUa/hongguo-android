@@ -756,6 +756,47 @@ internal object AppIcons {
         }
     }
 
+    val Fire: ImageVector by lazy {
+        icon("Fire") {
+            strokePath {
+                moveTo(12.4f, 3.0f)
+                curveTo(12.9f, 6.3f, 10.3f, 8.4f, 10.3f, 11.4f)
+                curveTo(10.3f, 12.8f, 11.2f, 13.8f, 12.4f, 13.8f)
+                curveTo(13.7f, 13.8f, 14.5f, 12.7f, 14.5f, 11.3f)
+                curveTo(14.5f, 10.5f, 14.3f, 9.8f, 13.9f, 9.1f)
+                curveTo(16.3f, 10.4f, 18.2f, 12.9f, 18.2f, 15.8f)
+                arcTo(6.2f, 6.2f, 0f, false, true, 5.8f, 15.8f)
+                curveTo(5.8f, 12.0f, 8.4f, 9.0f, 10.6f, 6.7f)
+                curveTo(11.4f, 5.8f, 12.0f, 4.6f, 12.4f, 3.0f)
+                close()
+            }
+        }
+    }
+
+    val Comment: ImageVector by lazy {
+        icon("Comment") {
+            strokePath {
+                moveTo(6.5f, 4.4f)
+                lineTo(17.5f, 4.4f)
+                arcTo(2.9f, 2.9f, 0f, false, true, 20.4f, 7.3f)
+                lineTo(20.4f, 13.5f)
+                arcTo(2.9f, 2.9f, 0f, false, true, 17.5f, 16.4f)
+                lineTo(11.6f, 16.4f)
+                lineTo(7.4f, 19.6f)
+                quadTo(6.6f, 20.2f, 6.6f, 19.2f)
+                lineTo(6.6f, 16.4f)
+                lineTo(6.5f, 16.4f)
+                arcTo(2.9f, 2.9f, 0f, false, true, 3.6f, 13.5f)
+                lineTo(3.6f, 7.3f)
+                arcTo(2.9f, 2.9f, 0f, false, true, 6.5f, 4.4f)
+                close()
+
+                moveTo(8.3f, 9.3f); lineTo(15.7f, 9.3f)
+                moveTo(8.3f, 12.4f); lineTo(13.1f, 12.4f)
+            }
+        }
+    }
+
     val Logout: ImageVector by lazy {
         icon("Logout", autoMirror = true) {
             strokePath {
