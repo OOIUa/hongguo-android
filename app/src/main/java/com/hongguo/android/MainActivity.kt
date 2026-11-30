@@ -3,6 +3,7 @@ package com.hongguo.android
 import androidx.compose.foundation.isSystemInDarkTheme
 import android.content.res.Configuration
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -14,6 +15,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedContentTransitionScope
@@ -123,7 +125,7 @@ class MainActivity : ComponentActivity() {
                         AppTab.SEARCH, AppTab.RANK, AppTab.ACCOUNT, AppTab.SETTINGS, AppTab.THEME_STYLE,
                         AppTab.PLAYBACK_SETTINGS, AppTab.ACCOUNT_SETTINGS, AppTab.STORAGE_SETTINGS, AppTab.ABOUT, AppTab.PLAY_HISTORY, AppTab.LOCAL_FAVORITES,
                     )
-                    // 悬浮玻璃: the bar floats as a liquid-glass capsule and the page runs underneath it.
+                    // 液态玻璃: the bar floats as a liquid-glass capsule and the page runs underneath it.
                     val floatingNav = showNav && state.navBarStyle == NavBarStyle.GLASS
                     val backdrop = rememberGlassBackdrop()
                     val wide = isWideLayout()
@@ -294,6 +296,22 @@ class MainActivity : ComponentActivity() {
                     if (themeHint == null || updateState.visible || state.themeOnboardingPending) return@LaunchedEffect
                     snackbar.showSnackbar(themeHint, withDismissAction = true, duration = SnackbarDuration.Long)
                     model.consumeThemeHint()
+                }
+                val updateNotice = updateState.notice
+                LaunchedEffect(updateNotice, state.playerOpen) {
+                    if (updateNotice == null) return@LaunchedEffect
+                    val failed = updateState.error != null && !updateState.downloading
+                    updateModel.consumeNotice()
+                    if (state.playerOpen) {
+                        Toast.makeText(this@MainActivity, updateNotice, Toast.LENGTH_SHORT).show()
+                        return@LaunchedEffect
+                    }
+                    val result = snackbar.showSnackbar(
+                        message = updateNotice,
+                        actionLabel = if (failed) "查看" else null,
+                        duration = if (failed) SnackbarDuration.Long else SnackbarDuration.Short,
+                    )
+                    if (result == SnackbarResult.ActionPerformed) updateModel.showUpdateDialog()
                 }
                 // A startup update prompt waits until the theme picker has been answered, so two dialogs never stack.
                 UpdateDialogs(updateState, updateModel, this@MainActivity, deferred = state.themeOnboardingPending)

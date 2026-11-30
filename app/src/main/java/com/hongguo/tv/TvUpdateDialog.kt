@@ -1,6 +1,7 @@
 package com.hongguo.tv
 
 import android.app.Activity
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -48,6 +49,16 @@ internal fun TvUpdateDialog(state: UpdateUiState, model: UpdateViewModel, activi
         if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) model.onResume(activity)
         onDispose { lifecycle.removeObserver(observer) }
     }
+    LaunchedEffect(state.pendingAutoInstall, state.downloadedFile) {
+        if (state.pendingAutoInstall && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            model.deliverPendingAutoInstall(activity)
+        }
+    }
+    LaunchedEffect(state.notice) {
+        val notice = state.notice ?: return@LaunchedEffect
+        model.consumeNotice()
+        Toast.makeText(activity, notice, Toast.LENGTH_SHORT).show()
+    }
     if (!state.visible) return
 
     val update = state.update
@@ -56,14 +67,14 @@ internal fun TvUpdateDialog(state: UpdateUiState, model: UpdateViewModel, activi
     val focusKey = Triple(state.downloading, state.downloadedFile != null, state.error != null)
 
     Dialog(
-        onDismissRequest = { if (!state.downloading) model.dismiss() },
+        onDismissRequest = model::dismiss,
         properties = DialogProperties(
-            dismissOnBackPress = !state.downloading,
-            dismissOnClickOutside = !state.downloading,
+            dismissOnBackPress = true,
+            dismissOnClickOutside = true,
             usePlatformDefaultWidth = false,
         ),
     ) {
-        BackHandler(enabled = !state.downloading) { model.dismiss() }
+        BackHandler(enabled = true) { model.dismiss() }
         LaunchedEffect(focusKey, state.checking, state.installPermissionRequired, update?.versionCode) {
             withFrameNanos { }
             runCatching { primaryFocus.requestFocus() }
@@ -182,7 +193,13 @@ internal fun TvUpdateDialog(state: UpdateUiState, model: UpdateViewModel, activi
                 ) {
                     when {
                         state.downloading -> {
-                            TvButton("取消下载", model::cancelDownload, Modifier.focusRequester(primaryFocus))
+                            TvButton(
+                                "后台静默下载",
+                                model::minimizeToBackground,
+                                Modifier.focusRequester(primaryFocus).testTag("tv_update_background"),
+                                selected = true,
+                            )
+                            TvButton("取消下载", model::cancelDownload)
                         }
                         state.checking -> {
                             TvButton("后台继续检查", model::dismiss, Modifier.focusRequester(primaryFocus))
@@ -217,6 +234,9 @@ internal fun TvUpdateDialog(state: UpdateUiState, model: UpdateViewModel, activi
                                 Modifier.focusRequester(primaryFocus),
                                 selected = true,
                             )
+                            if (update != null) {
+                                TvButton("后台静默重试", model::downloadUpdateInBackground)
+                            }
                             TvButton("改用${fallback.label}", {
                                 model.selectSource(fallback)
                                 if (update != null) model.downloadUpdate()
@@ -229,6 +249,11 @@ internal fun TvUpdateDialog(state: UpdateUiState, model: UpdateViewModel, activi
                                 model::downloadUpdate,
                                 Modifier.focusRequester(primaryFocus).testTag("tv_update_download"),
                                 selected = true,
+                            )
+                            TvButton(
+                                "后台静默下载",
+                                model::downloadUpdateInBackground,
+                                Modifier.testTag("tv_update_download_background"),
                             )
                             TvButton("稍后再说", model::dismiss)
                         }

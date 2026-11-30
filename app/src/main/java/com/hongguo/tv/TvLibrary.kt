@@ -101,11 +101,18 @@ private fun MyPage(
         }
         Text("应用与更新", color = Color.White, fontWeight = FontWeight.SemiBold)
         Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+            val pct = updateState.downloadProgress?.let { (it.coerceIn(0f, 1f) * 100).toInt() }
+            val updateLabel = when {
+                updateState.downloading -> if (pct != null) "后台下载中 $pct%" else "后台下载中…"
+                updateState.downloadedFile != null && update != null -> "已下载 v${update.versionName} · 立即安装"
+                update != null -> "发现新版 v${update.versionName}"
+                else -> "检查更新"
+            }
             TvButton(
-                label = if (update != null) "发现新版 v${update.versionName}" else "检查更新",
+                label = updateLabel,
                 onClick = updateModel::checkForUpdates,
                 modifier = Modifier.testTag("tv_my_update"),
-                selected = update != null,
+                selected = update != null || updateState.downloading,
             )
             TvButton("切换为手机界面", onSwitchToPhone, Modifier.testTag("tv_switch_phone"))
         }

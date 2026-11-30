@@ -534,16 +534,54 @@ private fun MyMainMenuCard(
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text("关于软件", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    val pct = updateState.downloadProgress?.let { (it.coerceIn(0f, 1f) * 100).toInt() }
                     Text(
-                        text = if (update != null) "发现新版本 v${update.versionName} · 版本与许可"
-                        else "红果独立版 v${BuildConfig.VERSION_NAME} · 检查更新",
+                        text = when {
+                            updateState.downloading -> if (pct != null) "后台下载更新中 $pct%" else "后台下载更新中…"
+                            updateState.downloadedFile != null && update != null -> "v${update.versionName} 已下载就绪 · 点此安装"
+                            update != null -> "发现新版本 v${update.versionName} · 版本与许可"
+                            else -> "红果独立版 v${BuildConfig.VERSION_NAME} · 检查更新"
+                        },
                         color = Muted,
                         fontSize = 12.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                if (update != null) {
+                if (updateState.downloading) {
+                    val pct = updateState.downloadProgress?.let { (it.coerceIn(0f, 1f) * 100).toInt() }
+                    Surface(
+                        shape = CircleShape,
+                        color = SoftOrange,
+                        modifier = Modifier
+                            .testTag("my_update_badge")
+                            .clickable(onClick = onQuickUpdate),
+                    ) {
+                        Text(
+                            text = if (pct != null) "下载 $pct%" else "下载中",
+                            color = AccentInk,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                        )
+                    }
+                } else if (updateState.downloadedFile != null && update != null) {
+                    Surface(
+                        shape = CircleShape,
+                        color = StatusOkSoft,
+                        modifier = Modifier
+                            .testTag("my_update_badge")
+                            .clickable(onClick = onQuickUpdate),
+                    ) {
+                        Text(
+                            text = "待安装",
+                            color = StatusOk,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                        )
+                    }
+                } else if (update != null) {
                     Surface(
                         shape = CircleShape,
                         color = SoftOrange,
@@ -1489,10 +1527,13 @@ internal fun AboutSoftwareScreen(
                     ) {
                         Icon(AppIcons.SystemUpdate, null, Modifier.size(19.dp), tint = AccentInk)
                     }
+                    val pct = updateState.downloadProgress?.let { (it.coerceIn(0f, 1f) * 100).toInt() }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text("检查更新", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                         Text(
                             text = when {
+                                updateState.downloading -> if (pct != null) "正在后台下载更新 $pct%，完成后自动安装" else "正在后台下载更新，完成后自动安装"
+                                updateState.downloadedFile != null && update != null -> "v${update.versionName} 已校验就绪，点此安装"
                                 updateState.checking -> "正在检查新版本…"
                                 update != null -> "发现新版 v${update.versionName}，点此下载"
                                 else -> "当前已是最新版本"
@@ -1505,6 +1546,26 @@ internal fun AboutSoftwareScreen(
                     }
                     if (updateState.checking) {
                         CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = AccentInk)
+                    } else if (updateState.downloading) {
+                        Surface(shape = CircleShape, color = SoftOrange) {
+                            Text(
+                                text = if (pct != null) "$pct%" else "下载中",
+                                color = AccentInk,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            )
+                        }
+                    } else if (updateState.downloadedFile != null && update != null) {
+                        Surface(shape = CircleShape, color = StatusOk) {
+                            Text(
+                                text = "安装",
+                                color = Color.White,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            )
+                        }
                     } else if (update != null) {
                         Surface(shape = CircleShape, color = Orange) {
                             Text(
@@ -1819,7 +1880,7 @@ private fun NavBarStyleSetting(selected: NavBarStyle, onSelect: (NavBarStyle) ->
     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("底栏样式", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-            Text("悬浮玻璃：页面在半透明胶囊下滚动，Android 12 及以上有模糊效果", color = Muted, fontSize = 12.sp, lineHeight = 19.sp)
+            Text("液态玻璃：页面在半透明胶囊下滚动，Android 12 及以上有模糊与折射效果", color = Muted, fontSize = 12.sp, lineHeight = 19.sp)
         }
         val pill = rememberTabIndicator()
         Row(

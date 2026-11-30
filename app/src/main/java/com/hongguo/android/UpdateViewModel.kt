@@ -2,11 +2,13 @@ package com.hongguo.android
 
 import android.app.Activity
 import android.app.Application
+import android.content.Intent
 import android.content.SharedPreferences
 import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,7 +27,10 @@ data class UpdateUiState(
     val update: AppUpdate? = null,
     val downloadProgress: Float? = null,
     val downloading: Boolean = false,
+    val backgroundDownloading: Boolean = false,
     val downloadedFile: File? = null,
+    val pendingAutoInstall: Boolean = false,
+    val notice: String? = null,
     val error: String? = null,
     val status: String = "",
     val installPermissionRequired: Boolean = false,
@@ -40,6 +45,11 @@ class UpdateViewModel internal constructor(
     private val checkManifest: suspend (UpdateSource, (UpdateSource) -> Unit) -> AppUpdate,
     private val installedVersionCode: Long = BuildConfig.VERSION_CODE.toLong(),
     private val deviceSdk: Int = Build.VERSION.SDK_INT,
+    private val downloadApk: (suspend (AppUpdate, UpdateSource, (UpdateSource) -> Unit, (Long, Long) -> Unit) -> File)? = null,
+    private val canInstallPackages: (() -> Boolean)? = null,
+    private val createInstallerIntent: ((File) -> Intent)? = null,
+    private val createPermissionIntent: (() -> Intent)? = null,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : AndroidViewModel(application) {
     constructor(application: Application) : this(
         application,
@@ -68,6 +78,12 @@ class UpdateViewModel internal constructor(
         if (state.value.automaticChecksEnabled) check(false)
     }
 
+    private fun hasInstallPermission(): Boolean = canInstallPackages?.invoke() ?: installer.hasInstallPermission()
+
+    private fun installerIntent(file: File): Intent = createInstallerIntent?.invoke(file) ?: installer.installerIntent(file)
+
+    private fun permissionIntent(): Intent = createPermissionIntent?.invoke() ?: installer.permissionIntent()
+
     fun setAutomaticChecksEnabled(enabled: Boolean) {
         preferences.edit().putBoolean("automatic_checks", enabled).apply()
         if (!enabled && !state.value.visible && state.value.checking) {
@@ -78,9 +94,32 @@ class UpdateViewModel internal constructor(
         mutableState.update { it.copy(automaticChecksEnabled = enabled) }
     }
 
+    fun showUpdateDialog() {
+        mutableState.update { it.copy(visible = true, backgroundDownloading = false) }
+    }
+
+    fun consumeNotice() {
+        if (state.value.notice != null) mutableState.update { it.copy(notice = null) }
+    }
+
     fun checkForUpdates() {
-        if (state.value.downloading || installJob?.isActive == true) {
-            mutableState.update { it.copy(visible = true) }
+        val current = state.value
+        if (current.downloading || installJob?.isActive == true) {
+            mutableState.update { it.copy(visible = true, backgroundDownloading = false) }
+            return
+        }
+        val cached = current.downloadedFile
+        if (current.update != null && cached != null && cached.isFile) {
+            val allowed = hasInstallPermission()
+            mutableState.update {
+                it.copy(
+                    visible = true,
+                    backgroundDownloading = false,
+                    installPermissionRequired = !allowed,
+                    error = null,
+                    status = if (allowed) "更新包已校验，点击安装" else "请允许安装更新，返回后继续安装",
+                )
+            }
             return
         }
         check(true)
@@ -112,7 +151,8 @@ class UpdateViewModel internal constructor(
         val source = state.value.source
         checkWasRequestedManually = manual
         mutableState.update { it.copy(visible = manual, checking = true, update = null,
-            downloadedFile = null, error = null, status = "正在检查更新…", installPermissionRequired = false, activeSource = null) }
+            downloadedFile = null, pendingAutoInstall = false, backgroundDownloading = false,
+            error = null, status = "正在检查更新…", installPermissionRequired = false, activeSource = null) }
         checkingJob = viewModelScope.launch {
             try {
                 val update = checkManifest(source) { active ->
@@ -137,38 +177,110 @@ class UpdateViewModel internal constructor(
         }
     }
 
+    fun minimizeToBackground() {
+        val current = state.value
+        if (!current.downloading) return
+        val alreadyHidden = current.backgroundDownloading && !current.visible
+        mutableState.update {
+            it.copy(
+                visible = false,
+                backgroundDownloading = true,
+                notice = if (alreadyHidden) it.notice else "已转为后台静默下载，完成后自动安装",
+            )
+        }
+    }
+
     fun dismiss() {
-        if (state.value.downloading || installJob?.isActive == true) return
+        if (state.value.downloading) {
+            minimizeToBackground()
+            return
+        }
+        if (installJob?.isActive == true) return
         ++checkVersion
         checkingJob?.cancel()
         awaitingPermission = false
-        mutableState.update { it.copy(visible = false, checking = false) }
+        mutableState.update { it.copy(visible = false, checking = false, pendingAutoInstall = false) }
     }
 
-    fun downloadUpdate() {
+    fun downloadUpdate() = startDownload(background = false)
+
+    fun downloadUpdateInBackground() = startDownload(background = true)
+
+    private fun startDownload(background: Boolean) {
         val update = state.value.update ?: return
-        if (state.value.downloading || !update.isNewerThan(installedVersionCode)) return
+        if (!update.isNewerThan(installedVersionCode)) return
+        if (state.value.downloading) {
+            if (background) minimizeToBackground()
+            else mutableState.update { it.copy(visible = true, backgroundDownloading = false) }
+            return
+        }
         val version = ++downloadVersion
         val source = state.value.source
         downloadJob?.cancel()
-        mutableState.update { it.copy(downloading = true, downloadProgress = 0f, downloadedFile = null,
-            error = null, status = "正在下载更新…", installPermissionRequired = false) }
+        mutableState.update {
+            it.copy(
+                visible = !background,
+                downloading = true,
+                backgroundDownloading = background,
+                downloadProgress = 0f,
+                downloadedFile = null,
+                pendingAutoInstall = false,
+                error = null,
+                notice = if (background) "已开始后台静默下载，完成后自动安装" else null,
+                status = if (background) "正在后台下载更新…" else "正在下载更新…",
+                installPermissionRequired = false,
+            )
+        }
         downloadJob = viewModelScope.launch {
             try {
-                val file = installer.download(update, source, onSource = { active ->
-                    if (version == downloadVersion) mutableState.update { it.copy(activeSource = active,
-                        downloadProgress = 0f, status = "正在通过${active.label}下载更新…") }
-                }) { done, total ->
-                    if (version == downloadVersion) mutableState.update { it.copy(downloadProgress =
-                        if (total > 0) (done.toFloat() / total).coerceIn(0f, 1f) else null) }
+                val onSource: (UpdateSource) -> Unit = { active ->
+                    if (version == downloadVersion) mutableState.update {
+                        it.copy(
+                            activeSource = active,
+                            downloadProgress = 0f,
+                            status = "正在通过${active.label}下载更新…",
+                        )
+                    }
                 }
+                val onProgress: (Long, Long) -> Unit = { done, total ->
+                    if (version == downloadVersion) mutableState.update {
+                        it.copy(
+                            downloadProgress = if (total > 0) (done.toFloat() / total).coerceIn(0f, 1f) else null,
+                        )
+                    }
+                }
+                val file = downloadApk?.invoke(update, source, onSource, onProgress)
+                    ?: installer.download(update, source, onSource = onSource, onProgress = onProgress)
                 if (version != downloadVersion) return@launch
-                mutableState.update { it.copy(downloading = false, downloadProgress = 1f, downloadedFile = file,
-                    status = "更新包已校验，点击安装", installPermissionRequired = !installer.hasInstallPermission()) }
+                val allowed = hasInstallPermission()
+                mutableState.update {
+                    it.copy(
+                        downloading = false,
+                        backgroundDownloading = false,
+                        downloadProgress = 1f,
+                        downloadedFile = file,
+                        pendingAutoInstall = true,
+                        status = if (allowed) "更新包已校验，正在启动安装…" else "更新包已校验，请先允许安装未知应用",
+                        installPermissionRequired = !allowed,
+                        error = null,
+                    )
+                }
             } catch (error: CancellationException) { throw error }
             catch (error: Exception) {
-                if (version == downloadVersion) mutableState.update { it.copy(downloading = false,
-                    downloadProgress = null, status = "更新包下载失败", error = updateFailure(error)) }
+                if (version == downloadVersion) {
+                    val wasBackground = state.value.backgroundDownloading || !state.value.visible
+                    mutableState.update {
+                        it.copy(
+                            downloading = false,
+                            backgroundDownloading = false,
+                            downloadProgress = null,
+                            pendingAutoInstall = false,
+                            status = "更新包下载失败",
+                            error = updateFailure(error),
+                            notice = if (wasBackground) "后台更新下载失败，点此查看重试" else null,
+                        )
+                    }
+                }
             }
         }
     }
@@ -176,47 +288,113 @@ class UpdateViewModel internal constructor(
     fun cancelDownload() {
         ++downloadVersion
         downloadJob?.cancel()
-        mutableState.update { it.copy(downloading = false, downloadProgress = null,
-            status = "已取消下载，可稍后重试", error = null) }
+        mutableState.update {
+            it.copy(
+                downloading = false,
+                backgroundDownloading = false,
+                downloadProgress = null,
+                pendingAutoInstall = false,
+                notice = null,
+                status = "已取消下载，可稍后重试",
+                error = null,
+            )
+        }
     }
 
     /** Clears any cached downloaded APK reference after storage cleanup deletes cache/updates. */
     fun clearDownloadedFile() {
         if (state.value.downloading || installJob?.isActive == true) return
-        mutableState.update { it.copy(downloadedFile = null, downloadProgress = null, installPermissionRequired = false) }
+        mutableState.update {
+            it.copy(
+                downloadedFile = null,
+                downloadProgress = null,
+                pendingAutoInstall = false,
+                installPermissionRequired = false,
+            )
+        }
+    }
+
+    /** Triggered by resumed UI right after a verified download finishes (or when returning from background). */
+    fun deliverPendingAutoInstall(activity: Activity) {
+        val current = state.value
+        if (!current.pendingAutoInstall) return
+        val file = current.downloadedFile
+        if (file == null) {
+            mutableState.update { it.copy(pendingAutoInstall = false) }
+            return
+        }
+        mutableState.update { it.copy(pendingAutoInstall = false) }
+        if (!hasInstallPermission()) {
+            mutableState.update {
+                it.copy(
+                    visible = true,
+                    installPermissionRequired = true,
+                    error = null,
+                    status = "更新包已校验，请先允许安装未知应用",
+                )
+            }
+            return
+        }
+        openInstaller(activity)
     }
 
     fun openInstaller(activity: Activity) {
         val file = state.value.downloadedFile ?: return
         if (installJob?.isActive == true) return
-        if (!installer.hasInstallPermission()) {
+        if (!hasInstallPermission()) {
             awaitingPermission = true
-            mutableState.update { it.copy(installPermissionRequired = true, error = null,
-                status = "请允许安装更新，返回后继续安装") }
-            try { activity.startActivity(installer.permissionIntent()) }
+            mutableState.update {
+                it.copy(
+                    visible = true,
+                    installPermissionRequired = true,
+                    pendingAutoInstall = false,
+                    error = null,
+                    status = "请允许安装更新，返回后继续安装",
+                )
+            }
+            try { activity.startActivity(permissionIntent()) }
             catch (_: Exception) {
                 awaitingPermission = false
-                mutableState.update { it.copy(error = "无法打开安装权限设置，请在系统设置中允许此应用安装更新。") }
+                mutableState.update { it.copy(visible = true, error = "无法打开安装权限设置，请在系统设置中允许此应用安装更新。") }
             }
             return
         }
         awaitingPermission = false
-        mutableState.update { it.copy(installPermissionRequired = false, error = null, status = "正在打开系统安装器…") }
+        mutableState.update {
+            it.copy(
+                installPermissionRequired = false,
+                pendingAutoInstall = false,
+                error = null,
+                status = "正在打开系统安装器…",
+            )
+        }
         installJob = viewModelScope.launch {
             try {
-                val intent = withContext(Dispatchers.IO) { installer.installerIntent(file) }
+                val intent = withContext(ioDispatcher) { installerIntent(file) }
+                if (activity.isFinishing || activity.isDestroyed) {
+                    mutableState.update { it.copy(pendingAutoInstall = true) }
+                    return@launch
+                }
                 activity.startActivity(intent)
                 mutableState.update { it.copy(status = "请在系统安装器中确认更新") }
             } catch (error: CancellationException) { throw error }
-            catch (error: Exception) { mutableState.update { it.copy(status = "暂时无法安装更新", error = updateFailure(error)) } }
+            catch (error: Exception) {
+                mutableState.update { it.copy(visible = true, status = "暂时无法安装更新", error = updateFailure(error)) }
+            }
         }
     }
 
     fun onResume(activity: Activity) {
         if (awaitingPermission) {
             awaitingPermission = false
-            if (installer.hasInstallPermission()) openInstaller(activity)
-            else mutableState.update { it.copy(status = "尚未允许安装更新，可再次打开设置", installPermissionRequired = true) }
+            if (hasInstallPermission()) openInstaller(activity)
+            else mutableState.update {
+                it.copy(visible = true, status = "尚未允许安装更新，可再次打开设置", installPermissionRequired = true)
+            }
+            return
+        }
+        if (state.value.pendingAutoInstall) {
+            deliverPendingAutoInstall(activity)
         }
     }
 
