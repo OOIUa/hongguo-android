@@ -133,7 +133,7 @@ class MainActivity : ComponentActivity() {
                     val railClearance = if (glassRail) GlassRailWidth + GlassRailMargin * 2 else 0.dp
                     var previewSurfaceVisible by remember { mutableStateOf(false) }
                     val reportPreviewSurface = remember { { visible: Boolean -> previewSurfaceVisible = visible } }
-                    val glassOverVideo = glassRail && feedDark && previewSurfaceVisible
+                    val glassOverVideo = floatingNav && feedDark && previewSurfaceVisible
                     Row(Modifier.fillMaxSize()) {
                     if (wide && showNav && !floatingNav) {
                         HongguoTheme(layout, dark = dark || feedDark, applyToWindow = false) {
@@ -197,7 +197,7 @@ class MainActivity : ComponentActivity() {
                             when (keyTab) {
                                 AppTab.HOME -> when (layout) {
                                     AppThemeStyle.IMMERSIVE -> HongguoTheme(layout, dark = true, applyToWindow = false) {
-                                        ImmersiveHome(state, model, railClearance, if (glassRail) reportPreviewSurface else null)
+                                        ImmersiveHome(state, model, railClearance, if (floatingNav) reportPreviewSurface else null)
                                     }
                                     AppThemeStyle.CARDS -> CardsHome(state, model)
                                     AppThemeStyle.WARM -> {
