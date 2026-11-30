@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -19,9 +18,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.CloudDone
-import androidx.compose.material.icons.outlined.CloudQueue
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -58,7 +54,7 @@ internal fun AccountFavoriteAction(card: DramaCard, model: AccountViewModel, dar
         else if (uncertain) model.resolveFavorite(card.id)
         else confirmation = !present
     }
-    if (chip) FavoriteChip(Icons.Outlined.CloudQueue, when {
+    if (chip) FavoriteChip(AppIcons.Cloud, when {
         busy -> "正在核对"
         uncertain -> "核对账号收藏"
         present -> "账号已收藏"
@@ -67,7 +63,7 @@ internal fun AccountFavoriteAction(card: DramaCard, model: AccountViewModel, dar
     else TextButton(onClick = onClick, enabled = !busy && !state.busy,
         modifier = Modifier.testTag("account_favorite_toggle").then(if (dark && !compact) Modifier.widthIn(max = 104.dp) else Modifier)) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (dark && !compact) Icon(if (present) Icons.Outlined.CloudDone else Icons.Outlined.CloudQueue, null,
+            if (dark && !compact) Icon(if (present) AppIcons.CloudDone else AppIcons.Cloud, null,
                 Modifier.size(26.dp), tint = if (present) Orange else Color.White)
             Text(when {
                 busy -> "正在核对"
@@ -81,7 +77,7 @@ internal fun AccountFavoriteAction(card: DramaCard, model: AccountViewModel, dar
     confirmation?.let { add ->
         AlertDialog(onDismissRequest = { confirmation = null },
             title = { Text(if (add) "加入账号收藏" else "取消账号收藏") },
-            icon = { Icon(if (add) Icons.Outlined.CloudQueue else Icons.Outlined.CloudDone, null, tint = AccentInk) },
+            icon = { Icon(if (add) AppIcons.Cloud else AppIcons.CloudDone, null, tint = AccentInk) },
             text = { Text("${if (add) "将《${card.title}》加入" else "将《${card.title}》移出"}红果账号「${state.profile?.nickname.orEmpty()}」的收藏。本机收藏单独保留。", fontSize = 14.sp) },
             confirmButton = {
                 TextButton(onClick = {
@@ -134,7 +130,7 @@ internal fun AccountFavoriteIconButton(
                 CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = StatusBlue)
             } else {
                 Icon(
-                    imageVector = if (present) Icons.Outlined.CloudDone else Icons.Outlined.CloudQueue,
+                    imageVector = if (present) AppIcons.CloudDone else AppIcons.Cloud,
                     contentDescription = null,
                     modifier = Modifier.size(21.dp),
                     tint = if (present) StatusBlue else Muted,
@@ -146,7 +142,7 @@ internal fun AccountFavoriteIconButton(
         AlertDialog(
             onDismissRequest = { confirmation = null },
             title = { Text(if (add) "加入账号收藏" else "取消账号收藏") },
-            icon = { Icon(if (add) Icons.Outlined.CloudQueue else Icons.Outlined.CloudDone, null, tint = AccentInk) },
+            icon = { Icon(if (add) AppIcons.Cloud else AppIcons.CloudDone, null, tint = AccentInk) },
             text = { Text("${if (add) "将《${card.title}》加入" else "将《${card.title}》移出"}红果账号「${state.profile?.nickname.orEmpty()}」的收藏。本机收藏单独保留。", fontSize = 14.sp) },
             confirmButton = {
                 TextButton(
@@ -166,7 +162,7 @@ internal fun AccountFavoriteIconButton(
 @Composable
 internal fun FavoritePair(card: DramaCard, localFavorite: Boolean, onToggleLocal: () -> Unit, model: AccountViewModel, onSignIn: () -> Unit) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        FavoriteChip(Icons.Outlined.PhoneAndroid, if (localFavorite) "本机已收藏" else "本机收藏", "仅存这台设备", localFavorite, true,
+        FavoriteChip(AppIcons.PhoneAndroid, if (localFavorite) "本机已收藏" else "本机收藏", "仅存这台设备", localFavorite, true,
             Modifier.weight(1f).testTag("favorite_toggle"), onToggleLocal)
         AccountFavoriteAction(card, model, chip = true, modifier = Modifier.weight(1f), onSignIn = onSignIn)
     }
@@ -178,7 +174,7 @@ private fun FavoriteChip(icon: ImageVector, title: String, caption: String, sele
         border = BorderStroke(1.dp, if (selected) Orange else Color.Transparent)) {
         Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Icon(if (selected && icon == Icons.Outlined.CloudQueue) Icons.Outlined.CloudDone else icon, null, Modifier.size(22.dp), tint = if (selected) AccentInk else Muted)
+            Icon(if (selected && icon == AppIcons.Cloud) AppIcons.CloudDone else icon, null, Modifier.size(22.dp), tint = if (selected) AccentInk else Muted)
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(title, color = if (selected) AccentInk else Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(caption, color = Muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)

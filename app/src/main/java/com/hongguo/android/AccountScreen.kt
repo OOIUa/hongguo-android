@@ -36,16 +36,6 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.Logout
-import androidx.compose.material.icons.outlined.ChevronRight
-import androidx.compose.material.icons.outlined.CloudSync
-import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.MoreVert
-import androidx.compose.material.icons.outlined.PersonOutline
-import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -554,7 +544,7 @@ private fun AccountCinemaTopBar(
                     .testTag("account_back"),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.AutoMirrored.Outlined.ArrowBack, null, modifier = Modifier.size(20.dp), tint = titleColor)
+                Icon(AppIcons.ArrowBack, null, modifier = Modifier.size(20.dp), tint = titleColor)
             }
             Text(
                 text = "我的账号",
@@ -578,7 +568,7 @@ private fun AccountCinemaTopBar(
                     if (busy) {
                         CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = titleColor)
                     } else {
-                        Icon(Icons.Outlined.Refresh, null, modifier = Modifier.size(18.dp), tint = titleColor)
+                        Icon(AppIcons.Refresh, null, modifier = Modifier.size(18.dp), tint = titleColor)
                     }
                 }
                 Box {
@@ -593,18 +583,18 @@ private fun AccountCinemaTopBar(
                             .testTag("account_menu"),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(Icons.Outlined.MoreVert, null, modifier = Modifier.size(18.dp), tint = titleColor)
+                        Icon(AppIcons.MoreVert, null, modifier = Modifier.size(18.dp), tint = titleColor)
                     }
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                         DropdownMenuItem(
                             text = { Text("账号设置") },
-                            leadingIcon = { Icon(Icons.Outlined.Settings, null, Modifier.size(18.dp)) },
+                            leadingIcon = { Icon(AppIcons.Settings, null, Modifier.size(18.dp)) },
                             modifier = Modifier.testTag("account_open_settings"),
                             onClick = { menuOpen = false; onAccountSettings() },
                         )
                         DropdownMenuItem(
                             text = { Text("退出账号") },
-                            leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Logout, null, Modifier.size(18.dp)) },
+                            leadingIcon = { Icon(AppIcons.Logout, null, Modifier.size(18.dp)) },
                             modifier = Modifier.testTag("account_logout"),
                             onClick = { menuOpen = false; onLogout() },
                         )
@@ -949,7 +939,7 @@ private fun AccountHistorySpotlightCard(
                         .background(Orange),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(Icons.Outlined.History, null, Modifier.size(18.dp), tint = OnOrange)
+                    Icon(AppIcons.History, null, Modifier.size(18.dp), tint = OnOrange)
                 }
                 Text("全部", color = Color.White.copy(alpha = 0.76f), fontSize = 10.sp)
             }
@@ -961,13 +951,13 @@ private fun AccountHistorySpotlightCard(
                     .background(Color.White.copy(alpha = 0.14f)),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Outlined.History, null, Modifier.size(20.dp), tint = Color(0xFFFFCEB6))
+                Icon(AppIcons.History, null, Modifier.size(20.dp), tint = Color(0xFFFFCEB6))
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text("观看历史", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 Text("观看过的短剧会统一记录在这里", color = Color.White.copy(alpha = 0.74f), fontSize = 12.sp)
             }
-            Icon(Icons.Outlined.ChevronRight, null, Modifier.size(18.dp), tint = Color.White.copy(alpha = 0.75f))
+            Icon(AppIcons.ChevronRight, null, Modifier.size(18.dp), tint = Color.White.copy(alpha = 0.75f))
         }
     }
 }
@@ -991,7 +981,7 @@ private fun AccountPendingProgressCard(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(9.dp),
     ) {
-        Icon(Icons.Outlined.CloudSync, null, Modifier.size(17.dp), tint = StatusWarn)
+        Icon(AppIcons.CloudSync, null, Modifier.size(17.dp), tint = StatusWarn)
         Text(
             text = "还有 $count 条观看进度待确认 · 前往账号设置查看",
             color = Ink,
@@ -999,7 +989,7 @@ private fun AccountPendingProgressCard(
             lineHeight = 17.sp,
             modifier = Modifier.weight(1f),
         )
-        Icon(Icons.Outlined.ChevronRight, null, Modifier.size(16.dp), tint = StatusWarn)
+        Icon(AppIcons.ChevronRight, null, Modifier.size(16.dp), tint = StatusWarn)
     }
 }
 
@@ -1066,7 +1056,7 @@ private fun AccountAvatar(url: String?, size: Dp, initial: String? = null) {
         if (!initial.isNullOrBlank()) {
             Text(initial, color = AccentInk, fontSize = (size.value * 0.38f).sp, fontWeight = FontWeight.Bold)
         } else {
-            Icon(Icons.Outlined.PersonOutline, null, Modifier.size(size * 0.56f), tint = Muted)
+            Icon(AppIcons.Person, null, Modifier.size(size * 0.56f), tint = Muted)
         }
         AccountAvatarImage(url)
     }

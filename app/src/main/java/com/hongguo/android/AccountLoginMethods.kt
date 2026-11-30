@@ -16,10 +16,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.PhoneAndroid
-import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -66,8 +62,8 @@ import com.hongguo.account.AccountViewModel
 import com.hongguo.account.PhoneStep
 
 private enum class LoginMethod(val label: String, val tag: String, val icon: ImageVector) {
-    PHONE("手机验证码", "account_method_sms", Icons.Outlined.PhoneAndroid),
-    QR("扫码登录", "account_method_qr", Icons.Outlined.QrCode2),
+    PHONE("手机验证码", "account_method_sms", AppIcons.PhoneAndroid),
+    QR("扫码登录", "account_method_qr", AppIcons.QrCode),
 }
 
 private val MainlandMobile = Regex("1[3-9][0-9]{9}")
@@ -196,7 +192,7 @@ private fun ColumnScope.PhoneLoginForm(state: AccountState, model: AccountViewMo
             supportingText = if (phone.length == 11 && !valid) ({ Text("请输入有效的中国大陆手机号") }) else null,
             trailingIcon = if (phone.isEmpty() || state.busy) null else ({
                 IconButton(onClick = { phone = "" }, modifier = Modifier.testTag("account_phone_clear")) {
-                    Icon(Icons.Outlined.Close, "清空手机号", Modifier.size(18.dp), tint = Muted)
+                    Icon(AppIcons.Close, "清空手机号", Modifier.size(18.dp), tint = Muted)
                 }
             }),
             enabled = !state.busy,

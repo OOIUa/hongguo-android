@@ -7,19 +7,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Explore
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.LiveTv
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.VideoLibrary
-import androidx.compose.material.icons.outlined.LiveTv
-import androidx.compose.material.icons.outlined.StarBorder
-import androidx.compose.material.icons.outlined.Explore
-import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.PersonOutline
-import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
@@ -180,20 +167,20 @@ internal fun AppNavigation(selected: AppTab, onSelect: (AppTab) -> Unit, modifie
 /** Same four destinations in every theme; labels, icons and the selection mark differ per layout. */
 internal fun navTabs(style: AppThemeStyle): List<AppNavTab> = when (style) {
     AppThemeStyle.IMMERSIVE -> listOf(
-        AppNavTab(AppTab.HOME, "首页", Icons.Outlined.Home, Icons.Filled.Home),
-        AppNavTab(AppTab.CATEGORY, "剧场", Icons.Outlined.LiveTv, Icons.Filled.LiveTv),
-        AppNavTab(AppTab.FAVORITES, "追剧", Icons.Outlined.StarBorder, Icons.Filled.Star),
-        AppNavTab(AppTab.MINE, "我的", Icons.Outlined.PersonOutline, Icons.Filled.Person))
+        AppNavTab(AppTab.HOME, "首页", AppIcons.Home, AppIcons.HomeFilled),
+        AppNavTab(AppTab.CATEGORY, "剧场", AppIcons.LiveTv, AppIcons.LiveTvFilled),
+        AppNavTab(AppTab.FAVORITES, "追剧", AppIcons.Star, AppIcons.StarFilled),
+        AppNavTab(AppTab.MINE, "我的", AppIcons.Person, AppIcons.PersonFilled))
     AppThemeStyle.CARDS -> listOf(
-        AppNavTab(AppTab.HOME, "首页", Icons.Outlined.Home, Icons.Filled.Home),
-        AppNavTab(AppTab.CATEGORY, "发现", Icons.Outlined.Explore, Icons.Filled.Explore),
-        AppNavTab(AppTab.FAVORITES, "片单", Icons.Outlined.VideoLibrary, Icons.Filled.VideoLibrary),
-        AppNavTab(AppTab.MINE, "我的", Icons.Outlined.PersonOutline, Icons.Filled.Person))
+        AppNavTab(AppTab.HOME, "首页", AppIcons.Home, AppIcons.HomeFilled),
+        AppNavTab(AppTab.CATEGORY, "发现", AppIcons.Explore, AppIcons.ExploreFilled),
+        AppNavTab(AppTab.FAVORITES, "片单", AppIcons.VideoLibrary, AppIcons.VideoLibraryFilled),
+        AppNavTab(AppTab.MINE, "我的", AppIcons.Person, AppIcons.PersonFilled))
     AppThemeStyle.WARM -> listOf(
-        AppNavTab(AppTab.HOME, "首页", Icons.Outlined.Home, Icons.Outlined.Home),
-        AppNavTab(AppTab.CATEGORY, "发现", Icons.Outlined.Explore, Icons.Outlined.Explore),
-        AppNavTab(AppTab.FAVORITES, "片单", Icons.Outlined.VideoLibrary, Icons.Outlined.VideoLibrary),
-        AppNavTab(AppTab.MINE, "我的", Icons.Outlined.PersonOutline, Icons.Outlined.PersonOutline))
+        AppNavTab(AppTab.HOME, "首页", AppIcons.Home, AppIcons.Home),
+        AppNavTab(AppTab.CATEGORY, "发现", AppIcons.Explore, AppIcons.Explore),
+        AppNavTab(AppTab.FAVORITES, "片单", AppIcons.VideoLibrary, AppIcons.VideoLibrary),
+        AppNavTab(AppTab.MINE, "我的", AppIcons.Person, AppIcons.Person))
 }
 
 /**

@@ -11,8 +11,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.material.icons.outlined.FastForward
-import androidx.compose.material.icons.outlined.SkipNext
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -50,16 +48,6 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.GridView
-import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.PlayArrow
-import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Star
-import androidx.compose.material.icons.outlined.StarBorder
-import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -71,7 +59,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.asPaddingValues
@@ -181,7 +168,7 @@ internal fun ImmersiveHome(state: HongguoUiState, model: HongguoViewModel, railC
         Row(Modifier.fillMaxWidth().statusBarsPadding().padding(top = if (wide) 0.dp else 6.dp, start = 12.dp + railClearance, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = model::refreshHome, modifier = Modifier.testTag("immersive_refresh")) {
-                Icon(Icons.Outlined.Refresh, "刷新推荐", tint = Color.White)
+                Icon(AppIcons.Refresh, "刷新推荐", tint = Color.White)
             }
             // 竖屏保留 tab 下划线；横屏不画：下划线离文字太远，而且压在画面上显乱。
             val tabs = rememberTabIndicator()
@@ -201,7 +188,7 @@ internal fun ImmersiveHome(state: HongguoUiState, model: HongguoViewModel, railC
                 }
             }
             IconButton(onClick = { model.selectTab(AppTab.SEARCH) }, modifier = Modifier.testTag("immersive_search")) {
-                Icon(Icons.Outlined.Search, "搜索", tint = Color.White)
+                Icon(AppIcons.Search, "搜索", tint = Color.White)
             }
         }
     }
@@ -231,11 +218,11 @@ private fun ImmersiveFeedPage(card: DramaCard, page: Int, favorite: Boolean, mod
             enter = fadeIn(), exit = fadeOut()) {
             Row(Modifier.clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = .5f))
                 .padding(horizontal = 13.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.FastForward, null, Modifier.size(16.dp), tint = Color.White)
+                Icon(AppIcons.FastForward, null, Modifier.size(16.dp), tint = Color.White)
                 Text(" 2× 临时加速中", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             }
         }
-        if (playing != null && preview.paused && !preview.ended) Icon(Icons.Outlined.PlayArrow, "已暂停",
+        if (playing != null && preview.paused && !preview.ended) Icon(AppIcons.Play, "已暂停",
             Modifier.align(Alignment.Center).size(64.dp), tint = Color.White.copy(alpha = .8f))
         Box(Modifier.fillMaxWidth().height(topScrim).background(Brush.verticalGradient(
             listOf(Color.Black.copy(alpha = .6f), Color.Transparent))))
@@ -283,10 +270,10 @@ private fun FeedTitle(card: DramaCard, playing: Boolean, roomy: Boolean) {
 private fun FeedActionRail(card: DramaCard, page: Int, favorite: Boolean, model: HongguoViewModel,
                            showDetail: Boolean, spacing: Dp) {
     Column(verticalArrangement = Arrangement.spacedBy(spacing), horizontalAlignment = Alignment.CenterHorizontally) {
-        RailAction(if (favorite) Icons.Outlined.Star else Icons.Outlined.StarBorder, if (favorite) "已追" else "追剧",
+        RailAction(if (favorite) AppIcons.StarFilled else AppIcons.Star, if (favorite) "已追" else "追剧",
             tint = if (favorite) Gold else Color.White, tag = "immersive_favorite_$page") { model.toggleFavorite(card) }
-        RailAction(Icons.Outlined.GridView, "选集", tag = "immersive_episodes_$page") { model.openDrama(card) }
-        if (showDetail) RailAction(Icons.Outlined.Info, "详情", tag = "immersive_detail_$page") { model.openDrama(card) }
+        RailAction(AppIcons.Grid, "选集", tag = "immersive_episodes_$page") { model.openDrama(card) }
+        if (showDetail) RailAction(AppIcons.Info, "详情", tag = "immersive_detail_$page") { model.openDrama(card) }
     }
 }
 
@@ -313,7 +300,7 @@ private fun FeedPlayButton(card: DramaCard, page: Int, preview: FeedPreviewUi?, 
             (slideInVertically { it } + fadeIn()).togetherWith(slideOutVertically { -it } + fadeOut())
         }, label = "immersive_play_label") { target ->
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(if (target != null) Icons.Outlined.SkipNext else Icons.Outlined.PlayArrow, null, Modifier.size(20.dp))
+                Icon(if (target != null) AppIcons.SkipNext else AppIcons.Play, null, Modifier.size(20.dp))
                 Spacer(Modifier.width(6.dp))
                 Text(if (target != null) "继续播放" else "立即播放", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 if (target != null) Text(" · 第 ${target.index} 集", fontSize = 14.sp, color = Color.White.copy(alpha = .85f))
@@ -421,7 +408,7 @@ private fun TheaterTopBar(state: HongguoUiState, model: HongguoViewModel) {
         }
         RankEntryButton(model, "theater_rank")
         IconButton(onClick = { model.selectTab(AppTab.SEARCH) }, modifier = Modifier.testTag("theater_search")) {
-            Icon(Icons.Outlined.Search, "搜索", tint = Ink)
+            Icon(AppIcons.Search, "搜索", tint = Ink)
         }
     }
 }
@@ -433,7 +420,7 @@ private fun TheaterFilters(state: HongguoUiState, model: HongguoViewModel, stack
 
     @Composable
     fun Chips() {
-        DarkChip(if (selected > 0) "筛选 · $selected" else "筛选", selected > 0, "theater_filters", Icons.Outlined.Tune, onMore)
+        DarkChip(if (selected > 0) "筛选 · $selected" else "筛选", selected > 0, "theater_filters", AppIcons.Tune, onMore)
         state.filterGroups.firstOrNull { it.key == "sort" }?.options?.filter { it.id.isNotBlank() }?.forEach { option ->
             val on = state.browseApplied.options["sort"] == option.id
             DarkChip(option.label, on, "theater_sort_${option.id}") {
@@ -473,7 +460,7 @@ private fun TheaterRanking(ranked: List<DramaCard>, model: HongguoViewModel, com
                     Surface(onClick = { model.playDrama(card) }, shape = RoundedCornerShape(50), color = Cream,
                         modifier = Modifier.heightIn(min = 36.dp).testTag("theater_rank_play_$index")) {
                         Row(Modifier.padding(horizontal = if (compact) 8.dp else 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Outlined.PlayArrow, null, tint = Ink, modifier = Modifier.size(16.dp))
+                            Icon(AppIcons.Play, null, tint = Ink, modifier = Modifier.size(16.dp))
                             if (!compact) Text("播放", color = Ink, fontSize = 13.sp)
                         }
                     }
@@ -545,7 +532,7 @@ internal fun RemoveBadge(description: String, modifier: Modifier, onClick: () ->
     Box(modifier.size(48.dp).clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = description },
         contentAlignment = Alignment.Center) {
         Box(Modifier.size(32.dp).clip(CircleShape).background(Color.Black.copy(alpha = .6f)), contentAlignment = Alignment.Center) {
-            Icon(Icons.Outlined.Close, null, tint = Color.White, modifier = Modifier.size(18.dp))
+            Icon(AppIcons.Close, null, tint = Color.White, modifier = Modifier.size(18.dp))
         }
     }
 }

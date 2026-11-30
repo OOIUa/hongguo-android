@@ -36,16 +36,6 @@ import androidx.compose.foundation.lazy.staggeredgrid.itemsIndexed as staggeredI
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.ChevronRight
-import androidx.compose.material.icons.outlined.CloudQueue
-import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.PlayArrow
-import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Star
-import androidx.compose.material.icons.outlined.StarBorder
-import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -149,12 +139,12 @@ private fun CardsHomeSearch(ranked: DramaCard?, model: HongguoViewModel) {
             .clickable(role = Role.Button) { model.selectTab(AppTab.SEARCH) }.heightIn(min = 40.dp)
             .padding(horizontal = 14.dp).testTag("cards_search"),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Icon(Icons.Outlined.Search, null, tint = Muted, modifier = Modifier.size(20.dp))
+            Icon(AppIcons.Search, null, tint = Muted, modifier = Modifier.size(20.dp))
             Text(ranked?.title ?: "搜索剧名或关键词", color = Muted, fontSize = 14.sp,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         IconButton(onClick = { model.openPlayHistory() }, modifier = Modifier.testTag("cards_history")) {
-            Icon(Icons.Outlined.History, "观看历史", tint = Ink)
+            Icon(AppIcons.History, "观看历史", tint = Ink)
         }
     }
 }
@@ -186,11 +176,11 @@ private fun CardsHomeContinue(entry: LibraryEntry, model: HongguoViewModel) {
         modifier = Modifier.testTag("cards_continue")) {
         Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Icon(Icons.Outlined.PlayArrow, null, tint = AccentInk, modifier = Modifier.size(20.dp))
+            Icon(AppIcons.Play, null, tint = AccentInk, modifier = Modifier.size(20.dp))
             Text("继续看", color = Ink, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             Text("${entry.card.title} · ${entry.completedCaption ?: "第 ${entry.episodeIndex.coerceAtLeast(1)} 集"}", color = Muted, fontSize = 13.sp,
                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            Icon(Icons.Outlined.ChevronRight, null, tint = Muted, modifier = Modifier.size(18.dp))
+            Icon(AppIcons.ChevronRight, null, tint = Muted, modifier = Modifier.size(18.dp))
         }
     }
 }
@@ -280,7 +270,7 @@ internal fun CardsDiscover(state: HongguoUiState, model: HongguoViewModel) {
                                 Surface(onClick = { model.playDrama(card) }, shape = RoundedCornerShape(50), color = Orange,
                                     modifier = Modifier.heightIn(min = 32.dp).testTag("cards_discover_play_$index")) {
                                     Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(Icons.Outlined.PlayArrow, null, tint = OnOrange, modifier = Modifier.size(16.dp))
+                                        Icon(AppIcons.Play, null, tint = OnOrange, modifier = Modifier.size(16.dp))
                                         Text("播放", color = OnOrange, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                                     }
                                 }
@@ -325,7 +315,7 @@ private fun CardsDiscoverTitleBar(model: HongguoViewModel) {
         Text("发现", color = Ink, fontSize = 24.sp, fontWeight = FontWeight.Black, modifier = Modifier.weight(1f).padding(start = 4.dp))
         RankEntryButton(model, "cards_discover_rank")
         IconButton(onClick = { model.selectTab(AppTab.SEARCH) }, modifier = Modifier.testTag("cards_discover_search")) {
-            Icon(Icons.Outlined.Search, "搜索", tint = Ink)
+            Icon(AppIcons.Search, "搜索", tint = Ink)
         }
     }
 }
@@ -354,7 +344,7 @@ private fun CardsDiscoverFilters(state: HongguoUiState, model: HongguoViewModel,
     val group = state.filterGroups.firstOrNull { it.key == "theme" } ?: state.filterGroups.firstOrNull()
     val count = state.browseApplied.options.values.count { it.isNotBlank() }
     val chips: @Composable () -> Unit = {
-        DarkChip(if (count > 0) "筛选 · $count" else "全部筛选", count > 0, "cards_filters", Icons.Outlined.Tune, onMore)
+        DarkChip(if (count > 0) "筛选 · $count" else "全部筛选", count > 0, "cards_filters", AppIcons.Tune, onMore)
         group?.options?.filter { it.id.isNotBlank() }?.take(12)?.forEach { option ->
             val selected = state.browseApplied.options[group.key] == option.id
             DarkChip(option.label, selected, "cards_quick_${group.key}_${option.id}") {

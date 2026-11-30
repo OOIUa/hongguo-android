@@ -21,8 +21,6 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.CloudQueue
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -96,7 +94,7 @@ internal fun CloudLibraryContent(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Icon(Icons.Outlined.CloudQueue, null, Modifier.size(36.dp), tint = Muted)
+                    Icon(AppIcons.Cloud, null, Modifier.size(36.dp), tint = Muted)
                     Text(
                         text = when (state.sessionStatus) {
                             AccountSessionStatus.WEBSITE_ONLY -> "官网已登录，云片单待连接"

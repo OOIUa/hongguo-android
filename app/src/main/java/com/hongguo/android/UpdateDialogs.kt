@@ -32,11 +32,6 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.ErrorOutline
-import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -235,7 +230,7 @@ internal fun UpdateDialogs(state: UpdateUiState, model: UpdateViewModel, activit
                                     .clickable(onClick = model::dismiss),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Icon(Icons.Outlined.Close, contentDescription = "关闭", modifier = Modifier.size(16.dp), tint = Muted)
+                                Icon(AppIcons.Close, contentDescription = "关闭", modifier = Modifier.size(16.dp), tint = Muted)
                             }
                         }
                     }
@@ -443,7 +438,7 @@ internal fun UpdateDialogs(state: UpdateUiState, model: UpdateViewModel, activit
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
-                                    Icon(Icons.Outlined.CheckCircle, null, Modifier.size(20.dp), tint = StatusOk)
+                                    Icon(AppIcons.CheckCircle, null, Modifier.size(20.dp), tint = StatusOk)
                                     Text(state.status, color = Ink, fontSize = 14.sp, lineHeight = 21.sp)
                                 }
                             }
@@ -461,7 +456,7 @@ internal fun UpdateDialogs(state: UpdateUiState, model: UpdateViewModel, activit
                                     verticalAlignment = Alignment.Top,
                                 ) {
                                     Icon(
-                                        Icons.Outlined.ErrorOutline,
+                                        AppIcons.ErrorOutline,
                                         null,
                                         Modifier.padding(top = 1.dp).size(17.dp),
                                         tint = StatusWarn,
@@ -495,7 +490,7 @@ internal fun UpdateDialogs(state: UpdateUiState, model: UpdateViewModel, activit
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
-                                        Icon(Icons.Outlined.ErrorOutline, null, Modifier.size(16.dp), tint = StatusWarn)
+                                        Icon(AppIcons.ErrorOutline, null, Modifier.size(16.dp), tint = StatusWarn)
                                         Text(
                                             text = state.status.ifBlank { "当前线路暂时无法完成更新" },
                                             color = StatusWarn,
@@ -614,7 +609,7 @@ internal fun UpdateDialogs(state: UpdateUiState, model: UpdateViewModel, activit
                                             .clickable(onClick = model::cancelDownload),
                                         contentAlignment = Alignment.Center,
                                     ) {
-                                        Icon(Icons.Outlined.Close, contentDescription = "取消下载", modifier = Modifier.size(18.dp), tint = Ink)
+                                        Icon(AppIcons.Close, contentDescription = "取消下载", modifier = Modifier.size(18.dp), tint = Ink)
                                     }
                                 }
                                 Text(
@@ -652,7 +647,7 @@ internal fun UpdateDialogs(state: UpdateUiState, model: UpdateViewModel, activit
                                     containerColor = StatusOk,
                                     contentColor = Color.White,
                                     tag = "update_install",
-                                    leadingIcon = Icons.Outlined.VerifiedUser,
+                                    leadingIcon = AppIcons.VerifiedUser,
                                     onClick = { model.openInstaller(activity) },
                                 )
                             }

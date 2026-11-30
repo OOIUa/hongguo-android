@@ -25,10 +25,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.Leaderboard
-import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -61,7 +57,7 @@ import java.util.Locale
 /** Header button that opens the full boards. */
 @Composable
 internal fun RankEntryButton(model: HongguoViewModel, tag: String) {
-    IconButton(onClick = model::openRank, modifier = Modifier.testTag(tag)) { Icon(Icons.Outlined.Leaderboard, "榜单", tint = Ink) }
+    IconButton(onClick = model::openRank, modifier = Modifier.testTag(tag)) { Icon(AppIcons.Leaderboard, "榜单", tint = Ink) }
 }
 
 /** The four drama boards and the separate actor ranking. */
@@ -93,7 +89,7 @@ private fun RankHeader(state: HongguoUiState, model: HongguoViewModel) {
         Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 20.dp, top = 2.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = model::closeRank, modifier = Modifier.testTag("rank_back")) {
-                Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回", tint = Ink)
+                Icon(AppIcons.ArrowBack, "返回", tint = Ink)
             }
             Text("榜单", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
         }
@@ -187,7 +183,7 @@ private fun ActorRankRow(entry: ActorRankEntry, onSearch: () -> Unit) {
                 Text(entry.description, color = Muted, fontSize = 13.sp, lineHeight = 18.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
-        Icon(Icons.Outlined.Search, contentDescription = null, tint = Muted, modifier = Modifier.size(18.dp))
+        Icon(AppIcons.Search, contentDescription = null, tint = Muted, modifier = Modifier.size(18.dp))
     }
 }
 

@@ -35,13 +35,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.StarBorder
-import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -390,7 +383,7 @@ private fun CinemaDetailContent(
                     .background(Color.Black.copy(alpha = 0.36f))
                     .testTag("detail_back"),
             ) {
-                Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回", tint = Color.White)
+                Icon(AppIcons.ArrowBack, contentDescription = "返回", tint = Color.White)
             }
 
             // Keep light status-bar icons while the blurred backdrop is visibly behind the transparent bar
@@ -478,7 +471,7 @@ private fun DetailActions(
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("open_player"),
         ) {
-            Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
+            Icon(AppIcons.PlayFilled, contentDescription = null, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(6.dp))
             Text(
                 text = when {
@@ -507,7 +500,7 @@ private fun DetailActions(
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
-                    imageVector = if (favorite) Icons.Filled.Star else Icons.Outlined.StarBorder,
+                    imageVector = if (favorite) AppIcons.StarFilled else AppIcons.Star,
                     contentDescription = null,
                     modifier = Modifier.size(22.dp),
                     tint = if (favorite) AccentInk else Ink,
@@ -622,7 +615,7 @@ private fun LazyListScope.detailEpisodes(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
-                    Icon(Icons.Outlined.SwapVert, null, Modifier.size(14.dp), tint = Muted)
+                    Icon(AppIcons.SwapVert, null, Modifier.size(14.dp), tint = Muted)
                     Text(if (reverseOrder) "倒序" else "正序", color = Muted, fontSize = 12.sp)
                 }
             }
@@ -705,7 +698,7 @@ private fun DetailPosterLightbox(url: String, title: String, onDismiss: () -> Un
                     .clip(CircleShape)
                     .background(Color.White.copy(alpha = 0.14f)),
             ) {
-                Icon(Icons.Outlined.Close, contentDescription = "关闭原图", tint = Color.White)
+                Icon(AppIcons.Close, contentDescription = "关闭原图", tint = Color.White)
             }
         }
     }

@@ -67,21 +67,6 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.BookmarkBorder
-import androidx.compose.material.icons.outlined.CloudQueue
-import androidx.compose.material.icons.outlined.FastForward
-import androidx.compose.material.icons.outlined.StarBorder
-import androidx.compose.material.icons.rounded.ChevronLeft
-import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.LockOpen
-import androidx.compose.material.icons.rounded.FullscreenExit
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PictureInPictureAlt
-import androidx.compose.material.icons.rounded.SkipNext
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Star
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -464,7 +449,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                 .onGloballyPositioned { qualityAnchor = it.boundsInRoot() }
                 .semantics { contentDescription = "清晰度，当前$currentQuality" },
         ) {
-            Text("画质 $currentQuality", color = Color.White, fontSize = 13.sp,
+            Text(currentQuality, color = Color.White, fontSize = 13.sp,
                 fontWeight = FontWeight.Medium, maxLines = 1)
         }
     }
@@ -570,7 +555,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                             .semantics { contentDescription = if (playback.ended) "重新播放" else "继续播放" }) {
                             Surface(color = Color.Black.copy(alpha = .35f), shape = CircleShape) {
                                 Box(Modifier.size(66.dp), Alignment.Center) {
-                                    Icon(Icons.Rounded.PlayArrow, null, tint = Color.White, modifier = Modifier.size(42.dp))
+                                    Icon(AppIcons.PlayFilled, null, tint = Color.White, modifier = Modifier.size(42.dp))
                                 }
                             }
                         }
@@ -590,7 +575,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
             enter = fadeIn(tween(180)), exit = fadeOut(tween(180))) {
             Row(Modifier.clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = .5f))
                 .padding(horizontal = 13.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.FastForward, null, Modifier.size(16.dp), tint = Color.White)
+                Icon(AppIcons.FastForward, null, Modifier.size(16.dp), tint = Color.White)
                 Text(" ${playbackSpeedLabel(holdSpeed)} 临时加速中", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             }
         }
@@ -644,13 +629,13 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                     Text(detail.title, modifier = Modifier.weight(1f, fill = false), color = Color.White,
                         fontSize = if (LocalConfiguration.current.screenWidthDp < 380) 16.sp else 18.sp,
                         lineHeight = 25.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
-                    Icon(Icons.Rounded.ChevronRight, null, tint = Color.White.copy(alpha = .8f), modifier = Modifier.size(22.dp))
+                    Icon(AppIcons.ChevronRight, null, tint = Color.White.copy(alpha = .8f), modifier = Modifier.size(22.dp))
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     qualityButton()
                     TextButton(onClick = { showFavorites = true }, modifier = Modifier.testTag("player_favorite_options")
                         .semantics { contentDescription = "收藏选项" }) {
-                        Icon(if (anyFavorite) Icons.Rounded.Star else Icons.Outlined.StarBorder, null,
+                        Icon(if (anyFavorite) AppIcons.StarFilled else AppIcons.Star, null,
                             tint = if (anyFavorite) Orange else Color.White, modifier = Modifier.size(24.dp))
                         Spacer(Modifier.width(5.dp))
                         Text(if (anyFavorite) "已收藏" else "收藏", color = Color.White, fontSize = 12.sp, maxLines = 1)
@@ -687,12 +672,12 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                 if (landscape) {
                     IconButton(onClick = togglePlayback, enabled = activeVideo != null && playback.player != null, modifier = Modifier.testTag("player_play_pause")
                         .semantics { contentDescription = if (playback.playWhenReady && !playback.ended) "暂停" else "播放" }) {
-                        Icon(if (playback.playWhenReady && !playback.ended) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, null,
+                        Icon(if (playback.playWhenReady && !playback.ended) AppIcons.Pause else AppIcons.PlayFilled, null,
                             tint = Color.White, modifier = Modifier.size(28.dp))
                     }
                     IconButton(onClick = { model.playEpisode(selected + 1) }, enabled = selected + 1 < detail.episodes.size,
                         modifier = Modifier.testTag("player_next").semantics { contentDescription = "下一集" }) {
-                        Icon(Icons.Rounded.SkipNext, null, tint = Color.White.copy(alpha = if (selected + 1 < detail.episodes.size) 1f else .35f),
+                        Icon(AppIcons.SkipNext, null, tint = Color.White.copy(alpha = if (selected + 1 < detail.episodes.size) 1f else .35f),
                             modifier = Modifier.size(26.dp))
                     }
                 } else Text("${playerTime(displayedPosition)} / $durationLabel",
@@ -710,7 +695,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                 }
                 if (landscape) IconButton(onClick = { activity?.requestPlayerFullScreen(false) },
                     modifier = Modifier.testTag("player_exit_full_screen").semantics { contentDescription = "退出全屏" }) {
-                    Icon(Icons.Rounded.FullscreenExit, null, tint = Color.White, modifier = Modifier.size(26.dp))
+                    Icon(AppIcons.FullscreenExit, null, tint = Color.White, modifier = Modifier.size(26.dp))
                 }
             }
         }
@@ -836,7 +821,7 @@ private fun DramaInfo(detail: DramaDetail, selected: Int, modifier: Modifier = M
     }
     TextButton(onClick = onEpisodes, modifier = Modifier.fillMaxWidth().padding(top = 8.dp).testTag("player_info_episodes")) {
         Text("选集 · 全 ${detail.episodes.size} 集", color = Color.White, fontSize = 14.sp)
-        Icon(Icons.Rounded.ChevronRight, null, tint = Color.White.copy(alpha = .8f), modifier = Modifier.size(20.dp))
+        Icon(AppIcons.ChevronRight, null, tint = Color.White.copy(alpha = .8f), modifier = Modifier.size(20.dp))
     }
 }
 
@@ -850,7 +835,7 @@ private fun FavoriteOptions(detail: DramaDetail, card: DramaCard, favorite: Bool
             maxLines = 2, overflow = TextOverflow.Ellipsis)
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(13.dp)) {
-            Icon(Icons.Outlined.BookmarkBorder, null, tint = Color.White.copy(alpha = .85f), modifier = Modifier.size(24.dp))
+            Icon(AppIcons.Bookmark, null, tint = Color.White.copy(alpha = .85f), modifier = Modifier.size(24.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Text("本机收藏", fontSize = 15.sp, fontWeight = FontWeight.Medium)
                 Text("保存在当前设备", color = Color.White.copy(alpha = .6f), fontSize = 12.sp)
@@ -863,7 +848,7 @@ private fun FavoriteOptions(detail: DramaDetail, card: DramaCard, favorite: Bool
         if (accountModel != null) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(13.dp)) {
-                Icon(Icons.Outlined.CloudQueue, null, tint = Color.White.copy(alpha = .85f), modifier = Modifier.size(24.dp))
+                Icon(AppIcons.Cloud, null, tint = Color.White.copy(alpha = .85f), modifier = Modifier.size(24.dp))
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     Text("红果账号收藏", fontSize = 15.sp, fontWeight = FontWeight.Medium)
                     Text("与手机端账号同步", color = Color.White.copy(alpha = .6f), fontSize = 12.sp)
@@ -930,7 +915,7 @@ internal fun PlayerTopBar(
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack, modifier = Modifier.testTag("player_back")
                 .semantics { contentDescription = if (title != null) "退出全屏" else "返回详情" }) {
-                Icon(Icons.Rounded.ChevronLeft, null, tint = Color.White, modifier = Modifier.size(34.dp))
+                Icon(AppIcons.ChevronLeft, null, tint = Color.White, modifier = Modifier.size(34.dp))
             }
             val labelSize = if (LocalConfiguration.current.screenWidthDp < 360) 14.sp else 16.sp
             Row(Modifier.weight(1f).testTag("player_episode_label"), verticalAlignment = Alignment.CenterVertically) {
@@ -941,7 +926,7 @@ internal fun PlayerTopBar(
                         verticalAlignment = Alignment.CenterVertically) {
                         Text(title, modifier = Modifier.weight(1f, fill = false), color = Color.White, fontSize = labelSize,
                             fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (onTitle != null) Icon(Icons.Rounded.ChevronRight, null, tint = Color.White.copy(alpha = .8f),
+                        if (onTitle != null) Icon(AppIcons.ChevronRight, null, tint = Color.White.copy(alpha = .8f),
                             modifier = Modifier.size(20.dp))
                     }
                     Spacer(Modifier.width(10.dp))
@@ -951,17 +936,17 @@ internal fun PlayerTopBar(
             }
             if (onPictureInPicture != null) IconButton(onClick = onPictureInPicture,
                 modifier = Modifier.testTag("player_pip").semantics { contentDescription = "小窗播放" }) {
-                Icon(Icons.Rounded.PictureInPictureAlt, null, tint = Color.White, modifier = Modifier.size(23.dp))
+                Icon(AppIcons.PictureInPicture, null, tint = Color.White, modifier = Modifier.size(23.dp))
             }
             if (onFavorites != null) IconButton(onClick = onFavorites,
                 modifier = Modifier.testTag("player_favorite_options").semantics { contentDescription = "收藏选项" }) {
-                Icon(if (favorite) Icons.Rounded.Star else Icons.Outlined.StarBorder, null,
+                Icon(if (favorite) AppIcons.StarFilled else AppIcons.Star, null,
                     tint = if (favorite) Orange else Color.White, modifier = Modifier.size(24.dp))
             }
             Box(Modifier.testTag("player_chapters")) {
                 TextButton(onClick = onShowEpisodes, modifier = Modifier.testTag("player_episode_picker")) {
                     Text("选集", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                    Icon(Icons.Rounded.ChevronRight, null, tint = Color.White, modifier = Modifier.size(21.dp))
+                    Icon(AppIcons.ChevronRight, null, tint = Color.White, modifier = Modifier.size(21.dp))
                 }
             }
         }
@@ -1036,7 +1021,7 @@ private fun PlayerLockButton(locked: Boolean, modifier: Modifier, onClick: () ->
     ) {
         Column(Modifier.size(width = 48.dp, height = 54.dp), horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center) {
-            Icon(if (locked) Icons.Rounded.Lock else Icons.Rounded.LockOpen, null, Modifier.size(21.dp))
+            Icon(if (locked) AppIcons.Lock else AppIcons.LockOpen, null, Modifier.size(21.dp))
             Text(label, fontSize = 12.sp)
         }
     }

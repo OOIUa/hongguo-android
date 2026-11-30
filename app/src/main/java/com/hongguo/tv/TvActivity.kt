@@ -13,8 +13,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -71,11 +69,11 @@ private val Focus = Color(0xFFFFEFE0)
 internal val LocalRailFocused = compositionLocalOf { false }
 private data class Destination(val tab: AppTab, val label: String, val icon: ImageVector)
 private val sections = listOf(
-    Destination(AppTab.HOME, "首页", Icons.Outlined.Home),
-    Destination(AppTab.CATEGORY, "发现", Icons.Outlined.Explore),
-    Destination(AppTab.SEARCH, "搜索", Icons.Outlined.Search),
-    Destination(AppTab.HISTORY, "片单", Icons.Outlined.Bookmarks),
-    Destination(AppTab.MINE, "我的", Icons.Outlined.PersonOutline),
+    Destination(AppTab.HOME, "首页", AppIcons.Home),
+    Destination(AppTab.CATEGORY, "发现", AppIcons.Explore),
+    Destination(AppTab.SEARCH, "搜索", AppIcons.Search),
+    Destination(AppTab.HISTORY, "片单", AppIcons.Bookmarks),
+    Destination(AppTab.MINE, "我的", AppIcons.Person),
 )
 
 @Composable

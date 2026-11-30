@@ -23,9 +23,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -93,7 +90,7 @@ internal fun SeriesReviewStats(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(reviewLabel, color = AccentInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = AccentInk, modifier = Modifier.size(16.dp))
+            Icon(AppIcons.ChevronRight, contentDescription = null, tint = AccentInk, modifier = Modifier.size(16.dp))
         }
     }
 }
@@ -204,7 +201,7 @@ private fun SeriesReviewsContent(
                     maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("reviews_subtitle"))
             }
             IconButton(onClick = onDismiss, modifier = Modifier.testTag("reviews_close")) {
-                Icon(Icons.Outlined.Close, contentDescription = "关闭剧评", tint = Muted)
+                Icon(AppIcons.Close, contentDescription = "关闭剧评", tint = Muted)
             }
         }
         if (items.isEmpty()) {

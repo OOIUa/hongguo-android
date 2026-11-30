@@ -31,22 +31,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.ChevronRight
-import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.ManageAccounts
-import androidx.compose.material.icons.outlined.Palette
-import androidx.compose.material.icons.outlined.PersonOutline
-import androidx.compose.material.icons.outlined.PlayCircleOutline
-import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.StarBorder
-import androidx.compose.material.icons.outlined.Storage
-import androidx.compose.material.icons.outlined.SystemUpdate
-import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -241,7 +225,7 @@ private fun RefinedAccountCard(
                         val initial = accountName?.trim()?.firstOrNull()?.toString() ?: "果"
                         Text(initial, color = AccentInk, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                     } else {
-                        Icon(Icons.Outlined.PersonOutline, null, Modifier.size(24.dp), tint = Muted)
+                        Icon(AppIcons.Person, null, Modifier.size(24.dp), tint = Muted)
                     }
                     AccountAvatarImage(accountAvatar)
                 }
@@ -305,7 +289,7 @@ private fun AccountShortcut(label: String, modifier: Modifier, onClick: () -> Un
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Text(label, modifier = Modifier.weight(1f), color = Ink, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-        Icon(Icons.Outlined.ChevronRight, null, modifier = Modifier.size(16.dp), tint = Muted)
+        Icon(AppIcons.ChevronRight, null, modifier = Modifier.size(16.dp), tint = Muted)
     }
 }
 
@@ -351,7 +335,7 @@ private fun MyBentoSection(
                 BentoStatTile(
                     label = "本机收藏",
                     count = favoriteCount,
-                    icon = Icons.Outlined.StarBorder,
+                    icon = AppIcons.Star,
                     iconTint = AccentInk,
                     modifier = Modifier.weight(1f).fillMaxWidth().testTag("my_favorites"),
                     onClick = onFavorites,
@@ -359,7 +343,7 @@ private fun MyBentoSection(
                 BentoStatTile(
                     label = "观看历史",
                     count = historyCount,
-                    icon = Icons.Outlined.History,
+                    icon = AppIcons.History,
                     iconTint = StatusBlue,
                     modifier = Modifier.weight(1f).fillMaxWidth().testTag("my_history"),
                     onClick = onHistory,
@@ -393,7 +377,7 @@ private fun ContinueWatchingCard(latest: LibraryEntry?, titleLines: Int, modifie
             Cover(latest.card.cover, latest.card.title, Modifier.matchParentSize().testTag("my_continue_poster"))
         } else {
             Box(Modifier.matchParentSize().background(SoftOrange).padding(bottom = 48.dp), contentAlignment = Alignment.Center) {
-                Icon(Icons.Outlined.PlayCircleOutline, null, modifier = Modifier.size(36.dp), tint = AccentInk)
+                Icon(AppIcons.PlayCircle, null, modifier = Modifier.size(36.dp), tint = AccentInk)
             }
         }
         Column(
@@ -457,7 +441,7 @@ private fun BentoStatTile(
         ) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Icon(icon, null, Modifier.size(20.dp), tint = iconTint)
-                Icon(Icons.Outlined.ChevronRight, null, Modifier.size(16.dp), tint = Muted)
+                Icon(AppIcons.ChevronRight, null, Modifier.size(16.dp), tint = Muted)
             }
             Spacer(Modifier.height(6.dp))
             Text(label, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -502,14 +486,14 @@ private fun MyMainMenuCard(
                         .background(Cream),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(Icons.Outlined.Settings, null, Modifier.size(19.dp), tint = Ink)
+                    Icon(AppIcons.Settings, null, Modifier.size(19.dp), tint = Ink)
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text("软件设置", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                     Text("外观 · 播放 · 账号 · 存储", color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Text(themeLabel, color = Muted, fontSize = 12.sp, maxLines = 1)
-                Icon(Icons.Outlined.ChevronRight, null, Modifier.size(18.dp), tint = Muted)
+                Icon(AppIcons.ChevronRight, null, Modifier.size(18.dp), tint = Muted)
             }
 
             HorizontalDivider(
@@ -534,7 +518,7 @@ private fun MyMainMenuCard(
                             .background(Cream),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(Icons.Outlined.Info, null, Modifier.size(19.dp), tint = Ink)
+                        Icon(AppIcons.Info, null, Modifier.size(19.dp), tint = Ink)
                     }
                     if (update != null) {
                         Box(
@@ -578,7 +562,7 @@ private fun MyMainMenuCard(
                 } else {
                     Text("v${BuildConfig.VERSION_NAME}", color = Muted, fontSize = 12.sp, maxLines = 1)
                 }
-                Icon(Icons.Outlined.ChevronRight, null, Modifier.size(18.dp), tint = Muted)
+                Icon(AppIcons.ChevronRight, null, Modifier.size(18.dp), tint = Muted)
             }
         }
     }
@@ -593,7 +577,7 @@ internal fun PageHeader(title: String, backLabel: String, backTag: String, onBac
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconButton(onClick = onBack, modifier = Modifier.testTag(backTag)) {
-            Icon(Icons.AutoMirrored.Outlined.ArrowBack, backLabel, tint = Ink)
+            Icon(AppIcons.ArrowBack, backLabel, tint = Ink)
         }
         Text(title, color = Ink, fontSize = 22.sp, fontWeight = FontWeight.Bold)
     }
@@ -637,7 +621,7 @@ internal fun SystemSettingsScreen(
                     title = "外观设置",
                     subtitle = "主题样式、外观模式、底栏与电视模式",
                     pill = state.themeStyle.label,
-                    icon = Icons.Outlined.Palette,
+                    icon = AppIcons.Palette,
                     iconBg = SoftOrange,
                     iconTint = AccentInk,
                     tag = "settings_theme",
@@ -651,7 +635,7 @@ internal fun SystemSettingsScreen(
                     title = "播放设置",
                     subtitle = "自动连播、预加载、画中画、倍速与弹幕",
                     pill = playbackSpeedLabel(state.playbackSpeed),
-                    icon = Icons.Outlined.PlayCircleOutline,
+                    icon = AppIcons.PlayCircle,
                     iconBg = StatusBlueSoft,
                     iconTint = StatusBlue,
                     tag = "settings_playback",
@@ -665,7 +649,7 @@ internal fun SystemSettingsScreen(
                     title = "账号设置",
                     subtitle = "登录状态、观看进度同步与云端管理",
                     pill = accountSettingsStatusPill(accountState),
-                    icon = Icons.Outlined.ManageAccounts,
+                    icon = AppIcons.ManageAccounts,
                     iconBg = StatusWarnSoft,
                     iconTint = StatusWarn,
                     tag = "settings_account",
@@ -679,7 +663,7 @@ internal fun SystemSettingsScreen(
                     title = "存储设置",
                     subtitle = "查看缓存占用与清理缓存",
                     pill = cacheBytes?.let(CacheStorage::formatBytes) ?: "计算中…",
-                    icon = Icons.Outlined.Storage,
+                    icon = AppIcons.Storage,
                     iconBg = StatusOkSoft,
                     iconTint = StatusOk,
                     tag = "settings_storage",
@@ -733,7 +717,7 @@ private fun SettingsHubRow(
                 modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
             )
         }
-        Icon(Icons.Outlined.ChevronRight, null, Modifier.size(18.dp), tint = Muted)
+        Icon(AppIcons.ChevronRight, null, Modifier.size(18.dp), tint = Muted)
     }
 }
 
@@ -1258,7 +1242,7 @@ internal fun StorageSettingsScreen(
                             CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = Muted)
                         } else {
                             Icon(
-                                Icons.Outlined.DeleteOutline,
+                                AppIcons.Delete,
                                 null,
                                 Modifier.size(17.dp),
                                 tint = if (canClearAll) OnOrange else Muted,
@@ -1288,7 +1272,7 @@ internal fun StorageSettingsScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Icon(Icons.Outlined.VerifiedUser, null, Modifier.size(16.dp), tint = StatusOk)
+                            Icon(AppIcons.VerifiedUser, null, Modifier.size(16.dp), tint = StatusOk)
                             Text(message, color = StatusOk, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                         }
                     }
@@ -1353,7 +1337,7 @@ internal fun StorageSettingsScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Icon(
-                    Icons.Outlined.VerifiedUser,
+                    AppIcons.VerifiedUser,
                     null,
                     Modifier.padding(top = 1.dp).size(16.dp),
                     tint = StatusOk,
@@ -1503,7 +1487,7 @@ internal fun AboutSoftwareScreen(
                             .background(SoftOrange),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(Icons.Outlined.SystemUpdate, null, Modifier.size(19.dp), tint = AccentInk)
+                        Icon(AppIcons.SystemUpdate, null, Modifier.size(19.dp), tint = AccentInk)
                     }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text("检查更新", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
@@ -1532,7 +1516,7 @@ internal fun AboutSoftwareScreen(
                             )
                         }
                     }
-                    Icon(Icons.Outlined.ChevronRight, null, Modifier.size(18.dp), tint = Muted)
+                    Icon(AppIcons.ChevronRight, null, Modifier.size(18.dp), tint = Muted)
                 }
 
                 HorizontalDivider(
@@ -1572,7 +1556,7 @@ internal fun AboutSoftwareScreen(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Text(updateState.source.label, color = AccentInk, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                        Icon(Icons.Outlined.ChevronRight, null, Modifier.size(16.dp), tint = Muted)
+                        Icon(AppIcons.ChevronRight, null, Modifier.size(16.dp), tint = Muted)
                     }
                 }
             }
@@ -1649,7 +1633,7 @@ internal fun ThemeOption(
             horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
         ) {
             if (selected) Box(Modifier.size(18.dp).clip(CircleShape).background(Orange), Alignment.Center) {
-                Icon(Icons.Outlined.Check, null, Modifier.size(13.dp), tint = OnOrange)
+                Icon(AppIcons.Check, null, Modifier.size(13.dp), tint = OnOrange)
             } else Box(Modifier.size(18.dp).padding(1.dp).border(2.dp, Muted, CircleShape))
             Text(
                 text = style.label,

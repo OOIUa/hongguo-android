@@ -26,10 +26,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
@@ -263,7 +259,7 @@ internal fun CinemaChaseScreen(
                                         .background(SoftOrange),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Icon(Icons.Outlined.StarBorder, null, Modifier.size(20.dp), tint = AccentInk)
+                                    Icon(AppIcons.Star, null, Modifier.size(20.dp), tint = AccentInk)
                                 }
                                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                     Text("还没有收藏的剧集", color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
@@ -419,7 +415,7 @@ private fun TheaterResumeCard(
                             .semantics { contentDescription = "从本设备移除《${entry.card.title}》的观看记录" },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(Icons.Outlined.Close, null, Modifier.size(15.dp), tint = Color.White)
+                        Icon(AppIcons.Close, null, Modifier.size(15.dp), tint = Color.White)
                     }
                 } else if (pct != null) {
                     Text(
@@ -453,7 +449,7 @@ private fun TheaterResumeCard(
                             .background(Orange),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(Icons.Filled.PlayArrow, null, Modifier.size(18.dp), tint = OnOrange)
+                        Icon(AppIcons.PlayFilled, null, Modifier.size(18.dp), tint = OnOrange)
                     }
                 }
                 WatchProgress(

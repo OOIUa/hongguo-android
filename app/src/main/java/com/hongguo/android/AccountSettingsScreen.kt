@@ -19,13 +19,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Logout
-import androidx.compose.material.icons.outlined.ChevronRight
-import androidx.compose.material.icons.outlined.CloudSync
-import androidx.compose.material.icons.outlined.PersonOutline
-import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -242,7 +235,7 @@ internal fun AccountSettingsScreen(
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.CloudSync,
+                            imageVector = AppIcons.CloudSync,
                             contentDescription = null,
                             modifier = Modifier.size(19.dp),
                             tint = if (signedIn && state.syncEnabled) StatusOk else Muted,
@@ -332,7 +325,7 @@ internal fun AccountSettingsScreen(
                             CircularProgressIndicator(Modifier.size(17.dp), strokeWidth = 2.dp, color = StatusBlue)
                         } else {
                             Icon(
-                                imageVector = Icons.Outlined.Refresh,
+                                imageVector = AppIcons.Refresh,
                                 contentDescription = null,
                                 modifier = Modifier.size(19.dp),
                                 tint = if (canRefresh) StatusBlue else Muted,
@@ -400,7 +393,7 @@ internal fun AccountSettingsScreen(
                             .background(Cream),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(Icons.Outlined.PersonOutline, null, Modifier.size(19.dp), tint = Ink)
+                        Icon(AppIcons.Person, null, Modifier.size(19.dp), tint = Ink)
                     }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(
@@ -417,7 +410,7 @@ internal fun AccountSettingsScreen(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    Icon(Icons.Outlined.ChevronRight, null, Modifier.size(18.dp), tint = Muted)
+                    Icon(AppIcons.ChevronRight, null, Modifier.size(18.dp), tint = Muted)
                 }
 
                 if (hasSavedSession || localResetRequired) {
@@ -441,7 +434,7 @@ internal fun AccountSettingsScreen(
                                 .background(SoftOrange),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Icon(Icons.AutoMirrored.Outlined.Logout, null, Modifier.size(19.dp), tint = AccentInk)
+                            Icon(AppIcons.Logout, null, Modifier.size(19.dp), tint = AccentInk)
                         }
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text(
@@ -462,7 +455,7 @@ internal fun AccountSettingsScreen(
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        Icon(Icons.Outlined.ChevronRight, null, Modifier.size(18.dp), tint = Muted)
+                        Icon(AppIcons.ChevronRight, null, Modifier.size(18.dp), tint = Muted)
                     }
                 }
             }
@@ -482,7 +475,7 @@ internal fun AccountSettingsScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Icon(
-                    imageVector = Icons.Outlined.VerifiedUser,
+                    imageVector = AppIcons.VerifiedUser,
                     contentDescription = null,
                     modifier = Modifier
                         .padding(top = 1.dp)
@@ -583,7 +576,7 @@ private fun AccountSettingsIdentityCard(
                         val initial = displayTitle.trim().firstOrNull()?.toString() ?: "果"
                         Text(initial, color = AccentInk, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                     } else {
-                        Icon(Icons.Outlined.PersonOutline, null, Modifier.size(24.dp), tint = Muted)
+                        Icon(AppIcons.Person, null, Modifier.size(24.dp), tint = Muted)
                     }
                     AccountAvatarImage(avatarUrl)
                 }

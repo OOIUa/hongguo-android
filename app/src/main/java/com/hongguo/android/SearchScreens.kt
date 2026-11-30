@@ -1,6 +1,5 @@
 package com.hongguo.android
 
-import androidx.compose.material.icons.outlined.Search
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.clickable
 import androidx.activity.compose.BackHandler
@@ -24,12 +23,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.ChevronRight
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Movie
-import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -81,7 +74,7 @@ internal fun SearchScreen(state: HongguoUiState, model: HongguoViewModel, trendi
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         IconButton(onClick = close, modifier = Modifier.testTag("search_back")) {
-                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回", tint = Ink)
+                            Icon(AppIcons.ArrowBack, "返回", tint = Ink)
                         }
                         Text("搜索", color = Ink, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                     }
@@ -116,7 +109,7 @@ internal fun SearchScreen(state: HongguoUiState, model: HongguoViewModel, trendi
         Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 16.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             IconButton(onClick = close, modifier = Modifier.testTag("search_back")) {
-                Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回", tint = Ink)
+                Icon(AppIcons.ArrowBack, "返回", tint = Ink)
             }
             SearchField(state, model, submit, Modifier.weight(1f))
             SearchSubmit(state, submit)
@@ -142,7 +135,7 @@ private fun SearchField(state: HongguoUiState, model: HongguoViewModel, submit: 
         textStyle = TextStyle(fontSize = 16.sp, lineHeight = 24.sp, color = Ink),
         trailingIcon = if (state.query.isNotEmpty()) {
             { IconButton(onClick = { model.updateQuery("") }, modifier = Modifier.testTag("search_clear")) {
-                Icon(Icons.Outlined.Close, "清空搜索词", tint = Muted)
+                Icon(AppIcons.Close, "清空搜索词", tint = Muted)
             } }
         } else null,
         colors = OutlinedTextFieldDefaults.colors(focusedContainerColor = Cream, unfocusedContainerColor = Cream,
@@ -166,7 +159,7 @@ private fun SuggestionRows(suggestions: List<String>, modifier: Modifier, onPick
             Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { onPick(suggestion) }
                 .heightIn(min = 44.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Icon(Icons.Outlined.Search, null, tint = Muted, modifier = Modifier.size(20.dp))
+                Icon(AppIcons.Search, null, tint = Muted, modifier = Modifier.size(20.dp))
                 Text(suggestion, color = Ink, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
@@ -234,7 +227,7 @@ internal fun DramaResult(card: DramaCard, index: Int, tag: String = "result_$ind
                     maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("查看选集", color = AccentText, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                    Icon(Icons.Outlined.ChevronRight, null, tint = AccentText, modifier = Modifier.size(16.dp))
+                    Icon(AppIcons.ChevronRight, null, tint = AccentText, modifier = Modifier.size(16.dp))
                 }
             }
         }
@@ -254,7 +247,7 @@ internal fun PosterImage(url: String, modifier: Modifier) {
 @Composable
 internal fun Cover(url: String, title: String, modifier: Modifier) {
     Box(modifier.clip(RoundedCornerShape(12.dp)).background(Cream), Alignment.Center) {
-        Icon(Icons.Outlined.Movie, null, tint = Muted.copy(alpha = .45f), modifier = Modifier.size(28.dp))
+        Icon(AppIcons.Movie, null, tint = Muted.copy(alpha = .45f), modifier = Modifier.size(28.dp))
         PosterImage(url, Modifier.fillMaxSize())
     }
 }
@@ -275,7 +268,7 @@ internal fun EmptyPrompt(title: String, subtitle: String) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 40.dp), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Box(Modifier.size(64.dp).clip(RoundedCornerShape(16.dp)).background(Cream), Alignment.Center) {
-            Icon(Icons.Outlined.VideoLibrary, null, modifier = Modifier.size(30.dp), tint = Muted)
+            Icon(AppIcons.VideoLibrary, null, modifier = Modifier.size(30.dp), tint = Muted)
         }
         Text(title, fontSize = 18.sp, lineHeight = 26.sp, fontWeight = FontWeight.Medium, color = Ink, textAlign = TextAlign.Center)
         Text(subtitle, fontSize = 14.sp, lineHeight = 22.sp, color = Muted, textAlign = TextAlign.Center)

@@ -35,14 +35,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.ChevronRight
-import androidx.compose.material.icons.outlined.ExpandLess
-import androidx.compose.material.icons.outlined.ExpandMore
-import androidx.compose.material.icons.outlined.PlayArrow
-import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
@@ -117,7 +109,7 @@ private fun HomeFeedTabs(state: HongguoUiState, model: HongguoViewModel) {
         }
         IconButton(onClick = model::refreshHome, enabled = !state.home.loading,
             modifier = Modifier.size(36.dp).testTag("home_refresh")) {
-            Icon(Icons.Outlined.Refresh, "刷新首页", tint = Muted)
+            Icon(AppIcons.Refresh, "刷新首页", tint = Muted)
         }
     }
 }
@@ -146,7 +138,7 @@ private fun WarmFeaturedBanner(card: DramaCard, onOpen: () -> Unit, onPlay: () -
                 if (card.episodeCount > 0) Text("全 ${card.episodeCount} 集", color = Muted, fontSize = 12.sp)
                 Button(onClick = onPlay, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                     modifier = Modifier.heightIn(min = 44.dp).testTag("home_featured_play")) {
-                    Icon(Icons.Outlined.PlayArrow, null, Modifier.size(18.dp))
+                    Icon(AppIcons.Play, null, Modifier.size(18.dp))
                     Text("播放", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
@@ -161,7 +153,7 @@ private fun WarmContinueRail(entries: List<LibraryEntry>, onOpen: (LibraryEntry)
             Text("继续观看", fontSize = 17.sp, lineHeight = 24.sp, fontWeight = FontWeight.Bold, color = Ink, modifier = Modifier.weight(1f))
             TextButton(onClick = onHistory, modifier = Modifier.testTag("home_continue_history")) {
                 Text("全部", color = Muted, fontSize = 13.sp)
-                Icon(Icons.Outlined.ChevronRight, "查看观看历史", tint = Muted, modifier = Modifier.size(18.dp))
+                Icon(AppIcons.ChevronRight, "查看观看历史", tint = Muted, modifier = Modifier.size(18.dp))
             }
         }
         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -226,7 +218,7 @@ internal fun CategoryScreen(state: HongguoUiState, model: HongguoViewModel) {
                 Surface(color = CardSurface, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Outlined.Tune, null, tint = Muted, modifier = Modifier.size(20.dp))
+                            Icon(AppIcons.Tune, null, tint = Muted, modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(10.dp))
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 Text(if (dirty) "筛选已更改，尚未应用" else "筛选条件", fontSize = 14.sp, lineHeight = 21.sp,
@@ -238,7 +230,7 @@ internal fun CategoryScreen(state: HongguoUiState, model: HongguoViewModel) {
                             }
                             TextButton(onClick = { expanded = !expanded }, modifier = Modifier.testTag("toggle_filters")) {
                                 Text(if (expanded) "收起" else "筛选", fontSize = 14.sp)
-                                Icon(if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null, modifier = Modifier.size(20.dp))
+                                Icon(if (expanded) AppIcons.ExpandLess else AppIcons.ExpandMore, null, modifier = Modifier.size(20.dp))
                             }
                         }
                         if (expanded) {
@@ -292,7 +284,7 @@ internal fun CatalogSearchEntry(placeholder: String, tag: String, onClick: () ->
         .clickable(role = Role.Button, onClick = onClick).heightIn(min = 38.dp)
         .testTag(tag).padding(horizontal = 16.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(Icons.Outlined.Search, null, tint = Muted, modifier = Modifier.size(24.dp))
+        Icon(AppIcons.Search, null, tint = Muted, modifier = Modifier.size(24.dp))
         Text(placeholder, color = Muted, fontSize = 15.sp, lineHeight = 22.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

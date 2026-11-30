@@ -5,8 +5,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -53,7 +51,7 @@ private fun LocalPageHeader(title: String, backTag: String, onBack: () -> Unit, 
                             onManage: () -> Unit, onClear: () -> Unit, kind: String) {
     Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 12.dp, top = 2.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = onBack, modifier = Modifier.testTag(backTag)) {
-            Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回", tint = Ink)
+            Icon(AppIcons.ArrowBack, "返回", tint = Ink)
         }
         Text(title, color = Ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
         if (hasEntries) {

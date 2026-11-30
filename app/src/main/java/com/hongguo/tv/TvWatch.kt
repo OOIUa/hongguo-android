@@ -245,7 +245,7 @@ private fun WatchPlayer(state: HongguoUiState, model: HongguoViewModel, account:
                     TvButton("+10 秒", { seek(10000) }, enabled = playback.durationMs > 0)
                     TvButton("下一集", model::nextEpisode, enabled = state.episodePosition < detail.episodes.lastIndex)
                     TvButton("选集", { openPanel("选集") }, focusedAction("选集"))
-                    TvButton("画质 ${qualityLabel(state.playbackQuality)}", { openPanel("画质") }, focusedAction("画质"))
+                    TvButton(qualityLabel(state.playbackQuality), { openPanel("画质") }, focusedAction("画质"))
                     TvButton(speedLabel(state.playbackSpeed), { openPanel("倍速") }, focusedAction("倍速"))
                     TvButton("收藏", { openPanel("收藏") }, focusedAction("收藏"))
                     TvButton("弹幕", { openPanel("弹幕") }, focusedAction("弹幕"))
