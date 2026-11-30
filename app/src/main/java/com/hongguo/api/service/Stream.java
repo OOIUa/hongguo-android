@@ -93,7 +93,10 @@ public final class Stream {
             throw new IllegalArgumentException("分集编号无效");
         }
         String suffix = publicDuration == null ? ".play.mp4" : ".guest.play.mp4";
-        return cacheDir().resolve(vid + "_" + qualityOf(quality) + suffix);
+        String key = qualityOf(quality);
+        // Earlier numeric requests accepted a higher resolution and could cache it under the requested name.
+        if (!"best".equals(key)) key += ".exact";
+        return cacheDir().resolve(vid + "_" + key + suffix);
     }
 
     private static void initializeCache(Path dir) throws IOException {

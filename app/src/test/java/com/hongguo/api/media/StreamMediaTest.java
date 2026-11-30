@@ -57,6 +57,17 @@ public class StreamMediaTest {
         assertNoTemporaryFiles();
     }
 
+    @Test public void exactQualityCacheIgnoresAutomaticAndOlderMinimumQualityFiles() throws Exception {
+        Path dir = Files.createDirectories(output().getParent());
+        Files.write(output(), new byte[]{1});
+        Files.write(dir.resolve("123_720p.play.mp4"), new byte[]{1});
+        assertNull(Stream.cachedPath("123", "720p"));
+        Path exact = Files.write(dir.resolve("123_720p.exact.play.mp4"), new byte[]{1});
+        assertEquals(exact.toString(), Stream.cachedPath("123", "720p"));
+        assertNull(Stream.cachedPath("123", "480p"));
+        assertEquals(output().toString(), Stream.cachedPath("123", ""));
+    }
+
     @Test public void truncatedDownloadNeverBecomesCacheHit() throws Exception {
         byte[] media = plainFixture();
         List<String> stages = new ArrayList<>();

@@ -180,24 +180,24 @@ class DramaRepository {
     /** Detail payloads escape separators; covers keep working after unescaping them. */
     private fun cleanUrl(value: String) = value.replace("\\/", "/").replace("\\u002F", "/").replace("&amp;", "&")
 
-    suspend fun prepare(episode: Episode, seriesId: String, allowFallback: Boolean = true,
+    suspend fun prepare(episode: Episode, seriesId: String, allowFallback: Boolean = true, quality: String = "",
                         progress: (String, Long, Long) -> Unit): PreparedVideo {
         val context = currentCoroutineContext()
         var allocated: ProgressiveMedia.Session? = null
         var handedOff = false
         try {
             val result = runInterruptible(Dispatchers.IO) {
-                Stream.cachedPath(episode.id, "")?.let { return@runInterruptible PreparedVideo(episode.id, it) }
+                Stream.cachedPath(episode.id, quality)?.let { return@runInterruptible PreparedVideo(episode.id, it) }
                 var opening = true
                 val listener = object : Stream.Progress {
                     override fun update(stage: String, done: Long, total: Long) { progress(stage, done, total) }
                     override fun isCancelled(): Boolean = Thread.currentThread().isInterrupted || (opening && !context.isActive)
                 }
                 listener.update("resolving", 0, -1)
-                val track = AppSource.fetch(episode.id, "", seriesId)
+                val track = AppSource.fetch(episode.id, quality, seriesId)
                 context.ensureActive()
                 track.publicDurationSeconds?.let { duration ->
-                    Stream.cachedPath(episode.id, "", duration)?.let { return@runInterruptible PreparedVideo(episode.id, it) }
+                    Stream.cachedPath(episode.id, quality, duration)?.let { return@runInterruptible PreparedVideo(episode.id, it) }
                 }
                 try {
                     allocated = ProgressiveMedia.open(track, listener)
@@ -207,7 +207,7 @@ class DramaRepository {
                 catch (unsupported: ProgressiveMedia.UnsupportedException) {
                     if (!allowFallback) throw unsupported
                     progress("compatibility", 0, -1)
-                    val path = Stream.prepare(episode.id, "", track, object : Stream.Progress {
+                    val path = Stream.prepare(episode.id, quality, track, object : Stream.Progress {
                         override fun update(stage: String, done: Long, total: Long) { if (context.isActive) progress(stage, done, total) }
                         override fun isCancelled(): Boolean = !context.isActive || Thread.currentThread().isInterrupted
                     })
@@ -250,6 +250,7 @@ fun readableFailure(error: Throwable, action: String): String {
         return "推荐接口暂未返回新作品（最近已去重 ${it.remembered} 部），可稍后刷新，或切换其他分类继续发现。"
     }
     chain.filterIsInstance<PublicEpisodeSource.GuestPlaybackException>().firstOrNull()?.message?.let { return it }
+    chain.filterIsInstance<AppSource.QualityUnavailableException>().firstOrNull()?.message?.let { return it }
     chain.firstNotNullOfOrNull { it as? AppSource.PlaybackRejectedException }?.let {
         return it.message ?: "播放服务拒绝请求，请稍后重试。"
     }

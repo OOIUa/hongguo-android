@@ -125,6 +125,7 @@ internal fun rememberVideoPlayback(
     model: HongguoViewModel,
     enabled: Boolean = true,
     playbackSpeed: Float = 1f,
+    initialPlayWhenReady: Boolean = true,
     queuedNextVideo: PreparedVideo? = null,
     autoPlayNext: Boolean = true,
 ): VideoPlaybackUi {
@@ -134,7 +135,7 @@ internal fun rememberVideoPlayback(
     var ui by remember { mutableStateOf(VideoPlaybackUi(positionMs = initialPositionMs.coerceAtLeast(0))) }
     var savedRequestId by remember { mutableStateOf<Long?>(null) }
     var lastPosition by remember { mutableStateOf(initialPositionMs.coerceAtLeast(0)) }
-    var wantedPlaying by rememberSaveable(video?.requestId) { mutableStateOf(true) }
+    var wantedPlaying by rememberSaveable(video?.requestId) { mutableStateOf(initialPlayWhenReady) }
     val latestWantedPlaying = rememberUpdatedState(wantedPlaying)
     val updateWantedPlaying = rememberUpdatedState<(Boolean) -> Unit> { wantedPlaying = it }
     val latestSpeed = rememberUpdatedState(playbackSpeed)

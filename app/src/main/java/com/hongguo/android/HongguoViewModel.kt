@@ -75,6 +75,8 @@ data class FeedState(
     val loaded: Boolean = false,
 )
 
+internal val PlaybackQualities = listOf("", "480p", "720p", "1080p")
+
 data class HongguoUiState(
     val tab: AppTab = AppTab.HOME,
     val accountPageVisit: Long = 0,
@@ -142,6 +144,8 @@ data class HongguoUiState(
     val preloadNext: Boolean = true,
     val autoPictureInPicture: Boolean = false,
     val playbackSpeed: Float = 1f,
+    val playbackQuality: String = "",
+    val resumePlayWhenReady: Boolean = true,
     /** 弹幕 rendering preferences; the per-episode comments themselves live in the player layer. */
     val danmaku: DanmakuSettings = DanmakuSettings(),
     val themeStyle: AppThemeStyle = AppThemeStyle.IMMERSIVE,
@@ -168,6 +172,7 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
     private val mutableState = MutableStateFlow(HongguoUiState(query = preferences.getString("last_query", "").orEmpty(),
         autoPlayNext = preferences.getBoolean("auto_play_next", true), preloadNext = preferences.getBoolean("preload_next", true),
         autoPictureInPicture = preferences.getBoolean("auto_picture_in_picture", false),
+        playbackQuality = preferences.getString("playback_quality", "").orEmpty().takeIf { it in PlaybackQualities } ?: "",
         playbackSpeed = runCatching { preferences.getFloat("playback_speed", 1f) }.getOrDefault(1f)
             .takeIf { it in PlaybackSpeeds } ?: 1f,
         danmaku = DanmakuSettings(
@@ -847,7 +852,18 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
     private fun resumeKey(owner: String?, seriesId: String): String =
         if (owner == null) seriesId else "account.${owner.length}.$owner.$seriesId"
 
-    fun playEpisode(position: Int, restart: Boolean = false, resumeOverrideMs: Long? = null, automatic: Boolean = false) {
+    fun setPlaybackQuality(quality: String, positionMs: Long, playWhenReady: Boolean) {
+        val current = state.value
+        if (quality !in PlaybackQualities || quality == current.playbackQuality || !current.playerOpen) return
+        discardPrefetch()
+        preferences.edit { putString("playback_quality", quality) }
+        mutableState.update { it.copy(playbackQuality = quality) }
+        playEpisode(current.episodePosition, resumeOverrideMs = positionMs.takeIf { it >= 0 } ?: current.resumePositionMs,
+            playWhenReady = playWhenReady)
+    }
+
+    fun playEpisode(position: Int, restart: Boolean = false, resumeOverrideMs: Long? = null, automatic: Boolean = false,
+                    playWhenReady: Boolean = true) {
         val current = state.value
         val detail = current.detail ?: return
         val episode = detail.episodes.getOrNull(position) ?: return
@@ -889,7 +905,7 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
             it.copy(episodePosition = position, preparing = readyVideo == null, video = readyVideo,
                 queuedNextVideo = null, preparationStage = "正在获取片源", preparationDone = 0, preparationTotal = 0,
                 playbackError = null, playbackStatus = if (readyVideo == null) "" else "正在载入播放器",
-                firstFrameRendered = false, resumePositionMs = savedPosition, playerOpen = true,
+                firstFrameRendered = false, resumePositionMs = savedPosition, resumePlayWhenReady = playWhenReady, playerOpen = true,
                 detailReturnsToPlayer = false, lastTransitionAutomatic = automatic,
                 episodeTransitionToken = it.episodeTransitionToken + 1)
         }
@@ -898,7 +914,7 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
         if (readyVideo != null) return
         mediaJob = viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
-                val prepared = preload?.awaitVideo() ?: repository.prepare(episode, detail.id) { stage, done, total ->
+                val prepared = preload?.awaitVideo() ?: repository.prepare(episode, detail.id, quality = current.playbackQuality) { stage, done, total ->
                     if (version == mediaVersion) mutableState.update {
                         it.copy(preparationStage = stage, preparationDone = done, preparationTotal = total)
                     }
@@ -981,7 +997,7 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
                 mutableState.update { it.copy(preparing = false, preparationStage = "", playbackStatus = "返回后继续播放") }
             }
         } else if (resumePreparationOnForeground && state.value.playerOpen && state.value.video == null) {
-            playEpisode(state.value.episodePosition)
+            playEpisode(state.value.episodePosition, resumeOverrideMs = state.value.resumePositionMs, playWhenReady = state.value.resumePlayWhenReady)
         } else if (state.value.firstFrameRendered) prefetchNext()
     }
 
@@ -998,7 +1014,7 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
         val preload = EpisodePreload(episode.id, ::releaseVideo)
         nextPreload = preload
         preload.start(viewModelScope,
-            prepare = { repository.prepare(episode, detail.id, allowFallback = false) { _, _, _ -> } },
+            prepare = { repository.prepare(episode, detail.id, allowFallback = false, quality = current.playbackQuality) { _, _, _ -> } },
             warm = repository::warmNext,
             onReady = { prepared -> acceptPreloadedNext(requestId, episode.id, preload, prepared) })
     }
