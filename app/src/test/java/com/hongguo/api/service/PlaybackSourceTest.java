@@ -585,6 +585,43 @@ public class PlaybackSourceTest {
         assertEquals("https://v1.qznovelvod.com/1080.mp4", t.url);
     }
 
+    @Test public void manualQualityNeverSubstitutesANearbyTrack() throws Exception {
+        String vid = "123";
+        Map<String, Object> low = item("h264", 854, 480, "https://v1.qznovelvod.com/low.mp4", null);
+        Map<String, Object> high = item("h264", 1080, 1920, "https://v1.qznovelvod.com/high.mp4", null);
+        Map<String, Object> model = Json.obj();
+        model.put("video_list", Arrays.asList(high, low));
+        assertEquals(low.get("main_url"), AppSource.parseModel(vid, response(vid, model), "480p", Long.MAX_VALUE).url);
+        assertTrue(assertThrows(AppSource.QualityUnavailableException.class,
+                () -> AppSource.parseModel(vid, response(vid, model), "720p", Long.MAX_VALUE))
+                .getMessage().contains("720p"));
+    }
+
+    @Test public void supplementalListCannotSubstituteAHigherQuality() throws Exception {
+        String vid = "123";
+        Map<String, Object> model = Json.obj();
+        model.put("fallback_api", "https://vod.snssdk.com/video/fallback");
+        AppSource.setPlaybackFallbackForTest((url, deadline) -> fallbackReply("v0abc", 60, 1080));
+        assertThrows(AppSource.QualityUnavailableException.class,
+                () -> AppSource.parseModel(vid, response(vid, model), "720p", Long.MAX_VALUE));
+    }
+
+    @Test public void websiteCanOnlySatisfyItsReportedManualQuality() throws Exception {
+        PlaybackDevice.resetForTest((url, headers, body) -> okReply());
+        AppSource.setSinglePlaybackForTest((vid, quality, identity, deadline) -> {
+            throw new AppSource.EmptyPlaybackResponseException();
+        });
+        AppSource.setPlaybackTabForTest((vid, identity, deadline) -> { throw new AppSource.EmptyPlaybackResponseException(); });
+        AppSource.setPlaybackPostForTest((body, identity, host, deadline) -> { throw new AppSource.EmptyPlaybackResponseException(); });
+        Stream.VideoTrack track = new Stream.VideoTrack();
+        AppSource.setAdditionalPlaybackForTest(null, null, (series, vid, deadline) -> track);
+        track.definition = "网页 720P";
+        assertSame(track, AppSource.fetch("1", "720p", "99"));
+        assertThrows(AppSource.QualityUnavailableException.class, () -> AppSource.fetch("1", "480p", "99"));
+        track.definition = "网页片源";
+        assertThrows(AppSource.QualityUnavailableException.class, () -> AppSource.fetch("1", "720p", "99"));
+    }
+
     /** 内联 1080P 缺加密信息；备用接口返回带密钥的片源。 */
     private static Map<String, Object> incompleteInlineModel() {
         List<Object> list = Json.arr();

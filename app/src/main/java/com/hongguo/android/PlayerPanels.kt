@@ -92,22 +92,28 @@ internal fun PlayerSidePanel(visible: Boolean, onDismiss: () -> Unit, tag: Strin
 }
 
 /**
- * 倍速 opens a short vertical list right above its button instead of a sheet; the fastest speed is on top.
+ * Playback options open in a short vertical list beside their anchor.
  * [anchor] is the button's bounds and [origin] the player's top-left, both in root coordinates.
  */
 @Composable
-internal fun PlaybackSpeedPicker(current: Float, anchor: Rect, origin: Offset, onSelect: (Float) -> Unit, onDismiss: () -> Unit) {
+internal fun <T : Any> PlaybackOptionPicker(
+    current: T, options: List<T>, anchor: Rect, origin: Offset, tag: String, optionName: String,
+    label: (T) -> String, onSelect: (T) -> Unit, onDismiss: () -> Unit,
+) {
     BackHandler(onBack = onDismiss)
-    Box(Modifier.fillMaxSize().testTag("player_speed_scrim").pointerInput(onDismiss) { detectTapGestures { onDismiss() } })
+    Box(Modifier.fillMaxSize().testTag("${tag}_scrim").pointerInput(onDismiss) { detectTapGestures { onDismiss() } })
     Column(Modifier
         .layout { measurable, constraints ->
-            val maxHeight = (anchor.top - origin.y - 12.dp.toPx()).roundToInt()
-                .coerceIn(120, constraints.maxHeight.coerceAtLeast(120))
+            val gap = 6.dp.roundToPx()
+            val above = (anchor.top - origin.y).roundToInt() - gap
+            val below = constraints.maxHeight - (anchor.bottom - origin.y).roundToInt() - gap
+            val maxHeight = maxOf(above, below).coerceIn(0, constraints.maxHeight)
             val list = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0, maxHeight = maxHeight))
             layout(constraints.maxWidth, constraints.maxHeight) {
                 val x = (anchor.center.x - origin.x - list.width / 2f).roundToInt()
                     .coerceIn(0, (constraints.maxWidth - list.width).coerceAtLeast(0))
-                val y = (anchor.top - origin.y - list.height - 6.dp.toPx()).roundToInt().coerceAtLeast(0)
+                val y = if (above >= list.height) above - list.height
+                    else (anchor.bottom - origin.y).roundToInt() + gap
                 list.place(x, y)
             }
         }
@@ -116,14 +122,16 @@ internal fun PlaybackSpeedPicker(current: Float, anchor: Rect, origin: Offset, o
         .background(PlayerPanelColor.copy(alpha = .94f))
         .verticalScroll(rememberScrollState())
         .padding(vertical = 6.dp)
-        .testTag("player_speed_list")) {
-        PlaybackSpeeds.asReversed().forEach { speed ->
-            val isSelected = current == speed
-            Box(Modifier.fillMaxWidth().heightIn(min = 40.dp).testTag("player_speed_$speed")
-                .semantics { selected = isSelected; contentDescription = "${playbackSpeedLabel(speed)}倍速" }
-                .clickable { onSelect(speed) }.padding(horizontal = 22.dp),
+        .testTag("${tag}_list")) {
+        options.forEach { option ->
+            val isSelected = current == option
+            val optionLabel = label(option)
+            val optionId = option.toString().ifEmpty { "auto" }
+            Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("${tag}_$optionId")
+                .semantics { selected = isSelected; contentDescription = "$optionLabel$optionName" }
+                .clickable { onSelect(option) }.padding(horizontal = 22.dp),
                 contentAlignment = Alignment.Center) {
-                Text(playbackSpeedLabel(speed), color = if (isSelected) Orange else Color.White, fontSize = 14.sp,
+                Text(optionLabel, color = if (isSelected) Orange else Color.White, fontSize = 14.sp,
                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
             }
         }
