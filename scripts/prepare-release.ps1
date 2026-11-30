@@ -51,7 +51,7 @@ try {
         sha256 = (Get-FileHash -LiteralPath (Join-Path $output $apkName) -Algorithm SHA256).Hash.ToLowerInvariant()
         sizeBytes = (Get-Item -LiteralPath (Join-Path $output $apkName)).Length
         minSdk = $minimum
-        notes = "### 新增`n`n- 新增 Android TV 电视版界面并合入通用安装包，支持遥控器方向键浏览首页、发现、榜单、搜索、片单、详情与全屏播放（含第 1 集自动试看、选集、0.5×–3× 倍速与弹幕设置）。`n- 新增电视环境自动识别与界面模式切换，在电视、机顶盒与投影仪上自动进入电视大屏界面，也可在「外观设置 → 界面模式」或电视版「我的」中手动切换手机/电视模式。`n- 新增电视端应用内更新弹窗，支持遥控器切换直连与加速线路、下载校验并安装更新。`n`n### 优化`n`n- 优化单包兼容配置，声明触屏与 Leanback 为可选特性并提供电视桌面横幅，同一安装包同时支持 Android 8.0+ 手机、平板与电视设备。"
+        notes = "### 新增`n`n- 新增手机端与电视端播放清晰度手动切换，并在「播放设置」中新增「默认播放清晰度」（默认自动，缺档时自动回落至最接近清晰度）。`n- 新增应用内更新「后台静默下载」，手机与电视端均可在下载时收起弹窗不阻塞操作，校验完成后自动拉起系统安装。`n`n### 优化`n`n- 优化液态玻璃底部与横屏侧边导航栏，重构仿 iOS 折射水滴与像素级变色遮罩交互，并统一底栏样式命名为「液态玻璃」。`n- 优化全站图标体系，统一更换为圆润风格矢量图标，并精简播放器清晰度按钮文案。`n- 优化详情页「相关作品」海报布局，将季数角标与待上线「预约」按钮融入海报内并对齐卡片基线。`n`n### 修复`n`n- 修复自动连播切集时的短暂黑屏以及下一集集数提示异常的问题。"
         publishedAt = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
     }
     $utf8 = New-Object System.Text.UTF8Encoding($false)

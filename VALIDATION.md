@@ -1,3 +1,9 @@
+# 0.8.4 / versionCode 50（2026-12-01）
+
+- 应用与设备测试 APK 构建成功。60 套 / 559 项 JVM 单元测试全部通过（含新增 `AppIconsTest`、`BackgroundUpdateFlowTest` 7 项与清晰度默认/回落单测）。Android Lint 报告 0 个错误、44 个警告和 1 项提示。
+- 发布 APK 为 27,260,102 字节，SHA-256 为 `85ec217f93d91c4c305384af4d3b833dd415b6441ceaa91afb310482f0635d85`。`aapt` 核对包名 `com.hongguo.android`、版本名 0.8.4、versionCode 50、minSdk 26；`apksigner` 核验的证书指纹与 `release-signing.sha256` 一致。
+- 在 Android API 37 arm64 模拟器上用 0.8.4（50）同签名覆盖安装旧版 0.8.3（49）成功，`StartupUpdateWiringTest`、`BackgroundUpdateUiTest`、`LiquidGlassOrientationTest` 设备测试全部通过，并实机截屏核对液态玻璃导航栏像素级遮罩变色、圆润图标体系与详情页相关作品预约胶囊样式。
+
 # 0.8.3 / versionCode 49（2026-11-28）
 
 - 应用与设备测试 APK 构建成功。541 项 JVM 测试全部通过（含新增 `TvModeTest` 6 项）。Android Lint 报告 0 个错误（TV 源码及 Manifest 新增改动 0 项警告）。
