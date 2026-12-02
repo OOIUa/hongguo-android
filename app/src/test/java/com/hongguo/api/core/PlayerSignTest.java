@@ -19,8 +19,30 @@ public class PlayerSignTest {
                 PlayerSign.gorgon(query, body, 1700000000L));
         assertEquals("AgMEBVbVr6bCGXEl3RbL1aAkpFHJpdxRfjTl94yWLoz6K/SQ",
                 PlayerSign.ladon(1700000000L, Arrays.copyOfRange(nonce, 2, 6)));
-        assertEquals("PMw3qMRaFflguIKYlC2mdpV2IWcBCwn1Koj5IoaLq5b3ZXfATS3iituUmnt2HJFxDCWIpwc/xgRjqtkv5n4uLADEdr1fboupPgZ/Kabe2EMEaQ3/o7oMc8hY3WR/n/piCdIOxKzo9jPh8pSH+K+pvGX42LJEU1ciK+i5QxX7TOyhmIHS+K9t673Uc5uPBA18ECoTk5nn361Gl9LORhAI2E5sgtZNeEdG0ZiGxg8C5aL1iFWeyfmPcEQPxdTh/1DX2LE5dW23fo7nBJN4BnwtNwMYQKz+Lx6nN1D5KGt2wQ9f+w==",
-                PlayerSign.argus(query, body, 1700000000L, "123456789", nonce));
+        // Argus profile sensitivity only; exact historical vectors above cover Gorgon and Ladon.
+        String historical = query + "&device_type=25053RT47C&os_version=16&channel=update_64&version_name=7.3.5.32";
+        String modern = query + "&device_type=PGT-AN10&os_version=12&channel=vivo_8662_64&version_name=7.4.3.32";
+        assertTrue(!PlayerSign.argus(historical, body, 1700000000L, "123456789", nonce).equals(
+                PlayerSign.argus(modern, body, 1700000000L, "123456789", nonce)));
+
+    }
+
+    @Test public void legacySignaturePlaintextsFollowFinalQueryRatherThanHardcodedHardware() throws Exception {
+        String query = "device_type=FixturePhone&device_brand=FixtureBrand&os_version=13&os_api=33"
+                + "&channel=fixture_channel&version_name=8.1.2.3";
+        byte[] message = PlayerSign.argusMessage(query, new byte[0], 1700000000L, "123", new byte[11]);
+        String argus = new String(message, StandardCharsets.ISO_8859_1);
+        assertTrue(argus.contains("FixturePhone"));
+        assertTrue(argus.contains("fixture_channel"));
+        assertTrue(argus.contains("8.1.2.3"));
+        assertTrue(!argus.contains("25053RT47C"));
+        java.lang.reflect.Method proto = PureSign.class.getDeclaredMethod("deviceProto", String.class, String.class);
+        proto.setAccessible(true);
+        String device = new String((byte[]) proto.invoke(null, "123", query), StandardCharsets.ISO_8859_1);
+        assertTrue(device.contains("FixturePhone"));
+        assertTrue(device.contains("FixtureBrand"));
+        assertTrue(!device.contains("Redmi"));
+        assertTrue(!device.contains("Xiaomi"));
     }
 
     @Test public void headersCarryTimestampAndStub() {

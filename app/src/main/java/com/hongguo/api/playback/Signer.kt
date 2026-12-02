@@ -234,21 +234,21 @@ internal class Signer(
             f(19, 0f, "float"),
             f(20, 0f, "float"),
             f(21, 0f, "float"),
-            f(22, "16"),
+            f(22, (identity ?: device).getValue("os_version")),
             f(23, 41, "sint"),
-            f(24, 36, "sint"),
+            f(24, (identity ?: device).getValue("os_api").toInt(), "sint"),
             f(25, processStarted, "sint"),
             f(26, processStarted, "sint"),
             f(27, processStarted, "sint"),
             f(28, processStarted, "sint"),
             f(29, -1, "sint"),
-            f(30, "25053RT47C"),
-            f(31, "Redmi"),
-            f(32, "25053RT47C"),
-            f(33, "25053RT47C"),
-            f(34, "Xiaomi"),
-            f(35, "Redmi"),
-            f(36, "Redmi"),
+            f(30, (identity ?: device).getValue("device_type")),
+            f(31, (identity ?: device).getValue("device_brand")),
+            f(32, (identity ?: device).getValue("device_type")),
+            f(33, (identity ?: device).getValue("device_type")),
+            f(34, (identity ?: device).getValue("device_brand")),
+            f(35, (identity ?: device).getValue("device_brand")),
+            f(36, (identity ?: device).getValue("device_brand")),
             f(38, 31, "sint"),
         )
 
@@ -404,7 +404,7 @@ internal class Signer(
             f(14, 4, "sint"),
             f(16, 0f, "float"), f(17, 0f, "float"), f(18, 0f, "float"),
             f(19, 0f, "float"), f(20, 0f, "float"), f(21, 0f, "float"),
-            f(22, who.getValue("os_version")), f(23, 41, "sint"), f(24, 36, "sint"),
+            f(22, who.getValue("os_version")), f(23, 41, "sint"), f(24, (who["os_api"] ?: AndroidPlaybackProfile.OS_API.toString()).toInt(), "sint"),
             f(25, processStarted, "sint"), f(26, processStarted, "sint"),
             f(27, processStarted, "sint"), f(28, nowMs, "sint"),
             f(29, -1, "sint"), f(30, devType), f(31, brand), f(32, devType),
@@ -532,7 +532,7 @@ internal class Signer(
                 headers["x-argus"] = le32(ts).base64()
                 headers["x-gorgon"] = gorgon(query, body, ts, random)
                 headers["x-helios"] = helios(ts)
-                headers["x-medusa"] = medusa(url, body, ts, identity)
+                headers["x-medusa"] = medusa(url, body, ts, values + (identity ?: emptyMap()))
                 headers["x-tt-dt"] = ""
                 if (playback) {
                     headers["x-tt-store-region"] = "cn"
@@ -604,7 +604,7 @@ internal class Signer(
                 "x-xs-from-web" to "0", "x-khronos" to ts.toString(),
                 "x-ladon" to be32(ts).base64(), "x-argus" to le32(ts).base64(),
                 "x-gorgon" to gorgon(query, body, ts, (random() * 65536).toInt()),
-                "x-helios" to helios(ts), "x-medusa" to medusa(url, body, ts, if (mobileV5) values else null),
+                "x-helios" to helios(ts), "x-medusa" to medusa(url, body, ts, values),
             )
             if (mobileV5) headers.keys.retainAll(setOf("x-khronos", "x-helios", "x-medusa"))
             if (body != null) {

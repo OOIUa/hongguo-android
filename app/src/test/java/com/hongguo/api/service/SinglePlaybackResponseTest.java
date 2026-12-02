@@ -8,10 +8,56 @@ import java.util.Base64;
 import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 /** 单集接口嵌套模型的三种形态（同步自 LiuWQ0809/hongguo-android b3d9423）及直接返回的模型。 */
 public class SinglePlaybackResponseTest {
+    @Test public void singleTabAcceptsIndexedStringOrDirectTracks() {
+        String model = "{\"video_id\":\"clip\",\"video_list\":{\"0\":{\"definition\":\"720p\"}}}";
+        String wrapped = "{\"video_model\":" + Json.stringify(model) + "}";
+        String indexed = "{\"video_model_data\":{\"123\":" + wrapped
+                + "},\"video_model\":{\"video_id\":\"567\"}}";
+        for (String payload : new String[]{indexed, wrapped, model}) {
+            Map<String, Object> result = AppSource.parseSingleTabResponse("123", "{\"Code\":0,\"data\":" + payload + "}");
+            Map<String, Object> entries = Json.optObj(result.get("data"));
+            assertEquals(Json.parseObject(model), Json.optObj(entries.get("123")).get("video_model"));
+        }
+    }
+
+    @Test public void wrongEpisodeOrBusinessErrorCannotBorrowSiblingOrDirectModel() {
+        for (String data : new String[]{
+                "{\"video_model_data\":{\"567\":{\"video_list\":[{}]}},\"video_list\":[{}]}",
+                "{\"video_model_data\":{\"123\":{\"vid\":\"567\",\"video_list\":[{}]}}}",
+                "{\"episode_id\":\"567\",\"video_list\":[{}]}",
+                "{\"video_model\":{\"video_id\":567,\"video_list\":[{}]}}",
+                "{\"code\":123,\"video_list\":[{}]}",
+                "{\"video_model\":{\"Code\":1,\"video_list\":[{}]}}"
+        }) {
+            String reply = "{\"code\":0,\"data\":" + data + "}";
+            assertThrows(IllegalStateException.class, () -> AppSource.parseSingleTabResponse("123", reply));
+            assertThrows(IllegalStateException.class, () -> AppSource.parseSingleResponse("123", reply));
+        }
+    }
+
+    @Test public void permissionRefusalsAtAnyLevelStopAllTabReaders() {
+        for (String data : new String[]{
+                "{\"has_permission\":false,\"video_list\":[{}]}",
+                "{\"video_model_data\":{\"123\":{\"can_play\":0,\"video_list\":[{}]}}}",
+                "{\"video_model_data\":{\"123\":{\"video_model\":{\"has_permission\":\"False\"}}}}",
+                "{\"video_model_data\":{\"123\":{\"Code\":110001}}}"
+        }) {
+            String reply = "{\"code\":0,\"data\":" + data + "}";
+            assertThrows(AppSource.PlaybackRejectedException.class, () -> AppSource.parseSingleTabResponse("123", reply));
+            assertThrows(AppSource.PlaybackRejectedException.class, () -> AppSource.parseTabResponse("123", reply));
+        }
+    }
+
+    @Test public void singleTabRejectsEmptyTracksAndPreservesEmptyResponseSignal() {
+        assertThrows(IllegalStateException.class, () -> AppSource.parseSingleTabResponse("123", "{\"code\":0,\"data\":{\"video_list\":[]}}"));
+        assertThrows(AppSource.EmptyPlaybackResponseException.class, () -> AppSource.parseSingleTabResponse("123", ""));
+    }
+
     @Test public void acceptsJsonObjectStringAndBase64ForRequestedEpisode() {
         String model = "{\"video_id\":\"v1\",\"video_list\":[]}";
         for (Object value : new Object[]{Json.parseObject(model), model,

@@ -179,7 +179,9 @@ Playback v5 model endpoint (2026-11-16)
 
 ## 单集播放请求
 
-Android 优先使用单集播放接口。请求格式和直接返回画质列表的响应格式参考 [Amor5207/lvguo-core 1.1.7](https://github.com/Amor5207/lvguo-core/commit/59c02cc19c07a6aa740c02cd7a64e213ef75e6c8)（GPL-3.0，2026-12-02）。实现沿用本项目的 Kotlin 和 Java 播放组件，空响应仅在同一会话内重试一次。应用未打包绿果的动态库。
+Android 0.8.5 优先使用单集播放接口。请求格式和直接返回画质列表的响应格式参考 [Amor5207/lvguo-core 1.1.7](https://github.com/Amor5207/lvguo-core/commit/59c02cc19c07a6aa740c02cd7a64e213ef75e6c8)（GPL-3.0，2026-12-02）。实现沿用本项目的 Kotlin 和 Java 播放组件，空响应仅在同一会话内重试一次。应用未打包绿果的动态库。
+
+Android 0.8.6 的分集请求格式和响应解析参考 [Amor5207/lvguo-core 1.1.9](https://github.com/Amor5207/lvguo-core/commit/98e13a601012d70a87ef0aaf409e4c25f727148d)（GPL-3.0）和 [OOIUa/hongguo-ios v0.1.36](https://github.com/OOIUa/hongguo-ios/tree/v0.1.36/Sources/Networking)（GPL-3.0-only）。取源时优先使用单集接口，空响应时沿用同一身份尝试其余接口，收到拒绝或限流后停止。
 
 ## 官网访客播放器
 

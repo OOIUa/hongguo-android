@@ -1,5 +1,6 @@
 package com.hongguo.api.core;
 
+import com.hongguo.api.playback.AndroidPlaybackProfile;
 import com.hongguo.api.util.Crypto;
 import com.hongguo.api.util.Log;
 
@@ -715,22 +716,21 @@ public final class PureSign {
         return b;
     }
 
-    /**
-     * 设备信息 protobuf。与 jackotom 参考实现保持一致：字段 30-36 为固定设备值
-     * （25053RT47C / Redmi / Xiaomi），不跟随 query 参数，仅 deviceId/version 外部传入。
-     */
-    private static byte[] deviceProto(String deviceId, String version) {
+    /** Device information follows the final query sent to the server. */
+    private static byte[] deviceProto(String deviceId, String query) {
+        String model = AndroidPlaybackProfile.queryValue(query, "device_type");
+        String brand = AndroidPlaybackProfile.queryValue(query, "device_brand");
         return proto(new Object[][]{
                 {1, 1, "sint"}, {2, 2, "sint"}, {3, "8662"}, {4, deviceId},
                 {5, PROCESS_NONCE}, {6, "!noperm!"}, {7, -888888, "sint"}, {8, -888888, "sint"},
                 {9, 3, "sint"}, {10, -888888, "sint"}, {11, "!notset!"},
                 {12, "Asia/Shanghai,8"}, {13, "zh_CN"}, {14, 4, "sint"},
                 {16, 0, "float"}, {17, 0, "float"}, {18, 0, "float"}, {19, 0, "float"},
-                {20, 0, "float"}, {21, 0, "float"}, {22, "16"}, {23, 41, "sint"},
-                {24, 36, "sint"}, {25, PROCESS_STARTED, "sint"}, {26, PROCESS_STARTED, "sint"},
+                {20, 0, "float"}, {21, 0, "float"}, {22, AndroidPlaybackProfile.queryValue(query, "os_version")}, {23, 41, "sint"},
+                {24, Integer.parseInt(AndroidPlaybackProfile.queryValue(query, "os_api")), "sint"}, {25, PROCESS_STARTED, "sint"}, {26, PROCESS_STARTED, "sint"},
                 {27, PROCESS_STARTED, "sint"}, {28, PROCESS_STARTED, "sint"}, {29, -1, "sint"},
-                {30, "25053RT47C"}, {31, "Redmi"}, {32, "25053RT47C"}, {33, "25053RT47C"},
-                {34, "Xiaomi"}, {35, "Redmi"}, {36, "Redmi"}, {38, 31, "sint"}});
+                {30, model}, {31, brand}, {32, model}, {33, model},
+                {34, brand}, {35, brand}, {36, brand}, {38, 31, "sint"}});
     }
 
     /** 构造 x-medusa。 */
@@ -750,7 +750,7 @@ public final class PureSign {
         byte[] env = proto(new Object[][]{
                 {1, envLaunch, "sint"}, {2, 146331399, "sint"}, {3, 146331396, "sint"},
                 {5, 7, "sint"}, {6, "v04.06.04.03-bugfix"}, {7, envPid, "sint"},
-                {12, deviceProto(deviceId, version), "message"},
+                {12, deviceProto(deviceId, query), "message"},
                 {13, proto(new Object[][]{
                         {1, System.currentTimeMillis() / 1000, "sint"},
                         {2, -2, "sint"}, {4, 200, "sint"}}), "message"},

@@ -9,7 +9,11 @@ import java.util.zip.GZIPOutputStream
 import org.json.JSONObject
 
 object MobilePlayerV5 {
-    const val ENDPOINT = "https://api5-normal-sinfonlinea.fqnovel.com/novel/player/multi_video_model/player/v1"
+    private const val MULTI_BASE = "https://api5-normal-sinfonlinea.fqnovel.com/novel/player/multi_video_model/"
+    const val ENDPOINT = MULTI_BASE + "player/v1/"
+    const val LEGACY_ENDPOINT = MULTI_BASE + "v1/"
+    const val SINGLE_TAB_ENDPOINT =
+        "https://api5-normal-sinfonlinea.fqnovel.com/reading/bookapi/video_tab/video_model/v1/"
 
     const val SINGLE_ENDPOINT = "https://api5-normal-sinfonlinea.fqnovel.com/novel/player/video_model/v1/"
 
@@ -17,9 +21,10 @@ object MobilePlayerV5 {
     const val TAB_ENDPOINT =
         "https://api5-normal-sinfonlineb.fqnovel.com/reading/bookapi/video_tab/multi_video_model/v1/"
 
-    private const val TAB_UA =
-        "com.phoenix.read/73932 (Linux; U; Android 16; zh_CN; 25053RT47C; Build/BP2A.250605.031.A3; " +
-            "Cronet/TTNetVersion:04657795 2026-01-23 QuicVersion:c67e9834 2025-09-08)"
+    private const val TAB_UA = AndroidPlaybackProfile.USER_AGENT
+    private const val MOBILE_UA = AndroidPlaybackProfile.USER_AGENT
+
+    private val deviceParameters: Map<String, String> = AndroidPlaybackProfile.query()
 
     private val signer = Signer(mobileV5 = true)
     data class Request(val url: String, val headers: Map<String, String>, val body: ByteArray)
@@ -41,27 +46,18 @@ object MobilePlayerV5 {
         cdid: String,
         egdi: String?,
     ): LinkedHashMap<String, String> {
-        val values = linkedMapOf(
-            "device_platform" to "android", "os" to "android", "ssmix" to "a",
-            "cdid" to cdid, "channel" to "vivo_8662_64",
-            "aid" to "8662", "app_name" to "novelread",
-            "version_code" to "74332", "version_name" to "7.4.3.32",
-            "manifest_version_code" to "74332", "update_version_code" to "74332",
-            "resolution" to "1920*1080", "dpi" to "280",
-            "device_type" to "PGT-AN10", "device_brand" to "HONOR",
-            "language" to "zh", "os_api" to "31", "os_version" to "12",
-            "ac" to "wifi", "host_abi" to "arm64-v8a",
-            "dragon_device_type" to "phone", "pv_player" to "74332",
-            "compliance_status" to "0", "need_personal_recommend" to "1",
-            "player_so_load" to "1", "is_android_pad_screen" to "0",
-            "rom_version" to "V417IR+release-keys",
-            "iid" to iid, "device_id" to deviceId,
-        )
+        val values = linkedMapOf<String, String>()
+        for ((key, value) in deviceParameters) {
+            if (key == "channel") values["cdid"] = cdid
+            values[key] = value
+        }
+        values["iid"] = iid
+        values["device_id"] = deviceId
         if (!egdi.isNullOrEmpty()) values["klink_egdi"] = egdi
         return values
     }
 
-    /** video_tab 的 v5 无正文 GET：查询参数与头的形态对齐 hongguo-drama 7.7。 */
+    /** Core 1.1.9 的单集 GET 使用布尔文本，兼容接口继续使用 0/1。 */
     @JvmStatic @JvmOverloads
     fun requestVideoTab(
         id: String,
@@ -70,18 +66,20 @@ object MobilePlayerV5 {
         cdid: String,
         now: Long,
         egdi: String? = null,
+        single: Boolean = false,
     ): TabRequest {
         require(listOf(id, deviceId, iid).all { it.matches(Regex("[0-9]{1,30}")) })
         val values = deviceQuery(deviceId, iid, cdid, egdi)
         values.putAll(
             linkedMapOf(
                 "video_id" to id, "video_id_type" to "0", "device_level" to "1",
-                "need_all_video_definition" to "1", "need_mp4_align" to "0",
-                "use_os_player" to "0", "video_platform" to "1024",
+                "need_all_video_definition" to if (single) "true" else "1",
+                "need_mp4_align" to if (single) "false" else "0",
+                "use_os_player" to if (single) "false" else "0", "video_platform" to "1024",
                 "source" to "0", "from_video_id" to "",
             )
         )
-        val signed = signer.signPlaybackGet(TAB_ENDPOINT, values, now)
+        val signed = signer.signPlaybackGet(if (single) SINGLE_TAB_ENDPOINT else TAB_ENDPOINT, values, now)
         return TabRequest(
             signed.url,
             signed.headers + mapOf("User-Agent" to TAB_UA, "Accept" to "application/json"),
@@ -96,11 +94,18 @@ object MobilePlayerV5 {
         cdid: String,
         now: Long,
         egdi: String? = null,
+        legacy: Boolean = false,
     ): Request {
         require(listOf(id, deviceId, iid).all { it.matches(Regex("[0-9]{1,30}")) })
         val query = deviceQuery(deviceId, iid, cdid, egdi)
-        val payload = JSONObject("""{"biz_param":{"detail_page_version":0,"device_level":1,"disable_digg_stat":false,"disable_video_relate_book":false,"need_all_video_definition":true,"need_mp4_align":false,"use_os_player":false,"use_server_dns":false,"video_platform":1024},"mixed_video_id_map":{"1004":["$id"]},"dr_scene":"player"}""")
-        return compressedRequest(ENDPOINT, query, payload, now)
+        val payload = JSONObject("""{"biz_param":{"detail_page_version":0,"device_level":1,"disable_digg_stat":false,"disable_video_relate_book":false,"need_all_video_definition":true,"need_mp4_align":false,"use_os_player":false,"use_server_dns":false,"video_platform":1024},"mixed_video_id_map":{"1":["$id"]}}""")
+        if (legacy) {
+            payload.put("video_id", id).put("content_type", 1)
+        } else {
+            payload.put("dr_scene", "player")
+            payload.getJSONObject("biz_param").put("caller_scene", "player")
+        }
+        return compressedRequest(if (legacy) LEGACY_ENDPOINT else ENDPOINT, query, payload, now)
     }
 
     /** 单集协议参考 Amor5207/lvguo-core 1.1.7 (59c02cc)，沿用本地播放请求组件。 */
@@ -133,8 +138,7 @@ object MobilePlayerV5 {
         GZIPOutputStream(output).use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
         val body = output.toByteArray()
         val signed = signer.signPlayback(endpoint, query, body, now)
-        val headers = signed.headers + mapOf("User-Agent" to
-            "com.phoenix.read/73932 (Linux; U; Android 12; zh_CN_#Hans; PGT-AN10; Build/V417IR;tt-ok/3.12.13.20)",
+        val headers = signed.headers + mapOf("User-Agent" to MOBILE_UA,
             "Accept" to "application/json", "Content-Encoding" to "gzip")
         return Request(signed.url, headers, body)
     }

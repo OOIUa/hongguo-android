@@ -55,18 +55,21 @@ public class PlaybackRecoveryTest {
 
     @Test public void firstPlayAndNextEpisodeEachRecoverAnEmptyReplyInTheSameSession() throws Exception {
         List<PlaybackDevice.Identity> used = new ArrayList<>();
-        AppSource.setSinglePlaybackForTest((vid, quality, identity, deadline) -> {
+        AppSource.setCorePlaybackForTest((vid, quality, identity, deadline) -> {
             used.add(identity);
-            if (used.size() % 2 == 1) throw new AppSource.EmptyPlaybackResponseException();
+            throw new AppSource.EmptyPlaybackResponseException();
+        }, null);
+        AppSource.setAdditionalPlaybackForTest(null, (vid, quality, identity, deadline) -> {
+            used.add(identity);
             return track;
-        });
+        }, unexpectedGuest);
         AppSource.fetch("1", "auto"); AppSource.fetch("2", "auto");
         assertEquals(1, registrations.get());
         assertEquals(4, used.size());
         for (PlaybackDevice.Identity id : used) assertSame(used.get(0), id);
     }
 
-    @Test public void persistentEmptyYieldsToCompatibilityAfterTwoReads() throws Exception {
+    @Test public void persistentEmptyYieldsToCompatibilityWithoutRereadingOrRegistering() throws Exception {
         AtomicInteger singles = new AtomicInteger();
         AppSource.setSinglePlaybackForTest((vid, quality, identity, deadline) -> {
             singles.incrementAndGet(); throw new AppSource.EmptyPlaybackResponseException();
@@ -74,8 +77,8 @@ public class PlaybackRecoveryTest {
         AppSource.setPlaybackTabForTest((vid, identity, deadline) -> null);
         AppSource.setPlaybackPostForTest((body, identity, host, deadline) -> { throw new AppSource.EmptyPlaybackResponseException(); });
         assertThrows(AppSource.EmptyPlaybackResponseException.class, () -> AppSource.fetch("1", "auto"));
-        assertEquals(2, singles.get());
-        assertEquals(2, registrations.get()); // One initial session and the existing compatibility route.
+        assertEquals(1, singles.get());
+        assertEquals(1, registrations.get());
     }
 
 
@@ -97,13 +100,15 @@ public class PlaybackRecoveryTest {
         AppSource.setSinglePlaybackForTest((vid, quality, identity, deadline) -> {
             order.add("mobile"); assertEquals(deadlines[1], deadline); throw new SocketTimeoutException();
         });
-        AppSource.setAdditionalPlaybackForTest((vid, quality, identity, deadline) -> {
-            order.add("tab"); deadlines[1] = deadline; throw new java.net.ConnectException();
+        AppSource.setCorePlaybackForTest((vid, quality, identity, deadline) -> {
+            order.add("single-tab"); deadlines[0] = deadline; throw new AppSource.EmptyPlaybackResponseException();
         }, (vid, quality, identity, deadline) -> {
-            order.add("single");
-            if (deadlines[0] == 0) deadlines[0] = deadline;
-            else assertTrue(deadline < deadlines[0]);
-            throw new AppSource.EmptyPlaybackResponseException();
+            order.add("legacy-multi"); assertEquals(deadlines[1], deadline); throw new AppSource.EmptyPlaybackResponseException();
+        });
+        AppSource.setAdditionalPlaybackForTest((vid, quality, identity, deadline) -> {
+            order.add("tab"); assertEquals(deadlines[1], deadline); throw new SocketTimeoutException();
+        }, (vid, quality, identity, deadline) -> {
+            order.add("single"); deadlines[1] = deadline; throw new AppSource.EmptyPlaybackResponseException();
         }, (series, vid, deadline) -> {
             order.add("guest"); assertEquals("99", series); assertEquals("1", vid);
             assertEquals(deadlines[0], deadline); return track;
@@ -118,7 +123,7 @@ public class PlaybackRecoveryTest {
             order.add("post " + host); assertEquals(deadlines[1], deadline); throw new AppSource.EmptyPlaybackResponseException();
         });
         assertSame(track, AppSource.fetch("1", "auto", "99"));
-        assertEquals(java.util.Arrays.asList("single", "single", "tab", "mobile", "legacy", "get", "post " + AppSource.VIDEO_API_HOST,
+        assertEquals(java.util.Arrays.asList("single-tab", "single", "mobile", "legacy-multi", "tab", "legacy", "get", "post " + AppSource.VIDEO_API_HOST,
                 "post " + AppSource.RETRY_HOST, "guest"), order);
         assertEquals(TimeUnit.SECONDS.toNanos(6), deadlines[0] - deadlines[1]);
         assertEquals(1, registrations.get());
@@ -137,28 +142,33 @@ public class PlaybackRecoveryTest {
         };
         List<String> requested = new ArrayList<>();
         AppSource.setSinglePlaybackForTest(unexpectedBatch);
-        AppSource.setAdditionalPlaybackForTest(unexpectedBatch, (vid, quality, identity, deadline) -> {
+        AppSource.setAdditionalPlaybackForTest(unexpectedBatch, unexpectedBatch, unexpectedGuest);
+        AppSource.setCorePlaybackForTest((vid, quality, identity, deadline) -> {
             requested.add(vid + "/" + quality);
             return track;
-        }, unexpectedGuest);
+        }, unexpectedBatch);
         assertSame(track, AppSource.fetch("1", "auto", "99"));
         assertSame(track, AppSource.fetch("2", "720p", "99"));
         assertEquals(java.util.Arrays.asList("1/auto", "2/720p"), requested);
         assertEquals(1, registrations.get());
     }
 
-    @Test public void emptySingleEpisodeRetriesOnceInTheSameSession() throws Exception {
+    @Test public void bothSingleReadersYieldToMobileInTheSameSession() throws Exception {
         List<PlaybackDevice.Identity> used = new ArrayList<>();
-        AppSource.setAdditionalPlaybackForTest((vid, q, identity, deadline) -> {
-            throw new AssertionError("Unexpected batch request");
-        }, (vid, q, identity, deadline) -> {
+        AppSource.SinglePlayback empty = (vid, q, identity, deadline) -> {
             used.add(identity);
-            if (used.size() == 1) throw new AppSource.EmptyPlaybackResponseException();
+            throw new AppSource.EmptyPlaybackResponseException();
+        };
+        AppSource.setSinglePlaybackForTest((vid, q, identity, deadline) -> {
+            used.add(identity);
             return track;
-        }, unexpectedGuest);
+        });
+        AppSource.setCorePlaybackForTest(empty, null);
+        AppSource.setAdditionalPlaybackForTest(null, empty, unexpectedGuest);
         assertSame(track, AppSource.fetch("1", "auto", "99"));
-        assertEquals(2, used.size());
+        assertEquals(3, used.size());
         assertSame(used.get(0), used.get(1));
+        assertSame(used.get(0), used.get(2));
         assertEquals(1, registrations.get());
     }
 
@@ -181,12 +191,17 @@ public class PlaybackRecoveryTest {
         assertSame(used.get(0), used.get(1));
     }
 
-    @Test public void nativeOnlyFirstTabTimeoutKeepsPreviousStopBehavior() throws Exception {
-        SocketTimeoutException timeout = new SocketTimeoutException("first tab");
-        AppSource.setSinglePlaybackForTest((vid, quality, identity, deadline) -> {
-            throw new AssertionError("Native-only first-tab timeout previously stopped the chain");
+    @Test public void nativeOnlyTimeoutStopsAtOldTabButNotEarlierReaders() throws Exception {
+        SocketTimeoutException timeout = new SocketTimeoutException("old tab");
+        AppSource.SinglePlayback timedOut = (vid, quality, identity, deadline) -> {
+            throw new SocketTimeoutException("earlier reader");
+        };
+        AppSource.setSinglePlaybackForTest(timedOut);
+        AppSource.setCorePlaybackForTest(timedOut, timedOut);
+        AppSource.setLegacySingleForTest((vid, quality, identity, deadline) -> {
+            throw new AssertionError("Native-only old tab timeout must stop the chain");
         });
-        AppSource.setAdditionalPlaybackForTest((vid, quality, identity, deadline) -> { throw timeout; }, null, unexpectedGuest);
+        AppSource.setAdditionalPlaybackForTest((vid, quality, identity, deadline) -> { throw timeout; }, timedOut, unexpectedGuest);
         assertSame(timeout, assertThrows(SocketTimeoutException.class, () -> AppSource.fetch("1", "auto")));
         IllegalStateException invalid = new IllegalStateException("Invalid single episode model");
         AppSource.setAdditionalPlaybackForTest((vid, quality, identity, deadline) -> { throw timeout; },
@@ -233,31 +248,33 @@ public class PlaybackRecoveryTest {
         for (Exception hard : new Exception[]{new java.io.IOException("invalid transport"),
                 new java.net.SocketException("unknown socket problem"), new AppSource.PlaybackHttpException(503)}) {
             AppSource.setSinglePlaybackForTest((vid, quality, identity, deadline) -> { throw hard; });
-            AppSource.setAdditionalPlaybackForTest(emptyReader,
-                    (vid, quality, identity, deadline) -> { throw new SocketTimeoutException(); }, unexpectedGuest);
+            AppSource.setAdditionalPlaybackForTest((vid, quality, identity, deadline) -> { throw new SocketTimeoutException(); },
+                    emptyReader, unexpectedGuest);
             assertSame(hard, assertThrows(Exception.class, () -> AppSource.fetch("1", "auto", "99")));
         }
     }
 
     @Test public void refusalAndCancellationStopOnEveryNativeRoute() throws Exception {
         for (Exception terminal : new Exception[]{new AppSource.PlaybackHttpException(403),
-                new AppSource.PlaybackRejectedException("backoff"), new InterruptedIOException("cancelled")}) {
-            AppSource.SinglePlayback stopped = (vid, quality, identity, deadline) -> { throw terminal; };
-            AppSource.setSinglePlaybackForTest((vid, quality, identity, deadline) -> { throw new AssertionError("refusal ignored"); });
+                new AppSource.PlaybackHttpException(429), new AppSource.PlaybackRejectedException("refused"),
+                new InterruptedIOException("cancelled")}) {
             Class<? extends Exception> expected = terminal instanceof InterruptedIOException
                     ? InterruptedIOException.class : AppSource.PlaybackRejectedException.class;
-            AppSource.setAdditionalPlaybackForTest((vid, quality, identity, deadline) -> {
-                throw new AssertionError("Single episode refusal ignored");
-            }, stopped, unexpectedGuest);
-            assertThrows(expected, () -> AppSource.fetch("1", "auto", "99"));
-            AppSource.setAdditionalPlaybackForTest(stopped, emptyReader, unexpectedGuest);
-            assertThrows(expected, () -> AppSource.fetch("1", "auto", "99"));
-            AppSource.setSinglePlaybackForTest(stopped);
-            AppSource.setAdditionalPlaybackForTest(emptyReader, null, unexpectedGuest);
-            assertThrows(expected, () -> AppSource.fetch("1", "auto", "99"));
-            AppSource.setSinglePlaybackForTest((vid, quality, identity, deadline) -> null);
-            AppSource.setLegacySingleForTest(stopped);
-            assertThrows(expected, () -> AppSource.fetch("1", "auto", "99"));
+            List<String> routes = java.util.Arrays.asList("single-tab", "single", "mobile", "legacy-multi", "tab", "legacy");
+            for (String stopAt : routes) {
+                List<String> visited = new ArrayList<>();
+                java.util.function.Function<String, AppSource.SinglePlayback> reader = name -> (vid, quality, identity, deadline) -> {
+                    visited.add(name);
+                    if (name.equals(stopAt)) throw terminal;
+                    throw new AppSource.EmptyPlaybackResponseException();
+                };
+                AppSource.setSinglePlaybackForTest(reader.apply("mobile"));
+                AppSource.setCorePlaybackForTest(reader.apply("single-tab"), reader.apply("legacy-multi"));
+                AppSource.setAdditionalPlaybackForTest(reader.apply("tab"), reader.apply("single"), unexpectedGuest);
+                AppSource.setLegacySingleForTest(reader.apply("legacy"));
+                assertThrows(expected, () -> AppSource.fetch("1", "auto", "99"));
+                assertEquals(routes.subList(0, routes.indexOf(stopAt) + 1), visited);
+            }
         }
     }
 
@@ -305,14 +322,15 @@ public class PlaybackRecoveryTest {
     @Test public void optionalSlowReadLeavesTimeForGuestUnderShortBudget() throws Exception {
         long[] limits = new long[2];
         AppSource.setSinglePlaybackForTest((vid, quality, identity, deadline) -> { throw new AssertionError("expired optional read"); });
-        AppSource.setAdditionalPlaybackForTest((vid, quality, identity, deadline) -> {
+        AppSource.setCorePlaybackForTest((vid, quality, identity, deadline) -> {
+            limits[0] = deadline;
+            throw new AppSource.EmptyPlaybackResponseException();
+        }, null);
+        AppSource.setAdditionalPlaybackForTest(null, (vid, quality, identity, deadline) -> {
             limits[1] = deadline;
             long remaining = deadline - System.nanoTime();
             if (remaining > 0) TimeUnit.NANOSECONDS.sleep(remaining);
             throw new SocketTimeoutException();
-        }, (vid, quality, identity, deadline) -> {
-            if (limits[0] == 0) limits[0] = deadline;
-            throw new AppSource.EmptyPlaybackResponseException();
         }, (series, vid, deadline) -> {
             assertEquals(limits[0], deadline);
             assertTrue(deadline > System.nanoTime()); return track;
@@ -333,21 +351,26 @@ public class PlaybackRecoveryTest {
                         .setBody(new okio.Buffer().write(compressed.toByteArray())));
             }
             server.start();
-            AppSource.setSinglePlaybackForTest((vid, quality, identity, deadline) -> {
-                Http.Req req = new Http.Req(server.url("/" + vid).toString()).method("POST").body(new byte[0]);
+            java.util.function.Function<String, AppSource.SinglePlayback> reader = route -> (vid, quality, identity, deadline) -> {
+                Http.Req req = new Http.Req(server.url(route + vid).toString());
+                if (route.equals("/single/")) req.method("POST").body(new byte[0]);
                 Http.Resp response = Http.sendPlaybackMetadata(req, deadline);
                 AppSource.checkPlaybackResponse(response);
                 if (response.body.length == 0) throw new AppSource.EmptyPlaybackResponseException();
                 assertEquals("ok", response.text());
                 return track;
-            });
+            };
+            AppSource.setCorePlaybackForTest(reader.apply("/tab/"), null);
+            AppSource.setAdditionalPlaybackForTest(null, reader.apply("/single/"), unexpectedGuest);
             AppSource.fetch("1", "auto");
             AppSource.fetch("2", "auto");
             assertEquals(1, registrations.get());
-            for (String path : new String[]{"/1", "/1", "/2", "/2"}) {
+            assertEquals(4, server.getRequestCount());
+            for (String path : new String[]{"/tab/1", "/single/1", "/tab/2", "/single/2"}) {
                 okhttp3.mockwebserver.RecordedRequest request = server.takeRequest(1, TimeUnit.SECONDS);
                 assertNotNull(request);
                 assertEquals(path, request.getPath());
+                assertEquals(path.startsWith("/tab/") ? "GET" : "POST", request.getMethod());
                 assertEquals("gzip", request.getHeader("Accept-Encoding"));
             }
         }
@@ -506,19 +529,21 @@ public class PlaybackRecoveryTest {
 
     @Test public void cancellationDuringRecoveryDoesNotRegisterAgain() throws Exception {
         ExecutorService worker = Executors.newSingleThreadExecutor();
-        CountDownLatch empty = new CountDownLatch(1), stopped = new CountDownLatch(1);
-        AppSource.setSinglePlaybackForTest((vid, quality, identity, deadline) -> {
-            empty.countDown(); throw new AppSource.EmptyPlaybackResponseException();
-        });
+        CountDownLatch reading = new CountDownLatch(1);
+        AppSource.setCorePlaybackForTest(emptyReader, null);
+        AppSource.setAdditionalPlaybackForTest(null, (vid, quality, identity, deadline) -> {
+            reading.countDown();
+            new CountDownLatch(1).await(3, TimeUnit.SECONDS);
+            throw new AssertionError("Playback was not interrupted");
+        }, unexpectedGuest);
         try {
             Future<?> task = worker.submit(() -> {
-                try { AppSource.fetch("1", "auto"); fail(); }
-                catch (InterruptedIOException expected) { }
-                catch (Exception other) { throw new AssertionError(other); }
-                finally { stopped.countDown(); }
+                assertThrows(InterruptedIOException.class, () -> AppSource.fetch("1", "auto", "99"));
+                assertTrue(Thread.currentThread().isInterrupted());
             });
-            assertTrue(empty.await(3, TimeUnit.SECONDS)); task.cancel(true);
-            assertTrue(stopped.await(3, TimeUnit.SECONDS));
+            assertTrue(reading.await(3, TimeUnit.SECONDS));
+            worker.shutdownNow();
+            task.get(3, TimeUnit.SECONDS);
             assertEquals(1, registrations.get());
         } finally { worker.shutdownNow(); assertTrue(worker.awaitTermination(3, TimeUnit.SECONDS)); }
     }

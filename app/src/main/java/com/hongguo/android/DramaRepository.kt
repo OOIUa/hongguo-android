@@ -9,6 +9,7 @@ import java.util.concurrent.TimeUnit
 import okhttp3.OkHttpClient
 import com.hongguo.api.service.Client
 import com.hongguo.api.service.AppSource
+import com.hongguo.api.service.PlaybackDevice
 import com.hongguo.api.service.PublicEpisodeSource
 import com.hongguo.api.service.Stream
 import com.hongguo.api.service.ProgressiveMedia
@@ -261,10 +262,12 @@ fun readableFailure(error: Throwable, action: String): String {
     if (chain.any { it is AppSource.EmptyPlaybackResponseException }) {
         return "播放服务连续返回空响应，请稍后重试或选择其他集。"
     }
+    val registration = chain.filterIsInstance<PlaybackDevice.RegistrationException>().firstOrNull()?.message
     return when {
         chain.any { it is UnknownHostException } -> "网络连接不可用，请检查网络后重试。"
         chain.any { it is SocketTimeoutException } -> "连接超时，请稍后重试。"
         chain.any { it is SSLException } -> "安全连接失败，请检查网络和设备时间。"
+        registration != null -> registration
         hint.contains("no space") || hint.contains("enospc") -> "设备存储空间不足，请清理空间后重试。"
         hint.contains("上游未返回数据") -> "内容服务暂未返回数据，请稍后重试。"
         hint.contains("empty_episodes") -> "暂时没有获取到可播放剧集，请稍后重试。"
