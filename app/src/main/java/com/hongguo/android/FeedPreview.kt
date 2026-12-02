@@ -2,7 +2,9 @@ package com.hongguo.android
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -32,6 +34,7 @@ internal class FeedPreviewUi(
     val paused: Boolean,
     val ended: Boolean,
     val holding: Boolean,
+    val progress: Float,
     val toggle: () -> Unit,
     /** Long-press anywhere on the picture: 2× while held; ignored while paused or ended. */
     val hold: (Boolean) -> Unit,
@@ -64,6 +67,7 @@ internal fun rememberFeedPreview(card: DramaCard?, enabled: Boolean, model: Hong
     var paused by remember(key) { mutableStateOf(false) }
     var ended by remember(key) { mutableStateOf(false) }
     var holding by remember(key) { mutableStateOf(false) }
+    var progress by remember(key) { mutableFloatStateOf(0f) }
 
     DisposableEffect(key) {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -71,7 +75,7 @@ internal fun rememberFeedPreview(card: DramaCard?, enabled: Boolean, model: Hong
         var pinned = false
         var handle: VideoSourceHandle? = null
         var active: ExoPlayer? = null
-        if (key != null && card != null) scope.launch {
+        if (key != null) scope.launch {
             // The playback API intermittently rejects a fresh anonymous identity; try this page once more.
             for (attempt in 0..1) try {
                 if (attempt > 0) delay(2_000)
@@ -90,7 +94,7 @@ internal fun rememberFeedPreview(card: DramaCard?, enabled: Boolean, model: Hong
                     override fun onRenderedFirstFrame() { if (active === created) rendered = true }
                     override fun onPlaybackStateChanged(playbackState: Int) {
                         if (active === created && playbackState == Player.STATE_ENDED) {
-                            created.setPlaybackSpeed(1f); holding = false; ended = true; paused = true
+                            created.setPlaybackSpeed(1f); holding = false; progress = 1f; ended = true; paused = true
                         }
                     }
                     override fun onPlayerError(error: PlaybackException) { if (active === created) { rendered = false; player = null } }
@@ -124,8 +128,23 @@ internal fun rememberFeedPreview(card: DramaCard?, enabled: Boolean, model: Hong
     }
 
     val current = player
+    LaunchedEffect(current, ended, paused) {
+        if (ended) {
+            progress = 1f
+            return@LaunchedEffect
+        }
+        while (current != null && !ended) {
+            val duration = current.duration
+            val pos = current.currentPosition
+            if (duration > 0L && pos >= 0L) {
+                progress = (pos.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
+            }
+            delay(250L)
+        }
+    }
     return FeedPreviewUi(
         cardId = key, player = current, detail = detail, rendered = rendered, paused = paused, ended = ended, holding = holding,
+        progress = progress,
         toggle = {
             if (holding) { current?.setPlaybackSpeed(1f); holding = false }
             if (current != null && !ended) {
