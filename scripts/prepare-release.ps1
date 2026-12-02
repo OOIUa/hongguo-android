@@ -51,7 +51,7 @@ try {
         sha256 = (Get-FileHash -LiteralPath (Join-Path $output $apkName) -Algorithm SHA256).Hash.ToLowerInvariant()
         sizeBytes = (Get-Item -LiteralPath (Join-Path $output $apkName)).Length
         minSdk = $minimum
-        notes = "### 新增`n- 沉浸暗场首页支持点击剧名打开详情，横屏和竖屏均可使用。`n`n### 优化`n- 详情页在海报右侧集中显示热度、收藏数和剧评入口。`n- 播放时优先获取当前分集的片源，遇到空响应自动重试一次。部分分集仍可能起播失败。`n`n### 修复`n- 修复播放接口直接返回清晰度列表时无法识别片源的问题。`n- 修复播放服务和官网备用线路都未提供片源时，只提示访客限制的问题。"
+        notes = "### 优化`n- 优化分集播放，优先使用单集接口，并校验返回的片源是否属于所选分集。`n- 统一播放和推荐请求中的设备信息，减少不同接口之间的参数差异。`n`n### 修复`n- 修复部分短剧在首集或切换到后续分集时提示未返回片源、无法播放的问题。`n- 修复片源为空时重复注册设备、掩盖原始错误的问题。遇到限流时按服务端要求等待。"
         publishedAt = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
     }
     $utf8 = New-Object System.Text.UTF8Encoding($false)
