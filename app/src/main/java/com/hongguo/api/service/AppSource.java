@@ -3,6 +3,7 @@ package com.hongguo.api.service;
 import com.hongguo.api.core.PlayerSign;
 import com.hongguo.api.core.PureSign;
 import com.hongguo.api.core.Spade;
+import com.hongguo.api.playback.MobilePlayerV5;
 import com.hongguo.api.util.Crypto;
 import com.hongguo.api.util.Http;
 import com.hongguo.api.util.Json;
@@ -68,7 +69,6 @@ public final class AppSource {
     // Successful anonymous playback identities only; unrelated to recommendation and account devices.
     private static final java.util.concurrent.atomic.AtomicReference<PlaybackDevice.Identity> PLAYBACK_IDENTITY =
             new java.util.concurrent.atomic.AtomicReference<>();
-    static final int SINGLE_ATTEMPTS = 2;
 
     /** 接口地址（尾斜杠照抄原实现，签名与路由都以它为准）。 */
     private static final String VIDEO_API =
@@ -139,11 +139,11 @@ public final class AppSource {
         PlaybackDevice.Identity identity = PLAYBACK_IDENTITY.get();
         if (identity == null) identity = PlaybackDevice.fresh();
 
-        SinglePlayback[] readers = {firstTab, singlePlayback, legacySingle};
-        for (int index = 0; index < readers.length; index++) {
-            SinglePlayback reader = readers[index];
+        // 与 lvguo-core 1.1.7 一样先读单集。其余线路维持原有相对顺序与重试次数。
+        for (ModelRoute route : ModelRoute.values()) {
+            SinglePlayback reader = route.reader;
             if (reader == null) continue;
-            int limit = index == 1 ? SINGLE_ATTEMPTS : 1;
+            int limit = route.maxAttempts;
             for (int attempt = 1; attempt <= limit; attempt++) {
                 checkPlaybackCancellation();
                 long nativeDeadline = attempts.nativeDeadline();
@@ -155,11 +155,13 @@ public final class AppSource {
                     attempts.invalidModel = true;
                     break;
                 } catch (Exception error) {
-                    if (index == 0 && guest == null && error instanceof SocketTimeoutException) {
-                        throw error;
-                    }
                     attempts.record(error, identity);
+                    if (route == ModelRoute.TAB_V5 && guest == null && error instanceof SocketTimeoutException) {
+                        throw attempts.failure();
+                    }
                     if (!(error instanceof EmptyPlaybackResponseException) || attempt == limit) break;
+                    if (com.hongguo.android.BuildConfig.DEBUG && route == ModelRoute.SINGLE_V5)
+                        android.util.Log.d("PlaybackSource", "Empty single V5 response");
                     long remaining = attempts.nativeDeadline() - System.nanoTime();
                     if (remaining <= 0) break;
                     try {
@@ -413,31 +415,52 @@ public final class AppSource {
         playbackPost = post == null ? AppSource::postPlayback : post;
     }
 
-    /** 可替换的优先取流（JVM 测试注入）；生产实现见 {@link #fetchPrimary}。 */
+    /** 为指定分集读取轨道，各线路共用同一播放时限。 */
     interface SinglePlayback {
         Stream.VideoTrack get(String vid, String quality, PlaybackDevice.Identity identity, long deadline) throws Exception;
     }
 
-    private static SinglePlayback singlePlayback = AppSource::fetchPrimary;
+    private enum ModelRoute {
+        SINGLE_V5(AppSource::fetchSingleV5, 2),
+        TAB_V5(AppSource::fetchTabV5, 1),
+        MOBILE_V5(AppSource::fetchMobileV5, 2),
+        LEGACY_SINGLE(AppSource::fetchSingle, 1);
+
+        final int maxAttempts;
+        final SinglePlayback defaultReader;
+        SinglePlayback reader;
+
+        ModelRoute(SinglePlayback reader, int maxAttempts) {
+            this.defaultReader = reader;
+            this.reader = reader;
+            this.maxAttempts = maxAttempts;
+        }
+    }
+
     interface PublicPlayback {
         Stream.VideoTrack get(String seriesId, String vid, long deadlineNanos) throws Exception;
     }
 
-    private static SinglePlayback firstTab = AppSource::fetchTabV5;
-    private static SinglePlayback legacySingle = AppSource::fetchSingle;
     private static PublicPlayback publicPlayback = PublicEpisodeSource::fetch;
 
+    /** 隔离旧测试使用的 mobile reader，避免未注入的线路发起实网请求。传 null 恢复生产配置。 */
     static void setSinglePlaybackForTest(SinglePlayback playback) {
         PLAYBACK_IDENTITY.set(null);
-        singlePlayback = playback == null ? AppSource::fetchPrimary : playback;
-        setAdditionalPlaybackForTest(playback == null ? AppSource::fetchTabV5 : null,
-                playback == null ? AppSource::fetchSingle : null, playback == null ? PublicEpisodeSource::fetch : null);
+        for (ModelRoute route : ModelRoute.values()) {
+            route.reader = playback == null ? route.defaultReader : null;
+        }
+        if (playback != null) ModelRoute.MOBILE_V5.reader = playback;
+        publicPlayback = playback == null ? PublicEpisodeSource::fetch : null;
     }
 
-    static void setAdditionalPlaybackForTest(SinglePlayback tab, SinglePlayback legacy, PublicPlayback guest) {
-        firstTab = tab;
-        legacySingle = legacy;
+    static void setAdditionalPlaybackForTest(SinglePlayback tab, SinglePlayback single, PublicPlayback guest) {
+        ModelRoute.TAB_V5.reader = tab;
+        ModelRoute.SINGLE_V5.reader = single;
         publicPlayback = guest;
+    }
+
+    static void setLegacySingleForTest(SinglePlayback reader) {
+        ModelRoute.LEGACY_SINGLE.reader = reader;
     }
 
     /** 可替换的 video_tab 请求（JVM 测试注入）；返回 null 表示该接口不可用、应回退旧流程。 */
@@ -965,7 +988,7 @@ public final class AppSource {
     }
 
     /**
-     * 优先使用 video_tab 的 v5 无正文 GET。响应格式为
+     * 单集不可用时使用 video_tab 的 v5 无正文 GET。响应格式为
      * {@code data.video_model_data[vid].video_model}，复用 {@link #parseTabResponse}。
      */
     private static Stream.VideoTrack fetchTabV5(String vid, String quality, PlaybackDevice.Identity identity, long deadline)
@@ -991,10 +1014,23 @@ public final class AppSource {
     }
 
     /** v5 gzip 模型 POST；精确选择本集，沿用 parseModel 的编码与加密规则。 */
-    private static Stream.VideoTrack fetchPrimary(String vid, String quality, PlaybackDevice.Identity identity, long deadline) throws Exception {
+    private static Stream.VideoTrack fetchMobileV5(String vid, String quality, PlaybackDevice.Identity identity, long deadline) throws Exception {
         checkPlaybackCancellation();
-        com.hongguo.api.playback.MobilePlayerV5.Request signed =
-                com.hongguo.api.playback.MobilePlayerV5.request(vid, identity.deviceId, identity.iid, identity.cdid, System.currentTimeMillis(), identity.egdi);
+        MobilePlayerV5.Request signed = MobilePlayerV5.request(vid, identity.deviceId, identity.iid,
+                identity.cdid, System.currentTimeMillis(), identity.egdi);
+        return resolveReceivedModel(vid, parseMobileResponse(vid, postModel(signed, deadline)), quality, deadline);
+    }
+
+    private static Stream.VideoTrack fetchSingleV5(String vid, String quality, PlaybackDevice.Identity identity,
+            long deadline) throws Exception {
+        MobilePlayerV5.Request signed = MobilePlayerV5.requestSingle(vid, identity.deviceId, identity.iid,
+                identity.cdid, System.currentTimeMillis(), identity.egdi);
+        Stream.VideoTrack track = resolveReceivedModel(vid, parseSingleResponse(vid, postModel(signed, deadline)), quality, deadline);
+        if (com.hongguo.android.BuildConfig.DEBUG) android.util.Log.d("PlaybackSource", "Resolved single V5");
+        return track;
+    }
+
+    private static String postModel(MobilePlayerV5.Request signed, long deadline) throws Exception {
         Http.Req req = new Http.Req(signed.getUrl()).method("POST").timeout(PLAYBACK_TIMEOUT_MS);
         req.followRedirect = false;
         for (Map.Entry<String, String> header : signed.getHeaders().entrySet()) req.header(header.getKey(), header.getValue());
@@ -1004,7 +1040,7 @@ public final class AppSource {
         checkPlaybackResponse(response);
         if (response.status != 200) throw new PlaybackHttpException(response.status);
         if (response.body.length > 2 * 1024 * 1024) throw new IOException("播放信息过大");
-        return resolveReceivedModel(vid, parseMobileResponse(vid, response.text()), quality, deadline);
+        return response.text();
     }
 
     static Map<String, Object> parseMobileResponse(String vid, String text) {
@@ -1037,12 +1073,17 @@ public final class AppSource {
         }
         req.body(body);
         Http.Resp res = Http.sendPlaybackMetadata(req, deadline);
+        checkPlaybackCancellation();
         checkPlaybackResponse(res);
         if (res.status != 200) throw new PlaybackHttpException(res.status);
+        if (res.body.length > 2 * 1024 * 1024) throw new IOException("播放信息过大");
         return resolveReceivedModel(vid, parseSingleResponse(vid, res.text()), quality, deadline);
     }
 
-    /** 单集接口把模型放在 {@code data.video_model}（对象、JSON 字符串或 Base64）；整理成 parseModel 的形态。 */
+    /**
+     * 优先读取 {@code data.video_model}（对象、JSON 字符串或 Base64）。
+     * 若模型直接放在 {@code data} 中，保留 {@code video_list} 及同级元数据，交给 parseModel 校验。
+     */
     static Map<String, Object> parseSingleResponse(String vid, String text) {
         if (vid == null || !vid.matches("\\d{1,30}")) throw new IllegalArgumentException("分集编号无效");
         Map<String, Object> root = parsePlaybackResponse(text);
@@ -1050,6 +1091,10 @@ public final class AppSource {
         if (code == null || Json.optInt(code, -1) != 0) throw new IllegalStateException("单集接口暂未提供播放信息");
         Map<String, Object> data = Json.optObj(root.get("data"));
         Object raw = data == null ? null : data.get("video_model");
+        if (raw == null && data != null) {
+            Object tracks = data.get("video_list");
+            if (tracks instanceof List || tracks instanceof Map) raw = data;
+        }
         if (raw instanceof String && !((String) raw).trim().startsWith("{")) {
             try {
                 raw = new String(Crypto.base64Decode(((String) raw).trim()), StandardCharsets.UTF_8);

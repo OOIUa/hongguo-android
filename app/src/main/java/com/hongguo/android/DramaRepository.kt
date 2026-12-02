@@ -251,6 +251,9 @@ fun readableFailure(error: Throwable, action: String): String {
     chain.firstNotNullOfOrNull { it as? NoNewRecommendationsException }?.let {
         return "推荐接口暂未返回新作品（最近已去重 ${it.remembered} 部），可稍后刷新，或切换其他分类继续发现。"
     }
+    if (chain.any { it is PublicEpisodeSource.GuestUnavailableException }) {
+        return "播放服务暂未返回本集片源，官网备用线路也无法提供完整视频。请稍后重试。"
+    }
     chain.filterIsInstance<PublicEpisodeSource.GuestPlaybackException>().firstOrNull()?.message?.let { return it }
     chain.firstNotNullOfOrNull { it as? AppSource.PlaybackRejectedException }?.let {
         return it.message ?: "播放服务拒绝请求，请稍后重试。"

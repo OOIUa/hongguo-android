@@ -10,7 +10,7 @@ import java.util.Map;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
-/** 单集接口 data.video_model 的三种形态（同步自 LiuWQ0809/hongguo-android b3d9423）。 */
+/** 单集接口嵌套模型的三种形态（同步自 LiuWQ0809/hongguo-android b3d9423）及直接返回的模型。 */
 public class SinglePlaybackResponseTest {
     @Test public void acceptsJsonObjectStringAndBase64ForRequestedEpisode() {
         String model = "{\"video_id\":\"v1\",\"video_list\":[]}";
@@ -25,6 +25,34 @@ public class SinglePlaybackResponseTest {
             assertTrue(episodes.containsKey("123"));
             assertEquals("v1", Json.optObj(Json.optObj(episodes.get("123")).get("video_model")).get("video_id"));
         }
+    }
+
+    @Test public void preservesDirectModelsWithArrayOrObjectTracks() {
+        for (String tracks : new String[]{"[{\"definition\":\"720p\"}]", "{\"0\":{\"definition\":\"720p\"}}"}) {
+            String model = "{\"video_id\":\"v1\",\"video_duration\":125,\"video_list\":" + tracks + "}";
+            Map<String, Object> result = AppSource.parseSingleResponse("123", "{\"code\":0,\"data\":" + model + "}");
+            Map<String, Object> episodes = Json.optObj(result.get("data"));
+            assertEquals(Json.parseObject(model), Json.optObj(episodes.get("123")).get("video_model"));
+        }
+    }
+
+    @Test public void prefersNestedModelWhenBothFormsArePresent() {
+        Map<String, Object> result = AppSource.parseSingleResponse("123",
+                "{\"code\":0,\"data\":{\"video_list\":[{}],\"video_model\":{\"video_id\":\"nested\"}}}");
+        Map<String, Object> episodes = Json.optObj(result.get("data"));
+        assertEquals("nested", Json.optObj(Json.optObj(episodes.get("123")).get("video_model")).get("video_id"));
+    }
+
+    @Test(expected = IllegalStateException.class) public void rejectsMalformedNestedModelEvenWithDirectTracks() {
+        AppSource.parseSingleResponse("123", "{\"code\":0,\"data\":{\"video_model\":\"{\",\"video_list\":[{}]}}");
+    }
+
+    @Test(expected = IllegalStateException.class) public void rejectsInvalidDirectTrackList() {
+        AppSource.parseSingleResponse("123", "{\"code\":0,\"data\":{\"video_id\":\"v1\",\"video_list\":\"[]\"}}");
+    }
+
+    @Test(expected = AppSource.PlaybackRejectedException.class) public void respectsRejectionWithDirectTracks() {
+        AppSource.parseSingleResponse("123", "{\"code\":1003,\"data\":{\"video_list\":[{}]}}");
     }
 
     @Test(expected = IllegalStateException.class) public void rejectsEmptyModel() {
