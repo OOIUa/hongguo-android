@@ -51,7 +51,7 @@ try {
         sha256 = (Get-FileHash -LiteralPath (Join-Path $output $apkName) -Algorithm SHA256).Hash.ToLowerInvariant()
         sizeBytes = (Get-Item -LiteralPath (Join-Path $output $apkName)).Length
         minSdk = $minimum
-        notes = "### 新增`n`n- 新增手机端与电视端播放清晰度手动切换，并在「播放设置」中新增「默认播放清晰度」（默认自动，缺档时自动回落至最接近清晰度）。`n- 新增应用内更新「后台静默下载」，手机与电视端均可在下载时收起弹窗不阻塞操作，校验完成后自动拉起系统安装。`n`n### 优化`n`n- 优化液态玻璃底部与横屏侧边导航栏，重构仿 iOS 折射水滴与像素级变色遮罩交互，并统一底栏样式命名为「液态玻璃」。`n- 优化全站图标体系，统一更换为圆润风格矢量图标，并精简播放器清晰度按钮文案。`n- 优化详情页「相关作品」海报布局，将季数角标与待上线「预约」按钮融入海报内并对齐卡片基线。`n`n### 修复`n`n- 修复自动连播切集时的短暂黑屏以及下一集集数提示异常的问题。"
+        notes = "### 新增`n- 沉浸暗场首页支持点击剧名打开详情，横屏和竖屏均可使用。`n`n### 优化`n- 详情页在海报右侧集中显示热度、收藏数和剧评入口。`n- 播放时优先获取当前分集的片源，遇到空响应自动重试一次。部分分集仍可能起播失败。`n`n### 修复`n- 修复播放接口直接返回清晰度列表时无法识别片源的问题。`n- 修复播放服务和官网备用线路都未提供片源时，只提示访客限制的问题。"
         publishedAt = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
     }
     $utf8 = New-Object System.Text.UTF8Encoding($false)
