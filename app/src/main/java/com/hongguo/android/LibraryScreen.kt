@@ -60,7 +60,7 @@ internal fun LibraryScreen(state: HongguoUiState, model: HongguoViewModel, accou
     CinemaChaseScreen(state = state, model = model, accountModel = accountModel, rootTag = "library_screen")
 }
 
-/** 三套手机主题共用的追剧和观看历史页。 */
+/** 三套手机主题共用的收藏和观看历史页。 */
 @Composable
 internal fun CinemaChaseScreen(
     state: HongguoUiState,
@@ -77,7 +77,6 @@ internal fun CinemaChaseScreen(
     var confirmClear by rememberSaveable(kind, state.historyOwnerId) { mutableStateOf(false) }
     val account by accountModel.state.collectAsStateWithLifecycle()
     val owner = accountModel.ownerKey
-    var removeId by remember(state.tab, state.historyOwnerId, owner) { mutableStateOf<String?>(null) }
     var accountAction by rememberSaveable(state.tab) { mutableStateOf<Pair<String, String>?>(null) }
     LaunchedEffect(canManage) { if (!canManage) managing = false }
     LaunchedEffect(owner) {
@@ -100,7 +99,7 @@ internal fun CinemaChaseScreen(
             val historyColor by animatedTabColor(history, Ink, Muted)
 
             Text(
-                text = "追剧",
+                text = "收藏",
                 color = chaseColor,
                 fontSize = animatedTabSize(!history, 24.sp, 15.sp),
                 fontWeight = if (!history) FontWeight.Black else FontWeight.Medium,
@@ -152,7 +151,7 @@ internal fun CinemaChaseScreen(
             val busy = id in account.favoriteBusyIds
             val uncertain = id in account.favoriteUncertainIds
             val message = when {
-                busy -> "正在核对账号收藏…"
+                busy -> "正在同步收藏…"
                 uncertain -> account.message ?: "本次收藏变更尚未确认。"
                 else -> account.message
             }
@@ -216,16 +215,16 @@ internal fun CinemaChaseScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
-                        text = if (history) "全部看过（${activeEntries.size}）" else "全部在追（${activeEntries.size}）",
+                        text = if (history) "全部看过（${activeEntries.size}）" else "全部收藏（${activeEntries.size}）",
                         color = Muted,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
                     )
                     if (managing && history) {
                         Text("从本设备移除", color = AccentInk, fontSize = 11.sp)
-                    } else if (managing && state.favorites.isNotEmpty()) {
+                    } else if (managing && state.historyOwnerId == null && state.favorites.isNotEmpty()) {
                         TextButton(onClick = { confirmClear = true }, modifier = Modifier.testTag("clear_favorites")) {
-                            Text("清空本机收藏", color = AccentInk, fontSize = 12.sp)
+                            Text("清空", color = AccentInk, fontSize = 12.sp)
                         }
                     }
                 }
@@ -235,7 +234,7 @@ internal fun CinemaChaseScreen(
                 item(key = "empty") {
                     if (!history && account.busy && state.historyOwnerId != null) {
                         Box(Modifier.padding(horizontal = 16.dp)) {
-                            AccountNotice("正在读取账号收藏…", tag = "chase_favorites_loading")
+                            AccountNotice("正在同步收藏…", tag = "chase_favorites_loading")
                         }
                     } else if (!history && state.history.isNotEmpty()) {
                         // Compact refined card when user already has continue-watching items above
@@ -303,10 +302,14 @@ internal fun CinemaChaseScreen(
                             modifier = Modifier.weight(1f),
                             onOpen = { model.openLibrary(entry) },
                             onRemove = {
-                                when {
-                                    favorite == null -> model.removeHistory(entry.card.id)
-                                    favorite.inAccount -> removeId = entry.card.id
-                                    else -> model.removeLocalFavorite(entry.card.id)
+                                if (favorite == null) {
+                                    model.removeHistory(entry.card.id)
+                                } else {
+                                    if (favorite.inAccount && owner != null) {
+                                        accountModel.consumeMessage()
+                                        accountAction = owner to entry.card.id
+                                    }
+                                    model.removeFavorite(entry.card)
                                 }
                             },
                         )
@@ -318,44 +321,6 @@ internal fun CinemaChaseScreen(
     }
 
     if (confirmClear) LocalClearDialog(history, model) { confirmClear = false }
-    val target = removeId?.let { id -> state.chaseFavorites.firstOrNull { it.entry.card.id == id && it.inAccount } }
-    if (target != null) {
-        val card = target.entry.card
-        val connected = owner != null && state.historyOwnerId == account.profile?.id
-        val uncertain = card.id in account.favoriteUncertainIds
-        AlertDialog(
-            onDismissRequest = { removeId = null },
-            title = { Text("取消收藏？") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val accountLabel = account.profile?.nickname?.takeIf { connected && it.isNotBlank() }
-                        ?.let { "红果账号「$it」" } ?: "红果账号"
-                    Text(if (target.onDevice) "《${card.title}》同时收藏在本机和${accountLabel}，请选择要取消的一处。"
-                        else "《${card.title}》收藏在${accountLabel}。")
-                    if (!connected) Text("连接账号后可取消账号收藏。", color = Muted, fontSize = 13.sp)
-                    if (target.onDevice) TextButton(onClick = {
-                        removeId = null
-                        model.removeLocalFavorite(card.id)
-                    }, modifier = Modifier.testTag("chase_remove_local")) { Text("取消本机收藏") }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    val expectedOwner = owner ?: return@TextButton
-                    removeId = null
-                    accountModel.consumeMessage()
-                    accountAction = expectedOwner to card.id
-                    if (uncertain) {
-                        if (accountModel.ownerKey == expectedOwner) accountModel.resolveFavorite(card.id)
-                    } else accountModel.setFavorite(card, false, expectedOwner)
-                }, enabled = connected && account.favoriteBusyIds.isEmpty(),
-                    modifier = Modifier.testTag("account_remove_favorite_confirm")) {
-                    Text(if (uncertain) "核对账号收藏" else "取消账号收藏")
-                }
-            },
-            dismissButton = { TextButton(onClick = { removeId = null }) { Text("返回") } },
-        )
-    }
 }
 
 @Composable
@@ -551,13 +516,6 @@ private fun CinemaPosterTile(
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
-        if (managing && favorite != null) {
-            Text(when {
-                favorite.onDevice && favorite.inAccount -> "本机和账号收藏"
-                favorite.inAccount -> "账号收藏"
-                else -> "本机收藏"
-            }, color = Muted, fontSize = 11.sp)
-        }
     }
 }
 
@@ -654,7 +612,7 @@ internal fun LocalLibraryList(
                                 if (history) "从本设备移除《${entry.card.title}》的观看记录" else "取消收藏${entry.card.title}",
                                 Modifier.align(Alignment.TopEnd).testTag("${itemPrefix}_remove_$index"),
                             ) {
-                                if (history) model.removeHistory(entry.card.id) else model.toggleFavorite(entry.card)
+                                if (history) model.removeHistory(entry.card.id) else model.removeFavorite(entry.card)
                             }
                         },
                     )
@@ -670,8 +628,8 @@ internal fun LocalClearDialog(history: Boolean, model: HongguoViewModel, onDismi
     val kind = if (history) "history" else "favorites"
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (history) "清空观看历史？" else "清空本机收藏？") },
-        text = { Text(if (history) "从本设备移除当前列表中的全部观看记录，账号云端记录仍会保留。" else "将移除这台设备上的全部收藏。") },
+        title = { Text(if (history) "清空观看历史？" else "清空全部收藏？") },
+        text = { Text(if (history) "从本设备移除当前列表中的全部观看记录，账号云端记录仍会保留。" else "将移除当前列表中的全部收藏。") },
         confirmButton = {
             TextButton(
                 onClick = {

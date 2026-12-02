@@ -546,7 +546,7 @@ class AccountRepository internal constructor(
                 if (!current(g)) return@launch
                 if (!cacheChange(g) { it.copy(favorites = normalizeFavorites(before, it.favorites, card)) }) return@launch
                 if (before.any { it.card.id == card.id } == add) {
-                    state { it.copy(message = if (add) "云端已收藏" else "云端已取消收藏") }; return@launch
+                    state { it.copy(message = if (add) "已收藏" else "已取消收藏") }; return@launch
                 }
                 // Persist uncertainty before dispatch. Process death/cancel must not replay this write.
                 if (!cacheChange(g) { it.copy(favoriteAttempts = it.favoriteAttempts + (card.id to FavoriteAttempt(add, now()))) }) return@launch
@@ -557,7 +557,7 @@ class AccountRepository internal constructor(
                 if (!current(g)) return@launch
                 if (after.any { it.card.id == card.id } == add) {
                     cacheChange(g) { it.copy(favorites = normalizeFavorites(after, it.favorites, card), favoriteAttempts = it.favoriteAttempts - card.id) }
-                    state { it.copy(message = if (add) "已确认云端收藏成功" else "已确认云端取消收藏") }
+                    state { it.copy(message = if (add) "已收藏" else "已取消收藏") }
                 } else {
                     cacheChange(g) { it.copy(favorites = normalizeFavorites(after, it.favorites, card)) }
                     state { it.copy(message = "云端未确认本次收藏变化，请核对后再决定；不会自动重试") }

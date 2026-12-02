@@ -226,7 +226,6 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
     var showEpisodes by rememberSaveable(detail.id) { mutableStateOf(false) }
     var showSpeed by rememberSaveable(detail.id) { mutableStateOf(false) }
     var showQuality by rememberSaveable(detail.id) { mutableStateOf(false) }
-    var showFavorites by rememberSaveable(detail.id) { mutableStateOf(false) }
     // Full screen: the drama's details beside the title instead of leaving the player for its page.
     var showInfo by rememberSaveable(detail.id) { mutableStateOf(false) }
     var showDanmaku by rememberSaveable(detail.id) { mutableStateOf(false) }
@@ -275,7 +274,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
     val selectedPageSettled = animatingSync == null && (state.lastTransitionAutomatic || pager.settledPage == selected)
     val activeVideo = state.video?.takeIf { selectedPageSettled && it.episodeId == selectedEpisodeId }
     // A temporary drag disables the owner without discarding this request's pause/resume intent.
-    val sheetOpen = showEpisodes || showSpeed || showQuality || showFavorites || showInfo || showDanmaku
+    val sheetOpen = showEpisodes || showSpeed || showQuality || showInfo || showDanmaku
     val temporaryDoubleSpeed = doubleSpeedHeld && activeVideo != null && !sheetOpen
     val holdSpeed = maxOf(2f, state.playbackSpeed)
     val playback = rememberVideoPlayback(
@@ -417,12 +416,12 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
     val visibleIndex = (if (state.lastTransitionAutomatic && !pager.isScrollInProgress) selected else pager.currentPage)
         .coerceIn(detail.episodes.indices)
     val visibleEpisode = detail.episodes[visibleIndex]
-    val favorite = state.favorites.any { it.card.id == detail.id }
+    val favorite = state.chaseFavorites.any { it.entry.card.id == detail.id }
     val cloudState = accountModel?.state?.collectAsStateWithLifecycle()?.value
-    val cloudFavorite = cloudState?.let { account ->
+    val favoriteBusy = cloudState?.favoriteBusyIds?.contains(detail.id) == true
+    val anyFavorite = favorite || (cloudState?.let { account ->
         account.sessionStatus == AccountSessionStatus.LOGGED_IN && account.favorites.any { it.card.id == detail.id }
-    } == true
-    val anyFavorite = favorite || cloudFavorite
+    } == true)
     val card = state.selectedCard ?: DramaCard(detail.id, detail.title, detail.cover, detail.episodes.size, detail.summary)
     // Both option lists open directly above the corresponding button.
     var playerOrigin by remember { mutableStateOf(Offset.Zero) }
@@ -592,7 +591,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                 onTitle = if (landscape) ({ showInfo = true }) else null,
                 // Full screen has no title row above the seek bar, so 收藏 moves up here, as on iOS.
                 favorite = anyFavorite,
-                onFavorites = if (landscape) ({ showFavorites = true }) else null,
+                onFavorites = if (landscape) ({ if (!favoriteBusy) model.toggleFavorite(card) }) else null,
                 onPictureInPicture = if (pip.supported && activeVideo != null) {
                     { if (!pip.enter()) Toast.makeText(context, "系统未允许小窗播放，可在系统设置中为本应用开启画中画", Toast.LENGTH_LONG).show() }
                 } else null)
@@ -633,8 +632,8 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     qualityButton()
-                    TextButton(onClick = { showFavorites = true }, modifier = Modifier.testTag("player_favorite_options")
-                        .semantics { contentDescription = "收藏选项" }) {
+                    TextButton(onClick = { model.toggleFavorite(card) }, enabled = !favoriteBusy, modifier = Modifier.testTag("player_favorite_options")
+                        .semantics { contentDescription = if (anyFavorite) "取消收藏" else "收藏" }) {
                         Icon(if (anyFavorite) AppIcons.StarFilled else AppIcons.Star, null,
                             tint = if (anyFavorite) Orange else Color.White, modifier = Modifier.size(24.dp))
                         Spacer(Modifier.width(5.dp))
@@ -737,12 +736,6 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                 model.playEpisode(index)
             }
         }
-        PlayerSidePanel(visible = landscape && showFavorites, onDismiss = { showFavorites = false }, tag = "player_favorite_panel") {
-            FavoriteOptions(detail, card, favorite, model, accountModel, onSignIn = {
-                showFavorites = false
-                model.selectTab(AppTab.ACCOUNT)
-            })
-        }
         PlayerSidePanel(visible = landscape && showInfo, onDismiss = { showInfo = false }, tag = "player_info_panel", fromStart = true) {
             DramaInfo(detail, selected, Modifier.weight(1f), onEpisodes = { showInfo = false; showEpisodes = true })
         }
@@ -765,18 +758,6 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
     }
 
     // Portrait keeps bottom sheets; full screen uses the side panels above.
-    if (showFavorites && !landscape) {
-        ModalBottomSheet(onDismissRequest = { showFavorites = false }, containerColor = PlayerPanelColor, contentColor = Color.White) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 23.dp).navigationBarsPadding()) {
-                FavoriteOptions(detail, card, favorite, model, accountModel, onSignIn = {
-                    showFavorites = false
-                    model.selectTab(AppTab.ACCOUNT)
-                })
-                Spacer(Modifier.height(22.dp))
-            }
-        }
-    }
-
     if (showEpisodes && !landscape) {
         ModalBottomSheet(onDismissRequest = { showEpisodes = false }, containerColor = PlayerPanelColor, contentColor = Color.White) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).navigationBarsPadding()) {
@@ -822,40 +803,6 @@ private fun DramaInfo(detail: DramaDetail, selected: Int, modifier: Modifier = M
     TextButton(onClick = onEpisodes, modifier = Modifier.fillMaxWidth().padding(top = 8.dp).testTag("player_info_episodes")) {
         Text("选集 · 全 ${detail.episodes.size} 集", color = Color.White, fontSize = 14.sp)
         Icon(AppIcons.ChevronRight, null, tint = Color.White.copy(alpha = .8f), modifier = Modifier.size(20.dp))
-    }
-}
-
-/** 收藏这部剧: the local list and, when signed in, the account's. Shared by the portrait sheet and full-screen panel. */
-@Composable
-private fun FavoriteOptions(detail: DramaDetail, card: DramaCard, favorite: Boolean, model: HongguoViewModel,
-                            accountModel: AccountViewModel?, onSignIn: () -> Unit) {
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-        Text("收藏这部剧", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-        Text(detail.title, color = Color.White.copy(alpha = .62f), fontSize = 13.sp,
-            maxLines = 2, overflow = TextOverflow.Ellipsis)
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(13.dp)) {
-            Icon(AppIcons.Bookmark, null, tint = Color.White.copy(alpha = .85f), modifier = Modifier.size(24.dp))
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                Text("本机收藏", fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                Text("保存在当前设备", color = Color.White.copy(alpha = .6f), fontSize = 12.sp)
-            }
-            TextButton(onClick = { model.toggleFavorite(card) }, modifier = Modifier.testTag("favorite_toggle")
-                .semantics { contentDescription = if (favorite) "取消本机收藏" else "加入本机收藏" }) {
-                Text(if (favorite) "已收藏" else "加入收藏", color = if (favorite) Color(0xFFFFA184) else Color.White, fontSize = 13.sp)
-            }
-        }
-        if (accountModel != null) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(13.dp)) {
-                Icon(AppIcons.Cloud, null, tint = Color.White.copy(alpha = .85f), modifier = Modifier.size(24.dp))
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Text("红果账号收藏", fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                    Text("与手机端账号同步", color = Color.White.copy(alpha = .6f), fontSize = 12.sp)
-                }
-                AccountFavoriteAction(card, accountModel, dark = true, compact = true, onSignIn = onSignIn)
-            }
-        }
     }
 }
 
@@ -939,7 +886,7 @@ internal fun PlayerTopBar(
                 Icon(AppIcons.PictureInPicture, null, tint = Color.White, modifier = Modifier.size(23.dp))
             }
             if (onFavorites != null) IconButton(onClick = onFavorites,
-                modifier = Modifier.testTag("player_favorite_options").semantics { contentDescription = "收藏选项" }) {
+                modifier = Modifier.testTag("player_favorite_options").semantics { contentDescription = if (favorite) "取消收藏" else "收藏" }) {
                 Icon(if (favorite) AppIcons.StarFilled else AppIcons.Star, null,
                     tint = if (favorite) Orange else Color.White, modifier = Modifier.size(24.dp))
             }

@@ -37,10 +37,9 @@ class MyPageFlowTest {
             compose.onNodeWithTag("nav_history").assertDoesNotExist()
             compose.onNodeWithTag("nav_mine").performClick()
             compose.onNodeWithTag("my_screen").assertExists()
-            compose.onNodeWithText("收藏").assertDoesNotExist()
             compose.onNodeWithText("看过").assertDoesNotExist()
-            compose.onNodeWithTag("my_favorites").assertTextContains("本机收藏")
-                .assertTextContains("${model.state.value.favorites.size} 部").performScrollTo().performClick()
+            compose.onNodeWithTag("my_favorites").assertTextContains("我的收藏")
+                .assertTextContains("${model.state.value.chaseFavorites.size} 部").performScrollTo().performClick()
             assertEquals(AppTab.LOCAL_FAVORITES, model.state.value.tab)
             pressBack()
             compose.waitUntil(5_000) { model.state.value.tab == AppTab.MINE }

@@ -62,7 +62,7 @@ private fun Heading(title: String) {
 private fun accountLabel(stage: AccountSessionStatus) = when (stage) {
     AccountSessionStatus.LOGGED_IN -> "已登录红果账号"
     AccountSessionStatus.RESTORING -> "正在验证已保存的账号"
-    AccountSessionStatus.WEBSITE_ONLY -> "官网已登录，云片单待连接"
+    AccountSessionStatus.WEBSITE_ONLY -> "官网已登录，手机云账号待连接"
     AccountSessionStatus.NEEDS_VERIFICATION -> "账号需要重新验证"
     AccountSessionStatus.SIGNED_OUT -> "尚未登录红果账号"
 }
@@ -81,23 +81,16 @@ private fun MyPage(
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(23.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Heading("我的")
         Text(if (signed) user.profile?.nickname.orEmpty().ifBlank { "红果用户" } else accountLabel(user.sessionStatus), color = Color.White, fontSize = 20.sp)
-        if (!signed) Text("登录后可查看账号收藏、观看历史和预约。", color = libraryMuted)
+        if (!signed) Text("登录后可同步收藏、观看历史和预约。", color = libraryMuted)
         Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
             TvButton(if (signed) "账号管理" else "登录红果账号", { model.selectTab(AppTab.ACCOUNT) }, Modifier.testTag("tv_my_login"), selected = true)
             TvButton("播放设置", { model.selectTab(AppTab.SETTINGS) }, Modifier.testTag("tv_my_settings"))
         }
-        if (signed) {
-            Text("红果账号", color = Color.White, fontWeight = FontWeight.SemiBold)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for ((section, label) in listOf(AccountSection.FAVORITES to "账号收藏", AccountSection.RESERVATIONS to "账号预约")) {
-                    TvButton(label, { account.selectSection(section); model.selectLibrarySource(true); model.selectTab(AppTab.FAVORITES) })
-                }
-            }
-        }
-        Text("我的片单", color = Color.White, fontWeight = FontWeight.SemiBold)
+        Text("我的记录", color = Color.White, fontWeight = FontWeight.SemiBold)
         Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+            TvButton("我的收藏", { model.selectTab(AppTab.LOCAL_FAVORITES) })
             TvButton("观看历史", model::openPlayHistory)
-            TvButton("本机收藏", { model.selectTab(AppTab.LOCAL_FAVORITES) })
+            if (signed) TvButton("我的预约", { account.selectSection(AccountSection.RESERVATIONS); model.selectTab(AppTab.ACCOUNT) })
         }
         Text("应用与更新", color = Color.White, fontWeight = FontWeight.SemiBold)
         Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
@@ -192,37 +185,28 @@ private fun TvPlaybackSettings(
 private fun ShelfPage(state: HongguoUiState, model: HongguoViewModel, account: AccountViewModel) {
     val personal = state.tab == AppTab.LOCAL_FAVORITES || state.tab == AppTab.PLAY_HISTORY
     val history = state.tab == AppTab.HISTORY || state.tab == AppTab.PLAY_HISTORY
-    val cloud = !personal && !history && state.libraryCloud
-    val user by account.state.collectAsStateWithLifecycle()
-    var managing by rememberSaveable(state.tab, cloud) { mutableStateOf(false) }
-    var clear by rememberSaveable(state.tab, cloud) { mutableStateOf(false) }
-    val entries = if (history) state.history else state.favorites
+    var managing by rememberSaveable(state.tab, state.historyOwnerId) { mutableStateOf(false) }
+    var clear by rememberSaveable(state.tab, state.historyOwnerId) { mutableStateOf(false) }
+    val entries = if (history) state.history else state.chaseFavorites.map { it.entry }
+    val canClear = history || state.historyOwnerId == null
     LaunchedEffect(entries.isEmpty()) { if (entries.isEmpty()) managing = false }
     BackHandler(managing && !clear) { managing = false }
     Column(Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Box(Modifier.weight(1f)) { Heading(if (personal) (if (history) "观看历史" else "本机收藏") else "我的片单") }
+            Box(Modifier.weight(1f)) { Heading(if (history) "观看历史" else "我的收藏") }
             if (personal) TvButton("返回", model::closeMyLibrary)
             if (!personal) {
-                TvButton("本机收藏", { model.selectLibrarySource(false); model.selectTab(AppTab.FAVORITES) }, selected = !cloud && !history)
-                TvButton("红果账号", { model.selectLibrarySource(true); model.selectTab(AppTab.FAVORITES) }, selected = cloud)
+                TvButton("收藏", { model.selectTab(AppTab.FAVORITES) }, selected = !history)
                 TvButton("观看历史", { model.selectTab(AppTab.HISTORY) }, selected = history)
             }
-        }
-        if (cloud) {
-            if (user.sessionStatus != AccountSessionStatus.LOGGED_IN) {
-                Text(accountLabel(user.sessionStatus), color = Color.White, fontSize = 18.sp)
-                TvButton("登录红果账号", { model.selectTab(AppTab.ACCOUNT) })
-            } else CloudLibraryContent(account, model::openLibrary) { model.selectTab(AppTab.ACCOUNT) }
-            return@Column
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (entries.isNotEmpty() && state.libraryError == null) {
                 TvButton(if (managing) "完成" else "管理", { managing = !managing })
-                if (managing) TvButton("清空", { clear = true })
+                if (managing && canClear) TvButton("清空", { clear = true })
             }
         }
-        val error = state.libraryError
+        val error = state.libraryError ?: if (history) state.historyError else state.chaseFavoritesError
         if (error != null) { Text(error, color = libraryMuted); TvButton("重试", model::reloadLibrary) }
         if (error == null && entries.isEmpty()) {
             Text(if (history) "开始播放后，这里会记住集数和进度。" else "收藏的剧集会出现在这里。", color = libraryMuted)
@@ -233,7 +217,7 @@ private fun ShelfPage(state: HongguoUiState, model: HongguoViewModel, account: A
                     Cover(entry.card.cover, entry.card.title, Modifier.fillMaxWidth().height(105.dp))
                     TvButton(if (managing) "移除 · ${entry.card.title}" else entry.card.title, {
                         if (!managing) model.openLibrary(entry)
-                        else if (history) model.removeHistory(entry.card.id) else model.toggleFavorite(entry.card)
+                        else if (history) model.removeHistory(entry.card.id) else model.removeFavorite(entry.card)
                     }, Modifier.fillMaxWidth())
                     val progress = entry.completedCaption ?: if (entry.episodeIndex > 0)
                         "第 ${entry.episodeIndex} 集 · ${libraryPositionLabel(entry.positionMs)}" else "全 ${entry.card.episodeCount} 集"
@@ -244,9 +228,9 @@ private fun ShelfPage(state: HongguoUiState, model: HongguoViewModel, account: A
     }
     if (clear) {
         val cancel = remember { FocusRequester() }
-        val kind = if (history) "观看历史" else "本机收藏"
+        val kind = if (history) "观看历史" else "收藏"
         AlertDialog(onDismissRequest = { clear = false }, title = { Text("清空$kind？") },
-            text = { Text("将移除这台电视上的 ${entries.size} 条记录。") },
+            text = { Text("将移除当前列表中的 ${entries.size} 条记录。") },
             confirmButton = { TvButton("确认清空", {
                 clear = false; managing = false
                 if (history) model.clearHistory() else model.clearFavorites()

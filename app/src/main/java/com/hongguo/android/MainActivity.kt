@@ -236,6 +236,7 @@ class MainActivity : ComponentActivity() {
                                 AppTab.ACCOUNT -> AccountScreen(accountModel, onBack = model::closeAccount, accountPageVisit = state.accountPageVisit,
                                     onOpenHistory = model::openPlayHistory,
                                     onOpenLibrary = model::openLibrary,
+                                    onRemoveFavorite = model::removeFavorite,
                                     onAccountSettings = { model.selectTab(AppTab.ACCOUNT_SETTINGS) },
                                     latestHistory = state.history.firstOrNull(),
                                     historyCount = state.history.size)
@@ -249,7 +250,9 @@ class MainActivity : ComponentActivity() {
                                 AppTab.THEME_STYLE -> ThemeStyleScreen(tabState, model, model::closeThemeStyle)
                                 AppTab.PLAYBACK_SETTINGS -> PlaybackSettingsScreen(tabState, model, model::closePlaybackSettings)
                                 AppTab.ACCOUNT_SETTINGS -> AccountSettingsScreen(accountModel,
-                                    historyCount = state.history.size, onOpenHistory = model::openPlayHistory,
+                                    historyCount = state.history.size,
+                                    favoriteCount = state.chaseFavorites.size,
+                                    onOpenHistory = model::openPlayHistory,
                                     onOpenAccount = { model.selectTab(AppTab.ACCOUNT) },
                                     onBack = model::closeAccountSettings)
                                 AppTab.STORAGE_SETTINGS -> StorageSettingsScreen(updateState, updateModel, model::closeStorageSettings)

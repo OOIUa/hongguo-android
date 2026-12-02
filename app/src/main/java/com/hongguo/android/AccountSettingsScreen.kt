@@ -73,6 +73,7 @@ internal fun formatAccountSyncTime(epochMs: Long): String {
 internal fun AccountSettingsScreen(
     accountModel: AccountViewModel,
     historyCount: Int,
+    favoriteCount: Int = -1,
     onOpenHistory: () -> Unit,
     onOpenAccount: () -> Unit,
     onBack: () -> Unit,
@@ -175,6 +176,7 @@ internal fun AccountSettingsScreen(
         AccountSettingsIdentityCard(
             state = state,
             historyCount = historyCount,
+            favoriteCount = if (favoriteCount >= 0) favoriteCount else state.favorites.size,
             onOpenHistory = onOpenHistory,
             signedIn = signedIn,
             onOpenAccount = onOpenAccount,
@@ -448,7 +450,7 @@ internal fun AccountSettingsScreen(
                                 fontWeight = FontWeight.SemiBold,
                             )
                             Text(
-                                text = "退出后停止账号同步，本机收藏与观看记录保留",
+                                text = "退出后停止账号同步，未登录时的记录会继续保留",
                                 color = Muted,
                                 fontSize = 12.sp,
                                 maxLines = 1,
@@ -483,7 +485,7 @@ internal fun AccountSettingsScreen(
                     tint = StatusOk,
                 )
                 Text(
-                    text = "观看历史会合并本机记录和当前账号记录。开启同步后，只上传此后的观看进度。账号凭据加密保存在本机。",
+                    text = "收藏与观看历史会在登录后自动合并展示。开启同步后，只上传此后的观看进度。账号凭据加密保存在本机。",
                     color = Muted,
                     fontSize = 12.sp,
                     lineHeight = 19.sp,
@@ -517,6 +519,7 @@ internal fun AccountSettingsScreen(
 private fun AccountSettingsIdentityCard(
     state: AccountState,
     historyCount: Int,
+    favoriteCount: Int,
     onOpenHistory: () -> Unit,
     signedIn: Boolean,
     onOpenAccount: () -> Unit,
@@ -539,7 +542,7 @@ private fun AccountSettingsIdentityCard(
         AccountSessionStatus.WEBSITE_ONLY -> "官网已登录，手机云账号待连接"
         AccountSessionStatus.NEEDS_VERIFICATION -> "登录态需要重新验证后继续同步"
         AccountSessionStatus.RESTORING -> "正在读取本机加密登录态…"
-        AccountSessionStatus.SIGNED_OUT -> "登录后可查看账号收藏并开启进度同步"
+        AccountSessionStatus.SIGNED_OUT -> "登录后可同步收藏并开启进度同步"
     }
     val dotColor = when (status) {
         AccountSessionStatus.LOGGED_IN -> StatusOk
@@ -642,8 +645,8 @@ private fun AccountSettingsIdentityCard(
                         onClick = onOpenHistory,
                     )
                     AccountQuickStat(
-                        value = state.favorites.size.toString(),
-                        label = "云收藏",
+                        value = favoriteCount.toString(),
+                        label = "收藏",
                         valueColor = AccentInk,
                         modifier = Modifier.weight(1f),
                         onClick = { onOpenSection(AccountSection.FAVORITES) },

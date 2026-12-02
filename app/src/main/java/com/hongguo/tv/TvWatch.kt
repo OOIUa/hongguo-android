@@ -82,7 +82,8 @@ private fun WatchDetail(state: HongguoUiState, model: HongguoViewModel, account:
                     TvButton("选集", { chooser = true }, Modifier.testTag("tv_detail_episodes"))
                 }
             } else if (!state.loadingDetail && state.detailError == null) Text("暂时没有可播放的集数", color = secondaryText)
-            FavoritePair(card, state.favorites.any { it.card.id == card.id }, { model.toggleFavorite(card) }, account) { model.selectTab(AppTab.ACCOUNT) }
+            val favorited = state.chaseFavorites.any { it.entry.card.id == card.id }
+            TvButton(if (favorited) "已收藏" else "收藏", { model.toggleFavorite(card) }, selected = favorited)
             detail?.cast?.takeIf { it.isNotEmpty() }?.let { cast ->
                 Text("演员", color = Color.White, fontWeight = FontWeight.SemiBold)
                 Text(cast.joinToString("　") { if (it.role.isBlank()) it.name else "${it.name} 饰 ${it.role}" }, color = secondaryText, fontSize = 14.sp, lineHeight = 22.sp)
@@ -247,7 +248,8 @@ private fun WatchPlayer(state: HongguoUiState, model: HongguoViewModel, account:
                     TvButton("选集", { openPanel("选集") }, focusedAction("选集"))
                     TvButton(qualityLabel(state.playbackQuality), { openPanel("画质") }, focusedAction("画质"))
                     TvButton(speedLabel(state.playbackSpeed), { openPanel("倍速") }, focusedAction("倍速"))
-                    TvButton("收藏", { openPanel("收藏") }, focusedAction("收藏"))
+                    val favorited = state.selectedCard?.let { card -> state.chaseFavorites.any { it.entry.card.id == card.id } } == true
+                    TvButton(if (favorited) "已收藏" else "收藏", { state.selectedCard?.let(model::toggleFavorite) }, focusedAction("收藏"), selected = favorited)
                     TvButton("弹幕", { openPanel("弹幕") }, focusedAction("弹幕"))
                 }
             }
@@ -285,9 +287,6 @@ private fun WatchPlayer(state: HongguoUiState, model: HongguoViewModel, account:
             }
             LaunchedEffect(Unit) { panelFocus.requestFocus() }
         }
-        "收藏" -> WatchDialog(panel, { panel = "" }) { state.selectedCard?.let { card ->
-            FavoritePair(card, state.favorites.any { it.card.id == card.id }, { model.toggleFavorite(card) }, account) { model.selectTab(AppTab.ACCOUNT) }
-        } }
         "弹幕" -> WatchDialog("弹幕设置", { panel = "" }) { DanmakuSettingsPanel(state.danmaku, model::setDanmaku) }
     }
 }

@@ -94,6 +94,7 @@ internal fun AccountScreen(
     onBack: () -> Unit,
     onOpenLibrary: (LibraryEntry) -> Unit,
     onOpenHistory: () -> Unit,
+    onRemoveFavorite: ((DramaCard) -> Unit)? = null,
     onAccountSettings: () -> Unit = {},
     accountPageVisit: Long = 0,
     latestHistory: LibraryEntry? = null,
@@ -392,7 +393,7 @@ internal fun AccountScreen(
                                 text = if (sessionStatus == AccountSessionStatus.NEEDS_VERIFICATION) {
                                     "恢复网络后可重新验证；也可以退出已保存的账号后重新登录。"
                                 } else {
-                                    "本机登录资料未能读取。清除已保存的登录态后可重新登录，本机收藏和观看记录继续保留。"
+                                    "本机登录资料未能读取。清除已保存的登录态后可重新登录，未登录时的记录会继续保留。"
                                 },
                                 color = Muted,
                                 fontSize = 12.sp,
@@ -492,7 +493,11 @@ internal fun AccountScreen(
             if (accountModel.sessionKey == sessionKey && accountModel.state.value.sessionStatus == sessionStatus) accountModel.logout()
         },
         removeTarget, { removeTarget = null },
-        { entry -> removeTarget = null; accountModel.setFavorite(entry.card, false, ownerKey) },
+        { entry ->
+            removeTarget = null
+            if (onRemoveFavorite != null) onRemoveFavorite(entry.card)
+            else accountModel.setFavorite(entry.card, false, ownerKey)
+        },
         accountLabel = if (state.sessionStatus == AccountSessionStatus.WEBSITE_ONLY)
             state.websiteProfile?.nickname?.let { "官网账号「$it」的本机登录会话" } ?: "本机保存的官网登录会话"
         else state.profile?.let { "${it.nickname.ifBlank { "红果用户" }}（账号 ${it.id}）" },
@@ -561,7 +566,7 @@ private fun AccountCinemaTopBar(
                         .background(buttonBg)
                         .border(1.dp, buttonBorder, CircleShape)
                         .clickable(enabled = !busy, role = Role.Button, onClick = onRefresh)
-                        .semantics { contentDescription = "刷新账号片单" }
+                        .semantics { contentDescription = "刷新账号数据" }
                         .testTag("account_refresh"),
                     contentAlignment = Alignment.Center,
                 ) {

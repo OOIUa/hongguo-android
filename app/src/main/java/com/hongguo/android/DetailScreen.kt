@@ -72,6 +72,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.hongguo.account.AccountViewModel
@@ -120,7 +121,7 @@ private fun CinemaDetailContent(
     val coverUrl = detail?.cover?.takeIf { it.isNotBlank() } ?: card.cover
     val title = detail?.title?.takeIf { it.isNotBlank() } ?: card.title
     val totalEpisodes = detail?.episodes?.size ?: card.episodeCount
-    val favorite = state.favorites.any { it.card.id == card.id }
+    val favorite = state.chaseFavorites.any { it.entry.card.id == card.id }
 
     var range by rememberSaveable(card.id) { mutableIntStateOf(-1) }
     var reverseOrder by rememberSaveable(card.id) { mutableStateOf(false) }
@@ -495,33 +496,51 @@ private fun DetailActions(
             )
         }
 
-        // Compact Local Favorite Square Button
+        val accountState by accountModel.state.collectAsStateWithLifecycle()
+        val busy = card.id in accountState.favoriteBusyIds
+        val uncertain = card.id in accountState.favoriteUncertainIds
+        val favoriteLabel = when {
+            busy -> "正在同步收藏"
+            uncertain -> "核对收藏状态"
+            favorite -> "取消收藏"
+            else -> "加入收藏"
+        }
+        // Single Unified Favorite Button
         Surface(
             onClick = { model.toggleFavorite(card) },
+            enabled = !busy,
             shape = RoundedCornerShape(14.dp),
             color = if (favorite) SoftOrange else CardSurface,
             border = BorderStroke(1.dp, if (favorite) AccentBorder else Line),
             modifier = Modifier
-                .size(48.dp)
+                .heightIn(min = 48.dp)
                 .testTag("favorite_toggle")
-                .semantics { contentDescription = if (favorite) "取消本机收藏" else "加入本机收藏" },
+                .semantics { contentDescription = favoriteLabel },
         ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = if (favorite) AppIcons.StarFilled else AppIcons.Star,
-                    contentDescription = null,
-                    modifier = Modifier.size(22.dp),
-                    tint = if (favorite) AccentInk else Ink,
+            Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                if (busy) {
+                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = AccentInk)
+                } else {
+                    Icon(
+                        imageVector = if (favorite) AppIcons.StarFilled else AppIcons.Star,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp),
+                        tint = if (favorite) AccentInk else Ink,
+                    )
+                }
+                Text(
+                    text = if (uncertain) "核对" else if (favorite) "已收藏" else "收藏",
+                    color = if (favorite) AccentInk else Ink,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
                 )
             }
         }
-
-        // Compact Cloud Favorite Square Button
-        AccountFavoriteIconButton(
-            card = card,
-            model = accountModel,
-            onSignIn = { model.selectTab(AppTab.ACCOUNT) },
-        )
     }
 }
 

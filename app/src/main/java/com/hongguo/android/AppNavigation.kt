@@ -168,8 +168,8 @@ internal fun AppNavigation(selected: AppTab, onSelect: (AppTab) -> Unit, modifie
 internal fun navTabs(style: AppThemeStyle): List<AppNavTab> = when (style) {
     AppThemeStyle.IMMERSIVE -> listOf(
         AppNavTab(AppTab.HOME, "首页", AppIcons.Home, AppIcons.HomeFilled),
-        AppNavTab(AppTab.CATEGORY, "剧场", AppIcons.LiveTv, AppIcons.LiveTvFilled),
-        AppNavTab(AppTab.FAVORITES, "追剧", AppIcons.Star, AppIcons.StarFilled),
+        AppNavTab(AppTab.CATEGORY, "发现", AppIcons.Explore, AppIcons.ExploreFilled),
+        AppNavTab(AppTab.FAVORITES, "片单", AppIcons.VideoLibrary, AppIcons.VideoLibraryFilled),
         AppNavTab(AppTab.MINE, "我的", AppIcons.Person, AppIcons.PersonFilled))
     AppThemeStyle.CARDS -> listOf(
         AppNavTab(AppTab.HOME, "首页", AppIcons.Home, AppIcons.HomeFilled),

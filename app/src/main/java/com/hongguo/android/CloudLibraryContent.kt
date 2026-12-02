@@ -214,7 +214,7 @@ internal fun LazyListScope.cloudLibraryItems(
                     ) { Text("刷新", fontSize = 13.sp) }
                 } else if (showTitle) {
                     Text(
-                        text = "账号片单",
+                        text = "我的记录",
                         color = Muted,
                         fontSize = 12.sp,
                         modifier = Modifier.padding(bottom = 11.dp),

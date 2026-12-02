@@ -562,7 +562,39 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
 
     fun toggleFavorite(card: DramaCard) {
         val detail = state.value.detail?.takeIf { it.id == card.id }
-        library.toggleFavorite(if (detail == null) card else cardFor(detail))
+        val target = if (detail == null) card else cardFor(detail)
+        val acc = accounts.state.value
+        val owner = accounts.ownerKey
+        val signedIn = acc.sessionStatus == AccountSessionStatus.LOGGED_IN && acc.profile != null && owner != null
+        if (signedIn && target.id in acc.favoriteUncertainIds) {
+            accounts.resolveFavorite(target.id)
+            return
+        }
+        val onDevice = state.value.favorites.any { it.card.id == target.id }
+        val inAccount = state.value.historyOwnerId != null &&
+            (acc.favorites.any { it.card.id == target.id } || target.id in acc.favoriteUncertainIds)
+        if (onDevice || inAccount) {
+            removeFavorite(target)
+        } else if (signedIn) {
+            accounts.setFavorite(target, add = true, expectedOwner = owner)
+        } else {
+            library.toggleFavorite(target)
+        }
+    }
+
+    /** Removes a favorite from both device and signed-in account so no ghost copy remains. */
+    fun removeFavorite(card: DramaCard) {
+        val acc = accounts.state.value
+        val owner = accounts.ownerKey
+        val signedIn = acc.sessionStatus == AccountSessionStatus.LOGGED_IN && acc.profile != null && owner != null
+        val onDevice = state.value.favorites.any { it.card.id == card.id }
+        val inAccount = state.value.historyOwnerId != null &&
+            (acc.favorites.any { it.card.id == card.id } || card.id in acc.favoriteUncertainIds)
+        if (onDevice) library.removeFavorite(card.id)
+        if (inAccount && signedIn) {
+            if (card.id in acc.favoriteUncertainIds) accounts.resolveFavorite(card.id)
+            else accounts.setFavorite(card, add = false, expectedOwner = owner)
+        }
     }
     fun removeHistory(id: String) {
         val view = state.value
@@ -576,6 +608,7 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
         account.profile?.id?.let { library.forHistoryOwner(it).reload() }
         if (account.profile != null && !account.busy) accounts.refresh()
     }
+    /** Unified favorite toggle: guest writes locally; signed-in writes to cloud; removal clears both local and cloud. */
     fun clearFavorites() = library.clearFavorites()
     fun removeLocalFavorite(id: String) = library.removeFavorite(id)
     fun clearHistory() {

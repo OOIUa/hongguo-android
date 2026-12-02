@@ -44,8 +44,8 @@ internal fun AccountConfirmationDialogs(
             icon = { Icon(if (localReset) AppIcons.Delete else AppIcons.Person, null, tint = AccentInk) },
             title = { Text(if (localReset) "清除本机保存的登录态？" else "退出红果账号？") },
             text = {
-                Text(if (localReset) "将清除这台设备保存的红果登录信息，之后需要重新登录。本机收藏和观看记录保留。"
-                    else "将退出${accountLabel ?: "本机保存的红果账号"}并停止账号同步。本机收藏和观看记录保留。", fontSize = 14.sp)
+                Text(if (localReset) "将清除这台设备保存的红果登录信息，之后需要重新登录。未登录时的记录保留。"
+                    else "将退出${accountLabel ?: "本机保存的红果账号"}并停止账号同步，未登录时的记录保留。", fontSize = 14.sp)
             },
             confirmButton = {
                 TextButton(onClick = onLogout, modifier = Modifier.testTag("account_logout_confirm")) {
@@ -59,8 +59,8 @@ internal fun AccountConfirmationDialogs(
         AlertDialog(
             onDismissRequest = onDismissRemove,
             icon = { Icon(AppIcons.Delete, null, tint = AccentInk) },
-            title = { Text("取消账号收藏？") },
-            text = { Text("将从当前红果账号移除《${entry.card.title}》。本机收藏保留。", fontSize = 14.sp) },
+            title = { Text("取消收藏？") },
+            text = { Text("将取消收藏《${entry.card.title}》。", fontSize = 14.sp) },
             confirmButton = {
                 TextButton(onClick = { onRemove(entry) }, modifier = Modifier.testTag("account_remove_favorite_confirm")) {
                     Text("取消收藏")

@@ -107,7 +107,7 @@ class ChaseFavoritesUiTest {
                 chaseFavorites = LibraryCodec.mergedFavorites(local, cloud))
             HongguoTheme(applyToWindow = false) { CinemaChaseScreen(state, model, account) }
         }
-        compose.onNodeWithText("全部在追（3）").assertExists()
+        compose.onNodeWithText("全部收藏（3）").assertExists()
         compose.onAllNodesWithText("两边收藏").assertCountEquals(1)
         compose.onNodeWithText("本机独有").assertExists()
         compose.onNodeWithText("账号独有").assertExists()
@@ -115,23 +115,22 @@ class ChaseFavoritesUiTest {
 
         compose.onNodeWithTag("favorite_item_1").assertTextContains("两边收藏")
         compose.onNodeWithTag("library_manage").performClick()
-        compose.onNodeWithTag("favorite_remove_1").performClick()
-        compose.onNodeWithTag("chase_remove_local").assertExists()
-        compose.onNodeWithTag("account_remove_favorite_confirm").assertExists()
-        compose.onNodeWithText("返回").performClick()
-        compose.onNodeWithTag("chase_remove_local").assertDoesNotExist()
-        compose.onNodeWithTag("clear_favorites").performClick()
-        compose.onNodeWithText("清空本机收藏？").assertExists()
-        compose.onNodeWithText("取消").performClick()
-        compose.onNodeWithText("全部在追（3）").assertExists()
+        // Signed-in unified view hides source split labels and bulk clear, allowing direct single-tap removal.
+        compose.onNodeWithText("本机和账号收藏").assertDoesNotExist()
+        compose.onNodeWithTag("clear_favorites").assertDoesNotExist()
+        compose.onNodeWithTag("favorite_remove_1").assertExists()
 
         compose.runOnIdle { owner.value = "102" }
-        compose.onNodeWithText("全部在追（3）").assertExists()
+        compose.onNodeWithText("全部收藏（3）").assertExists()
         compose.onNodeWithText("第二个账号的收藏").assertExists()
         compose.onNodeWithText("账号独有").assertDoesNotExist()
 
         compose.runOnIdle { owner.value = null }
-        compose.onNodeWithText("全部在追（2）").assertExists()
+        compose.onNodeWithText("全部收藏（2）").assertExists()
+        compose.onNodeWithTag("library_manage").performClick()
+        compose.onNodeWithTag("clear_favorites").performClick()
+        compose.onNodeWithText("清空全部收藏？").assertExists()
+        compose.onNodeWithText("取消").performClick()
         compose.onNodeWithText("本机独有").assertExists()
         compose.onNodeWithText("两边收藏").assertExists()
         compose.onNodeWithText("第二个账号的收藏").assertDoesNotExist()

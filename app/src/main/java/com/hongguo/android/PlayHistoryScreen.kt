@@ -33,29 +33,31 @@ internal fun PlayHistoryScreen(state: HongguoUiState, model: HongguoViewModel) {
     if (confirmClear) LocalClearDialog(true, model) { confirmClear = false }
 }
 
-/** 本机收藏 opened from 我的: the device's list whichever source the 追剧 tab is showing. */
+/** 我的收藏 opened from 我的: unified favorites list across device and signed-in account. */
 @Composable
 internal fun LocalFavoritesScreen(state: HongguoUiState, model: HongguoViewModel) {
-    var managing by rememberSaveable { mutableStateOf(false) }
-    var confirmClear by rememberSaveable { mutableStateOf(false) }
+    var managing by rememberSaveable(state.historyOwnerId) { mutableStateOf(false) }
+    var confirmClear by rememberSaveable(state.historyOwnerId) { mutableStateOf(false) }
+    val entries = state.chaseFavorites.map { it.entry }
+    val canClear = state.historyOwnerId == null && state.favorites.isNotEmpty()
     Column(Modifier.fillMaxSize().testTag("local_favorites_screen")) {
-        LocalPageHeader("本机收藏", "local_favorites_back", model::closeMyLibrary, state.favorites.isNotEmpty(), managing,
-            { managing = !managing }, { confirmClear = true }, "favorites")
-        LocalLibraryList(state.favorites, false, managing, model, Modifier.fillMaxWidth().weight(1f), state.libraryError)
+        LocalPageHeader("我的收藏", "local_favorites_back", model::closeMyLibrary, entries.isNotEmpty(), managing,
+            { managing = !managing }, { confirmClear = true }, "favorites", showClear = canClear)
+        LocalLibraryList(entries, false, managing, model, Modifier.fillMaxWidth().weight(1f), state.libraryError ?: state.chaseFavoritesError)
     }
     if (confirmClear) LocalClearDialog(false, model) { confirmClear = false }
 }
 
 @Composable
 private fun LocalPageHeader(title: String, backTag: String, onBack: () -> Unit, hasEntries: Boolean, managing: Boolean,
-                            onManage: () -> Unit, onClear: () -> Unit, kind: String) {
+                            onManage: () -> Unit, onClear: () -> Unit, kind: String, showClear: Boolean = true) {
     Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 12.dp, top = 2.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = onBack, modifier = Modifier.testTag(backTag)) {
             Icon(AppIcons.ArrowBack, "返回", tint = Ink)
         }
         Text(title, color = Ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
         if (hasEntries) {
-            if (managing) TextButton(onClick = onClear, modifier = Modifier.testTag("clear_$kind")) { Text("清空") }
+            if (managing && showClear) TextButton(onClick = onClear, modifier = Modifier.testTag("clear_$kind")) { Text("清空") }
             TextButton(onClick = onManage, modifier = Modifier.testTag("library_manage")) { Text(if (managing) "完成" else "管理", color = Muted) }
         }
     }
