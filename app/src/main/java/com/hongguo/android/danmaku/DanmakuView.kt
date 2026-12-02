@@ -22,7 +22,18 @@ import com.hongguo.android.R
  * to the first track whose previous comment has fully entered; when every track is busy the
  * comment is dropped, matching common danmaku behavior.
  */
-internal class DanmakuView(context: Context, textSizeSp: Float = 18f, crossMs: Long = 9_000L) : View(context) {
+internal class DanmakuView(
+    context: Context,
+    textSizeSp: Float = 18f,
+    crossMs: Long = 9_000L,
+    private val emojiPack: DanmakuEmojiPackStore = DanmakuEmojiPack.store,
+) : View(context) {
+    private sealed class Run {
+        abstract val width: Float
+        data class Text(val text: String, override val width: Float) : Run()
+        data class Icon(val imageName: String, val fallback: String, override val width: Float) : Run()
+    }
+
     /**
      * [anchorMs] is when this comment crossed the right edge. It normally equals the comment's
      * own offset, but a rotation re-anchors it so the comment resumes at the same share of its
@@ -31,6 +42,7 @@ internal class DanmakuView(context: Context, textSizeSp: Float = 18f, crossMs: L
     private data class Active(
         val danmaku: Danmaku,
         val text: String,
+        val runs: List<Run>,
         val textWidth: Float,
         val width: Float,
         val badge: String?,
@@ -150,6 +162,51 @@ internal class DanmakuView(context: Context, textSizeSp: Float = 18f, crossMs: L
     }
     /** 绘制时复用，避免每帧每个徽章都新建矩形。 */
     private val badgeRect = RectF()
+    /** 官方 CDN 表情图画笔：线性过滤并同步正文不透明度，不描边。 */
+    private val emojiBitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    /** 绘制官方表情图时复用的目标矩形，避免每帧分配。 */
+    private val emojiDstRect = RectF()
+    private val emojiPackListener: () -> Unit = {
+        post {
+            if (running && active.isNotEmpty()) {
+                reseat(positionProvider().coerceAtLeast(0), remeasure = true)
+                invalidate()
+            }
+        }
+    }
+
+    private fun emojiIconSize(): Float = paint.textSize * EMOJI_ICON_SCALE
+    private fun emojiIconPad(): Float = (paint.textSize * EMOJI_ICON_PAD).coerceAtLeast(1f)
+
+    /** 将弹幕拆成文本段与官方 CDN 表情图段，并按当前字号一次性量好每段宽度。 */
+    private fun buildRuns(rawText: String): Pair<List<Run>, Float> {
+        val segments = DanmakuEmoji.tokenize(rawText) { emojiPack.imageName(it) }
+        if (segments.isEmpty()) return emptyList<Run>() to 0f
+        val iconSlot = emojiIconSize() + emojiIconPad() * 2f
+        val runs = ArrayList<Run>(segments.size)
+        var total = 0f
+        for (segment in segments) {
+            when (segment) {
+                is DanmakuEmoji.Segment.Text -> {
+                    val w = paint.measureText(segment.text)
+                    runs.add(Run.Text(segment.text, w))
+                    total += w
+                }
+                is DanmakuEmoji.Segment.Icon -> {
+                    if (emojiPack.bitmap(segment.imageName) != null) {
+                        runs.add(Run.Icon(segment.imageName, DanmakuEmoji.display("[${segment.code}]"), iconSlot))
+                        total += iconSlot
+                    } else {
+                        val fallback = DanmakuEmoji.display("[${segment.code}]")
+                        val w = paint.measureText(fallback)
+                        runs.add(Run.Text(fallback, w))
+                        total += w
+                    }
+                }
+            }
+        }
+        return runs to total
+    }
 
     init {
         isFocusable = false
@@ -209,6 +266,7 @@ internal class DanmakuView(context: Context, textSizeSp: Float = 18f, crossMs: L
             else -> 0
         }
         likeFillPaint.alpha = alpha
+        emojiBitmapPaint.alpha = alpha
         // 数字跟随正文的 阴影 / 黑边 风格：阴影用模糊层，黑边在绘制时多画一遍描边。
         if (this.effect == DanmakuPrefs.EFFECT_SHADOW) {
             badgeTextPaint.setShadowLayer(
@@ -238,8 +296,9 @@ internal class DanmakuView(context: Context, textSizeSp: Float = 18f, crossMs: L
             val progress = (position - item.anchorMs).toFloat() / currentCrossMs
             if (progress < 0f || progress >= 1f) null
             else {
-                val textWidth = if (remeasure) paint.measureText(item.text) else item.textWidth
+                val (runs, textWidth) = if (remeasure) buildRuns(item.danmaku.text) else item.runs to item.textWidth
                 item.copy(
+                    runs = runs,
                     textWidth = textWidth,
                     width = textWidth + badgeWidth(item.badge),
                     anchorMs = position - (progress * currentCrossMs).toLong(),
@@ -294,6 +353,12 @@ internal class DanmakuView(context: Context, textSizeSp: Float = 18f, crossMs: L
         lastPumpAt = 0L
         running = true
         visibility = VISIBLE
+        emojiPack.addListener(emojiPackListener)
+        if (emojiPack === DanmakuEmojiPack.store) {
+            DanmakuEmojiPack.prepareIfNeeded(context)
+        } else {
+            emojiPack.prepareAsync()
+        }
         postOnAnimation(frame)
     }
 
@@ -306,11 +371,17 @@ internal class DanmakuView(context: Context, textSizeSp: Float = 18f, crossMs: L
 
     fun unbind() {
         running = false
+        emojiPack.removeListener(emojiPackListener)
         loader = null
         needMore = {}
         active.clear()
         lastEmit = -1L
         visibility = GONE
+    }
+
+    override fun onDetachedFromWindow() {
+        emojiPack.removeListener(emojiPackListener)
+        super.onDetachedFromWindow()
     }
 
     /** Playback jumped; comments on screen belong to the old position. */
@@ -399,9 +470,9 @@ internal class DanmakuView(context: Context, textSizeSp: Float = 18f, crossMs: L
     private fun emit(comment: Danmaku, position: Long) {
         if (pxPerMs <= 0f) return
         if (blocked(comment.text)) return
-        // Expand emoji codes once here: measure and draw must see the same text.
+        // Expand emoji codes once here: measure and draw must see the same runs.
         val text = DanmakuEmoji.display(comment.text)
-        val textWidth = paint.measureText(text)
+        val (runs, textWidth) = buildRuns(comment.text)
         val badge = DanmakuBadge.label(comment.diggCount)
         val widthF = width.toFloat()
         // Round-robin instead of always top-down: with a sparse feed the comments then spread over
@@ -417,6 +488,7 @@ internal class DanmakuView(context: Context, textSizeSp: Float = 18f, crossMs: L
                     Active(
                         danmaku = comment,
                         text = text,
+                        runs = runs,
                         textWidth = textWidth,
                         width = textWidth + badgeWidth(badge),
                         badge = badge,
@@ -436,14 +508,47 @@ internal class DanmakuView(context: Context, textSizeSp: Float = 18f, crossMs: L
         if (active.isEmpty()) return
         val position = positionProvider().coerceAtLeast(0)
         val widthF = width.toFloat()
-        val baseline = -paint.fontMetrics.ascent
+        val metrics = paint.fontMetrics
+        val baseline = -metrics.ascent
+        val centerOffset = (metrics.ascent + metrics.descent) / 2f
+        val iconSize = emojiIconSize()
+        val iconPad = emojiIconPad()
         val stroked = effect == DanmakuPrefs.EFFECT_STROKE
         for (item in active) {
             val x = x(item, position)
             if (x > widthF || x + item.width < 0) continue
             val y = item.track * lineHeight + baseline
-            if (stroked) drawOutline(canvas, item.text, x, y)
-            canvas.drawText(item.text, x, y, paint)
+            if (item.runs.size == 1 && item.runs[0] is Run.Text) {
+                val t = (item.runs[0] as Run.Text).text
+                if (stroked) drawOutline(canvas, t, x, y)
+                canvas.drawText(t, x, y, paint)
+            } else {
+                var cursorX = x
+                val iconTop = y + centerOffset - iconSize / 2f
+                for (run in item.runs) {
+                    when (run) {
+                        is Run.Text -> {
+                            if (stroked) drawOutline(canvas, run.text, cursorX, y)
+                            canvas.drawText(run.text, cursorX, y, paint)
+                        }
+                        is Run.Icon -> {
+                            val bmp = emojiPack.bitmap(run.imageName)
+                            if (bmp != null) {
+                                emojiDstRect.set(
+                                    cursorX + iconPad,
+                                    iconTop,
+                                    cursorX + iconPad + iconSize,
+                                    iconTop + iconSize,
+                                )
+                                canvas.drawBitmap(bmp, null, emojiDstRect, emojiBitmapPaint)
+                            } else {
+                                canvas.drawText(run.fallback, cursorX, y, paint)
+                            }
+                        }
+                    }
+                    cursorX += run.width
+                }
+            }
             item.badge?.let { drawBadge(canvas, it, x + item.textWidth + badgeDim(BADGE_GAP), y) }
         }
     }
@@ -508,6 +613,10 @@ internal class DanmakuView(context: Context, textSizeSp: Float = 18f, crossMs: L
     }
 
     companion object {
+        /** 官方 CDN 内联表情图边长相对正文字号的比例。 */
+        private const val EMOJI_ICON_SCALE = 1.15f
+        /** 官方 CDN 内联表情图左右留白相对正文字号的比例。 */
+        private const val EMOJI_ICON_PAD = 0.06f
         /** 徽章尺寸的基准字号：正文 18dp 时，1 个徽章单位 = 1dp。 */
         private const val BASE_FONT_DP = 18f
         /** 点赞数文字相对正文字号的比例。 */

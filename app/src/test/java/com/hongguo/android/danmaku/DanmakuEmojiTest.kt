@@ -1,12 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package com.hongguo.android.danmaku
 
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.nio.file.Files
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 class DanmakuEmojiTest {
     @Test fun `single code is replaced by its emoji`() {
         assertEquals("😄", DanmakuEmoji.display("[大笑]"))
+        assertEquals("🤮✍️📌🙏", DanmakuEmoji.display("[吐][赶稿中][码住][求关注]"))
     }
 
     @Test fun `consecutive repeated codes are each replaced`() {
@@ -106,6 +116,113 @@ class DanmakuEmojiTest {
 
     @Test fun `ascii digits and punctuation are not emoji`() {
         assertEquals(emptyList<IntRange>(), DanmakuEmoji.emojiRanges("666!!"))
+    }
+
+    @Test fun `cdn pack unpacks plist and icons caches on disk and resolves aliases`() {
+        val pngHeader = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13)
+        val plistXml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+            <plist version="1.0"><array><dict><key>cover_pic</key><string>cover</string><key>emoticons</key><array>
+                <dict><key>desc</key><string>微笑</string><key>image</key><string>weixiao</string></dict>
+                <dict><key>desc</key><string>爱慕</string><key>image</key><string>aimu</string></dict>
+                <dict><key>desc</key><string>看</string><key>image</key><string>kan</string></dict>
+                <dict><key>desc</key><string>玫瑰</string><key>image</key><string>meigui</string></dict>
+                <dict><key>desc</key><string>bad</string><key>image</key><string>../escape</string></dict>
+            </array></dict></array></plist>
+        """.trimIndent()
+        val archive = ByteArrayOutputStream().use { out ->
+            ZipOutputStream(out).use { zos ->
+                fun put(name: String, bytes: ByteArray) {
+                    zos.putNextEntry(ZipEntry(name))
+                    zos.write(bytes)
+                    zos.closeEntry()
+                }
+                put("emoticon.plist", plistXml.toByteArray(Charsets.UTF_8))
+                put("__MACOSX/._emoticon.plist", byteArrayOf(1, 2))
+                put("Emoticons.bundle/weixiao@2x.png", pngHeader)
+                put("Emoticons.bundle/aimu@2x.png", pngHeader)
+                put("Emoticons.bundle/kan@2x.png", pngHeader)
+                put("Emoticons.bundle/meigui@2x.png", pngHeader)
+            }
+            out.toByteArray()
+        }
+
+        val tempRoot = Files.createTempDirectory("danmaku-emoji-pack-test").toFile()
+        try {
+            var fetches = 0
+            var notified = 0
+            val pack = DanmakuEmojiPackStore(
+                rootDirProvider = { tempRoot },
+                fetcher = {
+                    fetches++
+                    archive
+                },
+                clockMs = { 1_000L },
+                decodeBitmap = { null },
+            )
+            pack.addListener { notified++ }
+
+            assertTrue(pack.prepareSync())
+            assertEquals(1, fetches)
+            assertEquals(1, notified)
+            assertEquals(4, pack.entryCount)
+            assertEquals("weixiao", pack.imageName("微笑"))
+            assertEquals("aimu", pack.imageName("爱慕"))
+            assertEquals("kan", pack.imageName("狗头"))
+            assertEquals("kan", pack.imageName("doge"))
+            assertEquals("meigui", pack.imageName("送花"))
+            assertNull(pack.imageName("bad"))
+            assertArrayEquals(pngHeader, pack.pngBytes("aimu"))
+
+            val tokens = DanmakuEmoji.tokenize("好[爱慕]\uFFFC[DOGE][没看够][未知]") { pack.imageName(it) }
+            assertEquals(
+                listOf(
+                    DanmakuEmoji.Segment.Text("好"),
+                    DanmakuEmoji.Segment.Icon("aimu", "爱慕"),
+                    DanmakuEmoji.Segment.Icon("kan", "DOGE"),
+                    DanmakuEmoji.Segment.Text("🥺[未知]"),
+                ),
+                tokens,
+            )
+
+            // Re-opening against the same cache directory loads from disk without re-fetching.
+            val cached = DanmakuEmojiPackStore(
+                rootDirProvider = { tempRoot },
+                fetcher = {
+                    fetches++
+                    throw IOException("offline")
+                },
+                clockMs = { 2_000L },
+                decodeBitmap = { null },
+            )
+            assertTrue(cached.prepareSync())
+            assertEquals(1, fetches)
+            assertEquals("weixiao", cached.imageName("微笑"))
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test fun `offline failure degrades cleanly to unicode fallback`() {
+        val tempRoot = Files.createTempDirectory("danmaku-emoji-offline-test").toFile()
+        try {
+            val pack = DanmakuEmojiPackStore(
+                rootDirProvider = { tempRoot },
+                fetcher = { throw IOException("network unavailable") },
+                clockMs = { 1_000L },
+                decodeBitmap = { null },
+            )
+            assertFalse(pack.prepareSync())
+            assertFalse(pack.isReady)
+            assertNull(pack.imageName("爱慕"))
+            assertEquals(
+                listOf(DanmakuEmoji.Segment.Text("哈哈😍")),
+                DanmakuEmoji.tokenize("哈哈[爱慕]") { pack.imageName(it) },
+            )
+        } finally {
+            tempRoot.deleteRecursively()
+        }
     }
 }
 

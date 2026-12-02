@@ -56,7 +56,14 @@ object DanmakuEmoji {
         "抱拳" to "🙏", "膜拜" to "🙇", "红包" to "🧧", "蛋糕" to "🎂", "啤酒" to "🍺",
         "咖啡" to "☕", "牛" to "🐮", "猪" to "🐷", "猫" to "🐱", "摸鱼" to "🐟",
         "干饭" to "🍚", "委屈" to "🥺", "裂开" to "💔", "打call" to "🙌",
+        // 官方 SSEmojiArray.json 里补全的 4 个遗漏码。
+        "吐" to "🤮", "赶稿中" to "✍️", "码住" to "📌", "求关注" to "🙏",
     )
+
+    sealed class Segment {
+        data class Text(val text: String) : Segment()
+        data class Icon(val imageName: String, val code: String) : Segment()
+    }
 
     /** Expands every recognized "[code]" to its emoji, leaving the rest of [text] and unknown codes as-is. */
     fun display(text: String): String {
@@ -86,6 +93,48 @@ object DanmakuEmoji {
             i = close + 1
         }
         return out.toString()
+    }
+
+    /** Splits comment text into plain text runs (with Unicode fallback) and official CDN icon tokens. */
+    fun tokenize(text: String, resolveImage: (String) -> String?): List<Segment> {
+        val hasCode = text.indexOf('[') >= 0
+        val hasSticker = text.indexOf(STICKER) >= 0
+        if (!hasCode && !hasSticker) return if (text.isEmpty()) emptyList() else listOf(Segment.Text(text))
+        val clean = if (hasSticker) text.replace(STICKER.toString(), "") else text
+        if (!hasCode) return if (clean.isEmpty()) emptyList() else listOf(Segment.Text(clean))
+
+        val segments = ArrayList<Segment>()
+        val buffer = StringBuilder(clean.length)
+        var i = 0
+        while (i < clean.length) {
+            val open = clean.indexOf('[', i)
+            if (open < 0) {
+                buffer.append(clean, i, clean.length)
+                break
+            }
+            val close = clean.indexOf(']', open + 1)
+            if (close < 0) {
+                buffer.append(clean, i, clean.length)
+                break
+            }
+            buffer.append(clean, i, open)
+            val rawCode = clean.substring(open + 1, close)
+            val normalized = rawCode.lowercase()
+            val imageName = resolveImage(normalized)
+            if (imageName != null) {
+                if (buffer.isNotEmpty()) {
+                    segments.add(Segment.Text(buffer.toString()))
+                    buffer.setLength(0)
+                }
+                segments.add(Segment.Icon(imageName, rawCode))
+            } else {
+                val emoji = TABLE[normalized]
+                if (emoji != null) buffer.append(emoji) else buffer.append(clean, open, close + 1)
+            }
+            i = close + 1
+        }
+        if (buffer.isNotEmpty()) segments.add(Segment.Text(buffer.toString()))
+        return segments
     }
 
     private const val STICKER = '\uFFFC'
