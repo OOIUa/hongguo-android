@@ -146,6 +146,8 @@ data class HongguoUiState(
     val resumePlayWhenReady: Boolean = true,
     /** 弹幕 rendering preferences; the per-episode comments themselves live in the player layer. */
     val danmaku: DanmakuSettings = DanmakuSettings(),
+    /** Landscape full-screen swipe gestures (brightness/volume/seek); portrait paging is unaffected. */
+    val playerGestures: PlayerGestureSettings = PlayerGestureSettings(),
     val themeStyle: AppThemeStyle = AppThemeStyle.IMMERSIVE,
     val themeMode: ThemeMode? = null,
     val navBarStyle: NavBarStyle = NavBarStyle.CLASSIC,
@@ -188,6 +190,20 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
             // 档位顺序改过（稀疏在前），旧键的值含义已不同，直接换新键从默认档开始。
             density = preferences.getInt("danmaku_density_v2", DanmakuPrefs.DENSITY_DEFAULT),
         ).normalized(),
+        playerGestures = PlayerGestureSettings(
+            leftVertical = LandscapeVerticalGesture.fromKey(
+                preferences.getString(PlayerGestureSettings.PREF_LEFT_VERTICAL, null),
+                LandscapeVerticalGesture.BRIGHTNESS,
+            ),
+            rightVertical = LandscapeVerticalGesture.fromKey(
+                preferences.getString(PlayerGestureSettings.PREF_RIGHT_VERTICAL, null),
+                LandscapeVerticalGesture.VOLUME,
+            ),
+            horizontal = LandscapeHorizontalGesture.fromKey(
+                preferences.getString(PlayerGestureSettings.PREF_HORIZONTAL, null),
+                LandscapeHorizontalGesture.SEEK,
+            ),
+        ),
         themeStyle = AppThemeStyle.fromKey(preferences.getString(ThemePreferences.STYLE, null)),
         themeMode = ThemeMode.stored(preferences.getString(ThemePreferences.MODE, null),
             preferences.getBoolean(ThemePreferences.DARK_FOLLOWS_SYSTEM, false)),
@@ -560,6 +576,7 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
             nextOffset = page.nextOffset, loaded = true)
     }
 
+    /** Unified favorite toggle: guest writes locally; signed-in writes to cloud; removal clears both local and cloud. */
     fun toggleFavorite(card: DramaCard) {
         val detail = state.value.detail?.takeIf { it.id == card.id }
         val target = if (detail == null) card else cardFor(detail)
@@ -608,7 +625,6 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
         account.profile?.id?.let { library.forHistoryOwner(it).reload() }
         if (account.profile != null && !account.busy) accounts.refresh()
     }
-    /** Unified favorite toggle: guest writes locally; signed-in writes to cloud; removal clears both local and cloud. */
     fun clearFavorites() = library.clearFavorites()
     fun removeLocalFavorite(id: String) = library.removeFavorite(id)
     fun clearHistory() {
@@ -702,6 +718,21 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
             putInt("danmaku_density_v2", next.density)
         }
         mutableState.update { it.copy(danmaku = next) }
+    }
+
+    fun setLandscapeLeftGesture(gesture: LandscapeVerticalGesture) {
+        preferences.edit { putString(PlayerGestureSettings.PREF_LEFT_VERTICAL, gesture.key) }
+        mutableState.update { it.copy(playerGestures = it.playerGestures.copy(leftVertical = gesture)) }
+    }
+
+    fun setLandscapeRightGesture(gesture: LandscapeVerticalGesture) {
+        preferences.edit { putString(PlayerGestureSettings.PREF_RIGHT_VERTICAL, gesture.key) }
+        mutableState.update { it.copy(playerGestures = it.playerGestures.copy(rightVertical = gesture)) }
+    }
+
+    fun setLandscapeHorizontalGesture(gesture: LandscapeHorizontalGesture) {
+        preferences.edit { putString(PlayerGestureSettings.PREF_HORIZONTAL, gesture.key) }
+        mutableState.update { it.copy(playerGestures = it.playerGestures.copy(horizontal = gesture)) }
     }
 
     fun updateQuery(value: String) {

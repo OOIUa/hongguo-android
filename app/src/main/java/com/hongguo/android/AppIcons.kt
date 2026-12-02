@@ -358,6 +358,101 @@ internal object AppIcons {
         }
     }
 
+    val Brightness: ImageVector by lazy {
+        icon("Brightness") {
+            strokePath {
+                circle(12f, 12f, 4.1f)
+                for (i in 0 until 8) {
+                    val rad = Math.toRadians(i * 45.0)
+                    val dx = cos(rad).toFloat()
+                    val dy = sin(rad).toFloat()
+                    moveTo(12f + dx * 6.9f, 12f + dy * 6.9f)
+                    lineTo(12f + dx * 9.0f, 12f + dy * 9.0f)
+                }
+            }
+        }
+    }
+
+    val VolumeUp: ImageVector by lazy {
+        icon("VolumeUp") {
+            strokePath {
+                roundedPolygon(
+                    listOf(
+                        4.0f to 9.3f,
+                        7.6f to 9.3f,
+                        12.4f to 5.4f,
+                        12.4f to 18.6f,
+                        7.6f to 14.7f,
+                        4.0f to 14.7f,
+                    ),
+                    cornerRadius = { 0.85f },
+                )
+                moveTo(15.6f, 9.2f)
+                arcTo(4.0f, 4.0f, 0f, false, true, 15.6f, 14.8f)
+                moveTo(18.2f, 6.7f)
+                arcTo(7.3f, 7.3f, 0f, false, true, 18.2f, 17.3f)
+            }
+        }
+    }
+
+    val VolumeDown: ImageVector by lazy {
+        icon("VolumeDown") {
+            strokePath {
+                roundedPolygon(
+                    listOf(
+                        4.0f to 9.3f,
+                        7.6f to 9.3f,
+                        12.4f to 5.4f,
+                        12.4f to 18.6f,
+                        7.6f to 14.7f,
+                        4.0f to 14.7f,
+                    ),
+                    cornerRadius = { 0.85f },
+                )
+                moveTo(15.8f, 9.2f)
+                arcTo(4.0f, 4.0f, 0f, false, true, 15.8f, 14.8f)
+            }
+        }
+    }
+
+    val VolumeOff: ImageVector by lazy {
+        icon("VolumeOff") {
+            strokePath {
+                roundedPolygon(
+                    listOf(
+                        4.0f to 9.3f,
+                        7.6f to 9.3f,
+                        12.4f to 5.4f,
+                        12.4f to 18.6f,
+                        7.6f to 14.7f,
+                        4.0f to 14.7f,
+                    ),
+                    cornerRadius = { 0.85f },
+                )
+                moveTo(15.7f, 9.4f); lineTo(20.1f, 14.6f)
+                moveTo(20.1f, 9.4f); lineTo(15.7f, 14.6f)
+            }
+        }
+    }
+
+    val Bolt: ImageVector by lazy {
+        icon("Bolt") {
+            fillPath {
+                roundedPolygon(
+                    listOf(
+                        13.6f to 2.6f,
+                        5.8f to 13.0f,
+                        11.3f to 13.0f,
+                        10.2f to 21.4f,
+                        18.2f to 10.9f,
+                        12.7f to 10.9f,
+                    ),
+                    cornerRadius = { 0.7f },
+                )
+            }
+        }
+    }
+
     val Movie: ImageVector by lazy {
         icon("Movie") {
             strokePath {

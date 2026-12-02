@@ -671,7 +671,7 @@ internal fun SystemSettingsScreen(
                 )
                 SettingsHubRow(
                     title = "播放设置",
-                    subtitle = "自动连播、预加载、画中画、倍速与弹幕",
+                    subtitle = "连播、画中画、画质、倍速、弹幕与手势",
                     pill = playbackSpeedLabel(state.playbackSpeed),
                     icon = AppIcons.PlayCircle,
                     iconBg = StatusBlueSoft,
@@ -1103,6 +1103,124 @@ internal fun PlaybackSettingsScreen(state: HongguoUiState, model: HongguoViewMod
                 tag = "settings_danmaku",
                 onChange = model::setDanmakuEnabled,
             )
+        }
+        Surface(
+            shape = cardShape,
+            color = CardSurface,
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, Line, cardShape)
+                .testTag("settings_gestures_card"),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("横屏手势设置", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        text = "仅横屏全屏播放时生效，竖屏仍保持上下滑切集",
+                        color = Muted,
+                        fontSize = 12.sp,
+                        lineHeight = 19.sp,
+                    )
+                }
+                PlaybackGestureOptionGroup(
+                    title = "左侧上下滑动",
+                    currentLabel = state.playerGestures.leftVertical.label,
+                    options = LandscapeVerticalGesture.entries,
+                    selected = state.playerGestures.leftVertical,
+                    labelOf = { it.label },
+                    tagOf = { "settings_gesture_left_${it.key}" },
+                    onSelect = model::setLandscapeLeftGesture,
+                )
+                HorizontalDivider(color = Line.copy(alpha = 0.55f))
+                PlaybackGestureOptionGroup(
+                    title = "右侧上下滑动",
+                    currentLabel = state.playerGestures.rightVertical.label,
+                    options = LandscapeVerticalGesture.entries,
+                    selected = state.playerGestures.rightVertical,
+                    labelOf = { it.label },
+                    tagOf = { "settings_gesture_right_${it.key}" },
+                    onSelect = model::setLandscapeRightGesture,
+                )
+                HorizontalDivider(color = Line.copy(alpha = 0.55f))
+                PlaybackGestureOptionGroup(
+                    title = "横向左右滑动",
+                    currentLabel = state.playerGestures.horizontal.label,
+                    options = LandscapeHorizontalGesture.entries,
+                    selected = state.playerGestures.horizontal,
+                    labelOf = { it.label },
+                    tagOf = { "settings_gesture_horizontal_${it.key}" },
+                    onSelect = model::setLandscapeHorizontalGesture,
+                )
+                Text(
+                    text = "长按画面仍支持临时加速，长按后左右拖动可随时调节进度。",
+                    color = Muted,
+                    fontSize = 12.sp,
+                    lineHeight = 19.sp,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun <T> PlaybackGestureOptionGroup(
+    title: String,
+    currentLabel: String,
+    options: List<T>,
+    selected: T,
+    labelOf: (T) -> String,
+    tagOf: (T) -> String,
+    onSelect: (T) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(title, color = Ink, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            Text(currentLabel, color = AccentInk, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            options.forEach { option ->
+                val isSelected = option == selected
+                val chipShape = RoundedCornerShape(12.dp)
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 38.dp)
+                        .clip(chipShape)
+                        .background(if (isSelected) SoftOrange else Canvas)
+                        .border(
+                            width = 1.dp,
+                            color = if (isSelected) Orange else Color.Transparent,
+                            shape = chipShape,
+                        )
+                        .selectable(selected = isSelected, role = Role.RadioButton) {
+                            onSelect(option)
+                        }
+                        .testTag(tagOf(option)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = labelOf(option),
+                        color = if (isSelected) AccentInk else Ink,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                    )
+                }
+            }
         }
     }
 }

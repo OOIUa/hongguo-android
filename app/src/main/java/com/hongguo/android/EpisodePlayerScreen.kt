@@ -236,6 +236,16 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
     var cleanScreen by rememberSaveable(detail.id) { mutableStateOf(false) }
     // Where a sideways drag across the picture began; non-null while that drag moves the progress.
     var dragSeekFrom by remember(state.video?.requestId) { mutableStateOf<Long?>(null) }
+    val brightnessController = rememberPlayerBrightnessController(active)
+    val volumeController = rememberPlayerVolumeController()
+    val gestureDensity = LocalDensity.current
+    val maxVerticalGestureSpanPx = remember(gestureDensity) { with(gestureDensity) { 360.dp.toPx() } }
+    var gestureHud by remember { mutableStateOf<Pair<LandscapeGestureKind, Float>?>(null) }
+    var renderedGestureHud by remember { mutableStateOf<Pair<LandscapeGestureKind, Float>?>(null) }
+    var verticalGestureActive by remember { mutableStateOf(false) }
+    var verticalGestureStart by remember { mutableStateOf(0f) }
+    var gestureHudToken by remember { mutableIntStateOf(0) }
+    if (gestureHud != null) renderedGestureHud = gestureHud
 
     // Model-driven manual changes (sheet selection and next button) slide like a swipe.
     // Automatic sequential连播 and small-window (小窗) playback jump silently without sliding through
@@ -361,9 +371,21 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
     }
     BackHandler(enabled = landscape && !touchLocked, onBack = onPlayerBack)
     LaunchedEffect(landscape) { cleanScreen = false }
+    LaunchedEffect(landscape, touchLocked, sheetOpen, inPip) {
+        if (!landscape || touchLocked || sheetOpen || inPip) {
+            verticalGestureActive = false
+            gestureHud = null
+        }
+    }
+    LaunchedEffect(verticalGestureActive, gestureHudToken) {
+        if (!verticalGestureActive && gestureHud != null) {
+            delay(750)
+            gestureHud = null
+        }
+    }
     // In full screen the controls step aside after a few seconds of playback.
-    LaunchedEffect(landscape, cleanScreen, playback.isPlaying, seeking, sheetOpen, touchLocked, controlsTimeout) {
-        if (landscape && !touchLocked && !cleanScreen && playback.isPlaying && !seeking && !sheetOpen) {
+    LaunchedEffect(landscape, cleanScreen, playback.isPlaying, seeking, verticalGestureActive, sheetOpen, touchLocked, controlsTimeout) {
+        if (landscape && !touchLocked && !cleanScreen && playback.isPlaying && !seeking && !verticalGestureActive && !sheetOpen) {
             delay(controlsTimeout)
             cleanScreen = true
         }
@@ -426,6 +448,44 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
     // Both option lists open directly above the corresponding button.
     var playerOrigin by remember { mutableStateOf(Offset.Zero) }
     var pagerHeightPx by remember { mutableIntStateOf(0) }
+    val landscapeVerticalDrag: (LandscapeGestureKind, LandscapeDragPhase, Float) -> Boolean = vertical@{ kind, phase, totalDy ->
+        if (!landscape || touchLocked || sheetOpen || inPip) return@vertical false
+        when (phase) {
+            LandscapeDragPhase.START -> {
+                if (seeking || doubleSpeedHeld) return@vertical false
+                val start = when (kind) {
+                    LandscapeGestureKind.BRIGHTNESS -> brightnessController.readLevel()
+                    LandscapeGestureKind.VOLUME -> volumeController.readLevel()
+                    LandscapeGestureKind.HORIZONTAL_SEEK -> return@vertical false
+                }
+                verticalGestureStart = start
+                verticalGestureActive = true
+                gestureHud = kind to start
+                true
+            }
+            LandscapeDragPhase.MOVE -> {
+                if (!verticalGestureActive) return@vertical false
+                val next = adjustedVerticalGestureLevel(
+                    startLevel = verticalGestureStart,
+                    totalDy = totalDy,
+                    containerHeight = pagerHeightPx.coerceAtLeast(1).toFloat(),
+                    maxSpanPx = maxVerticalGestureSpanPx,
+                )
+                val applied = when (kind) {
+                    LandscapeGestureKind.BRIGHTNESS -> brightnessController.applyLevel(next)
+                    LandscapeGestureKind.VOLUME -> volumeController.applyLevel(next)
+                    LandscapeGestureKind.HORIZONTAL_SEEK -> return@vertical false
+                }
+                gestureHud = kind to applied
+                true
+            }
+            LandscapeDragPhase.END, LandscapeDragPhase.CANCEL -> {
+                verticalGestureActive = false
+                gestureHudToken++
+                true
+            }
+        }
+    }
     var speedAnchor by remember { mutableStateOf<Rect?>(null) }
     var qualityAnchor by remember { mutableStateOf<Rect?>(null) }
     var pendingQualityNotice by remember(detail.id) { mutableStateOf<Pair<Long, String>?>(null) }
@@ -522,7 +582,9 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                         onAccessibilityClick = togglePlayback,
                         accessibilityActions = listOf(
                             (if (cleanScreen) "显示控制栏" else "隐藏控制栏") to { cleanScreen = !cleanScreen },
-                        ), onSeekDrag = seekDrag)
+                        ), onSeekDrag = seekDrag,
+                        landscapeGestures = if (landscape) state.playerGestures else null,
+                        onLandscapeVerticalDrag = if (landscape) landscapeVerticalDrag else null)
                 }
                 when {
                     // The small window shows only the picture, or a small spinner while the next one loads.
@@ -569,6 +631,14 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
             val target = (playback.durationMs * dragFraction).toLong()
             SeekDragBadge(target, playback.durationMs, target - dragFrom, Modifier.align(Alignment.Center))
         }
+        AnimatedVisibility(
+            visible = gestureHud != null && landscape && !touchLocked && !inPip && dragFrom == null,
+            modifier = Modifier.align(Alignment.Center),
+            enter = fadeIn(tween(120)),
+            exit = fadeOut(tween(180)),
+        ) {
+            renderedGestureHud?.let { (kind, level) -> PlayerGestureHud(kind, level) }
+        }
         // Holding plays at 2× with the controls gone; the pill says so until release or a drag takes over.
         AnimatedVisibility(temporaryDoubleSpeed, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 8.dp),
             enter = fadeIn(tween(180)), exit = fadeOut(tween(180))) {
@@ -594,7 +664,8 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                 onFavorites = if (landscape) ({ if (!favoriteBusy) model.toggleFavorite(card) }) else null,
                 onPictureInPicture = if (pip.supported && activeVideo != null) {
                     { if (!pip.enter()) Toast.makeText(context, "系统未允许小窗播放，可在系统设置中为本应用开启画中画", Toast.LENGTH_LONG).show() }
-                } else null)
+                } else null,
+                showSystemStatus = landscape)
         }
 
         // Just under a picture wider than tall, as in the official app; landscape is already full screen.
@@ -854,6 +925,8 @@ internal fun PlayerTopBar(
     onFavorites: (() -> Unit)? = null,
     /** Opens the drama's detail page from [title]; only the title's words and chevron respond. */
     onTitle: (() -> Unit)? = null,
+    /** Shows live system clock and battery in landscape full screen while the system status bar is hidden. */
+    showSystemStatus: Boolean = false,
 ) {
     val safeInsets = statusBarInsets.union(cutoutInsets).only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
     Column(modifier.fillMaxWidth().testTag("player_top_bar")
@@ -880,6 +953,10 @@ internal fun PlayerTopBar(
                 }
                 Text("第 $episodeIndex 集 / 共 $episodeCount 集", color = Color.White, fontSize = labelSize,
                     fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
+            }
+            if (showSystemStatus) {
+                Spacer(Modifier.width(8.dp))
+                PlayerSystemStatusIndicator()
             }
             if (onPictureInPicture != null) IconButton(onClick = onPictureInPicture,
                 modifier = Modifier.testTag("player_pip").semantics { contentDescription = "小窗播放" }) {
