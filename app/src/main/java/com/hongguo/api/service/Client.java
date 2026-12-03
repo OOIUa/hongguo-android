@@ -27,12 +27,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * 移植自 server/src/client.js。保留原有语义：设备身份池、_rticket 时间戳、
  * x-ss-stub MD5、列表类接口免签、剧集详情缓存、风控/登录态退避重试。
  *
- * 与 Node 版的两处架构变化：
- *  - 签名不再走外部 unidbg 服务，而是本进程内 PureSign 纯代码计算
- *    （branch==1 时抖动 _rticket 规避，实测服务端返回 code=0）；
- *  - 搜索与分集详情在 App 接口之外增加官网数据源（WebSource）：
- *    搜索与分集详情均为 App 优先，失败或空结果时、
- *    失败回落官网。
+ * 搜索和分集使用 App 目录接口。官网播放页仅提供预览集，不能作为完整选集。
  */
 public final class Client {
 
@@ -467,71 +462,7 @@ public final class Client {
         return out;
     }
 
-    /** 官网搜索结果转为与 {@link #parseSearchCell} 相同的条目结构（未知字段留空）。 */
-    private static List<Object> webSearchItems(List<Map<String, Object>> web) {
-        List<Object> out = new ArrayList<>();
-        for (Map<String, Object> w : web) {
-            Map<String, Object> row = Json.obj();
-            row.put("series_id", Json.optStr(w.get("series_id"), ""));
-            row.put("title", Json.optStr(w.get("series_title"), ""));
-            row.put("episode_cnt", Json.optLong(w.get("episode_cnt"), 0));
-            row.put("score", "");
-            row.put("play_cnt", 0);
-            row.put("hot", "");
-            row.put("copyright", "");
-            row.put("cover", Json.optStr(w.get("cover"), ""));
-            row.put("tags", new ArrayList<>());
-            row.put("abstract", strip(Json.optStr(w.get("series_intro"), ""), 60));
-            row.put("vid", "");
-            row.put("duration", 0);
-            row.put("horiz_cover", "");
-            out.add(row);
-        }
-        return out;
-    }
-
-    /** 官网分集结果转为与 {@link #parseEpisodeDetail} 相同的结构（官网无简介/演员等字段）。 */
-    private static Map<String, Object> webEpisodesToDetail(Map<String, Object> web) {
-        String sid = Json.optStr(web.get("series_id"), "");
-        List<Object> eps = new ArrayList<>();
-        for (Object eObj : Json.optArr(web.get("episodes"))) {
-            Map<String, Object> e = Json.optObj(eObj);
-            if (e == null) continue;
-            String vid = Json.optStr(e.get("vid"), "");
-            Map<String, Object> row = Json.obj();
-            row.put("index", Json.optLong(e.get("vid_index"), 0));
-            row.put("vid", vid);
-            row.put("title", Json.optStr(e.get("title"), ""));
-            row.put("duration", 0);
-            row.put("cover", Json.optStr(e.get("cover"), ""));
-            row.put("comment_count", 0);
-            row.put("digged_count", 0);
-            // 官网侧标注：该集是否落在网页版限免集数内（仅作展示，
-            // 播放取址已统一走 AppSource，不再据此探测官网直链）
-            row.put("web_available", e.get("web_available"));
-            eps.add(row);
-        }
-        Map<String, Object> meta = Json.obj();
-        meta.put("series_id", sid);
-        String title = Json.optStr(web.get("series_title"), "");
-        meta.put("title", title.isEmpty() ? sid : title);
-        meta.put("abstract", "");
-        meta.put("episode_cnt", Json.optLong(web.get("total"), eps.size()));
-        meta.put("status", "");
-        meta.put("play_cnt", 0);
-        meta.put("followed_cnt", 0);
-        meta.put("hot_score", 0);
-        meta.put("heat_text", "");
-        meta.put("create_time", 0);
-        meta.put("cover", Json.optStr(web.get("cover"), ""));
-        meta.put("category", new ArrayList<>());
-        meta.put("tags", new ArrayList<>());
-        meta.put("celebrities", new ArrayList<>());
-        Map<String, Object> out = Json.obj();
-        out.put("meta", meta);
-        out.put("episodes", eps);
-        return out;
-    }
+    private static final String DETAIL_PATH = "/novel/player/multi_video_detail/v1";
 
     /** 剧集详情请求体（image_shrink 为抓包中的固定值）。 */
     private static final String IMAGE_SHRINK = "W3siaW1hZ2VfdHlwZSI6MywiaW1hZ2Vfd2lkdGgiOjkwMCwic2hyaW5rX3R5cGUiOjN9LHsiaW1hZ2VfdHlwZSI6NCwiaW1hZ2Vfd2lkdGgiOjU0LCJzaHJpbmtfdHlwZSI6NH1d";
@@ -650,31 +581,13 @@ public final class Client {
         return searchPage(query, maxItemsArg, 0).items;
     }
 
-    /** App signed search first; official HTML is a metadata fallback. */
     public static Page searchPage(String query, int maxItemsArg, int skip) throws Exception {
         String keyword = query == null ? "" : query.trim();
         int limit = Math.max(1, Math.min(maxItemsArg > 0 ? maxItemsArg : 20, 40));
         int skipN = Math.max(0, Math.min(skip, 10000));
         if (keyword.isEmpty()) return Page.slice(new ArrayList<>(), skipN, limit, false);
         if (keyword.length() > 200) throw new IllegalArgumentException("搜索词过长");
-        Exception appError = null;
-        try {
-            Page page = appSearchPage(keyword, limit, skipN);
-            if (!page.items.isEmpty()) return page;
-        } catch (Exception error) {
-            if (Thread.currentThread().isInterrupted()) throw error;
-            appError = error;
-        }
-        String cacheKey = Safeguards.cacheKey("websearch", keyword);
-        Object cached = Safeguards.cacheGet(cacheKey);
-        List<Object> webItems = cached instanceof List ? castList(cached) : null;
-        if (webItems == null) {
-            webItems = webSearchItems(WebSource.search(keyword));
-            if (!webItems.isEmpty()) Safeguards.cacheSet(cacheKey, webItems, 600);
-        }
-        if (!webItems.isEmpty()) return Page.slice(webItems, skipN, limit, false);
-        if (appError != null) throw appError;
-        return Page.slice(new ArrayList<>(), skipN, limit, false);
+        return appSearchPage(keyword, limit, skipN);
     }
 
     private static Page appSearchPage(String query, int limit, int skipN) throws Exception {
@@ -783,7 +696,6 @@ public final class Client {
         return (List<Object>) o;
     }
 
-    /** Only complete nonempty details enter the cache; empty App data triggers HTML fallback. */
     /**
      * 待上线作品的预计上线信息。相关作品接口只给「预告」与预约人数；按完整标题搜索时，综合结果里的预约卡片
      * （{@code subscribe_items}）带官方文案 {@code sub_info}（如「预计11月21日上线」）与秒级
@@ -844,26 +756,16 @@ public final class Client {
         String cacheKey = Safeguards.cacheKey("episodes", sid);
         Map<String, Object> cached = Json.optObj(Safeguards.cacheGet(cacheKey));
         if (cached != null && !Json.optArr(cached.get("episodes")).isEmpty()) return cached;
-        try {
-            Map<String, Object> response = api("POST", "/novel/player/multi_video_detail/preload/v1",
-                    episodesBody(sid), null, 2, true);
+        // A successful catalogue response can temporarily omit the series. Retry only that case.
+        for (int attempt = 0; attempt < 3; attempt++) {
+            if (attempt > 0) Safeguards.sleep(400);
+            Map<String, Object> response = api("POST", DETAIL_PATH, episodesBody(sid), null, 2, true);
             Map<String, Object> result = parseEpisodeResponse(sid, response);
-            if (Json.optArr(result.get("episodes")).isEmpty())
-                throw new Safeguards.UpstreamResponseError("App 未返回剧集列表");
+            if (Json.optArr(result.get("episodes")).isEmpty()) continue;
             Safeguards.cacheSet(cacheKey, result, 21600);
             return result;
-        } catch (Exception error) {
-            if (Thread.currentThread().isInterrupted()) throw error;
-            Map<String, Object> web = WebSource.episodes(sid);
-            if (web != null) {
-                Map<String, Object> result = webEpisodesToDetail(web);
-                if (!Json.optArr(result.get("episodes")).isEmpty()) {
-                    Safeguards.cacheSet(cacheKey, result, 21600);
-                    return result;
-                }
-            }
-            throw error;
         }
+        throw new Safeguards.UpstreamResponseError("App 未返回剧集列表");
     }
 
     /** Null-safe parsing shared with offline protocol fixtures. IDs stay decimal strings. */
@@ -899,7 +801,7 @@ public final class Client {
         for (int i = 0; i < todo.size(); i += bs) {
             List<String> batch = todo.subList(i, Math.min(i + bs, todo.size()));
             try {
-                Map<String, Object> j = api("POST", "/novel/player/multi_video_detail/preload/v1",
+                Map<String, Object> j = api("POST", DETAIL_PATH,
                         episodesBody(String.join(",", batch)), null, 3, true);
                 Map<String, Object> data = Json.optObj(j.get("data"));
                 for (String sid : batch) {
