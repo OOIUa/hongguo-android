@@ -203,6 +203,13 @@ internal fun PlayerInteractionLayer(
             var activeLandscapeMode: LandscapeGestureKind? = null
             var landscapeDx = 0f
             var landscapeDy = 0f
+            // A fast swipe may go straight from its first move to release. Preview the distance
+            // beyond the threshold immediately, using the same offset for subsequent moves.
+            fun initialSeekDistance(dx: Float, slop: Float): Float {
+                val distance = dx - dx.coerceIn(-slop, slop)
+                currentSeekDrag?.invoke(SeekDragPhase.MOVE, distance / size.width.coerceAtLeast(1))
+                return distance
+            }
             fun finish(phase: SeekDragPhase) {
                 if (taken) currentSeekDrag?.invoke(phase, dragged / size.width.coerceAtLeast(1))
                 taken = false
@@ -302,7 +309,7 @@ internal fun PlayerInteractionLayer(
                                     LandscapeGestureKind.HORIZONTAL_SEEK -> {
                                         if (canStart && currentSeekDrag?.invoke(SeekDragPhase.START, 0f) == true) {
                                             activeLandscapeMode = LandscapeGestureKind.HORIZONTAL_SEEK
-                                            landscapeDx = 0f
+                                            landscapeDx = initialSeekDistance(moved.x, slop)
                                             change.consume()
                                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         } else {
@@ -344,10 +351,10 @@ internal fun PlayerInteractionLayer(
                         taken = currentWindowFocused && currentEnabled &&
                             lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
                             currentSeekDrag?.invoke(SeekDragPhase.START, 0f) == true
-                        if (!taken) break
+                        // Even a rejected swipe must cancel the tap detector.
                         change.consume()
-                        dragged = 0f
-                        // Seeking starts directly from a swipe without changing the selected playback speed.
+                        if (!taken) break
+                        dragged = initialSeekDistance(moved.x, seekSlop)
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     }
                 }

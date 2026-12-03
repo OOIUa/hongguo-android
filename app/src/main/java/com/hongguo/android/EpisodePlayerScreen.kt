@@ -570,8 +570,8 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                             }
                         }
                     }
-                    // A tap shows or hides the controls and a double tap anywhere plays or pauses. The progress moves
-                    // only by holding until 2× and then dragging sideways (no side double-tap skips, issue #3).
+                    // A tap toggles controls and a double tap toggles playback. Swipe sideways to seek
+                    // when enabled. Once a long press starts, moving keeps the temporary speed until release.
                     if (!touchLocked) PlayerInteractionLayer(modifier = Modifier.fillMaxSize().testTag("player_toggle"),
                         enabled = !sheetOpen && !inPip, onTap = { cleanScreen = !cleanScreen },
                         onDoubleTap = { togglePlayback() },

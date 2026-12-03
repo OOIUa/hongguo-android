@@ -220,6 +220,52 @@ class PlayerHoldSpeedGestureTest {
         }
     }
 
+    @Test fun singleMovePortraitSwipeSeeksForward() = checkSingleMoveSeek(landscape = false)
+
+    @Test fun singleMoveLandscapeSwipeSeeksBackward() = checkSingleMoveSeek(landscape = true)
+
+    private fun checkSingleMoveSeek(landscape: Boolean) {
+        val seeks = mutableListOf<Pair<SeekDragPhase, Float>>()
+        var taps = 0
+        compose.setContent {
+            PlayerInteractionLayer(Modifier.testTag("gesture_layer"), onTap = { taps++ }, onHoldSpeedChange = {},
+                landscapeGestures = if (landscape) PlayerGestureSettings(horizontal = LandscapeHorizontalGesture.SEEK) else null,
+                onSeekDrag = { phase, fraction -> seeks += phase to fraction; true })
+        }
+        var expected = 0f
+        compose.onNodeWithTag("gesture_layer").performTouchInput {
+            val slop = if (landscape) viewConfiguration.touchSlop else maxOf(32.dp.toPx(), viewConfiguration.touchSlop * 4f)
+            expected = (.5f - slop / width) * (if (landscape) -1f else 1f)
+            down(Offset(width * (if (landscape) .75f else .25f), center.y))
+            moveTo(Offset(width * (if (landscape) .25f else .75f), center.y))
+            up()
+        }
+        compose.runOnIdle {
+            assertEquals(listOf(SeekDragPhase.START, SeekDragPhase.MOVE, SeekDragPhase.END), seeks.map { it.first })
+            assertEquals(expected, seeks[1].second, .001f)
+            assertEquals(expected, seeks.last().second, .001f)
+            assertEquals(0, taps)
+        }
+    }
+
+    @Test fun refusedSingleMoveSwipeDoesNotTap() {
+        val phases = mutableListOf<SeekDragPhase>()
+        var taps = 0
+        compose.setContent {
+            PlayerInteractionLayer(Modifier.testTag("gesture_layer"), onTap = { taps++ }, onHoldSpeedChange = {},
+                onSeekDrag = { phase, _ -> phases += phase; false })
+        }
+        compose.onNodeWithTag("gesture_layer").performTouchInput {
+            down(Offset(width * .25f, center.y))
+            moveTo(Offset(width * .75f, center.y))
+            up()
+        }
+        compose.runOnIdle {
+            assertEquals(listOf(SeekDragPhase.START), phases)
+            assertEquals(0, taps)
+        }
+    }
+
     @Test fun refusedDirectDragNeitherSeeksNorTaps() {
         val phases = mutableListOf<SeekDragPhase>()
         var taps = 0
