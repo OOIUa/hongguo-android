@@ -456,7 +456,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                 val start = when (kind) {
                     LandscapeGestureKind.BRIGHTNESS -> brightnessController.readLevel()
                     LandscapeGestureKind.VOLUME -> volumeController.readLevel()
-                    LandscapeGestureKind.HORIZONTAL_SEEK -> return@vertical false
+                    LandscapeGestureKind.HORIZONTAL_SEEK, LandscapeGestureKind.SWITCH_EPISODE -> return@vertical false
                 }
                 verticalGestureStart = start
                 verticalGestureActive = true
@@ -474,7 +474,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                 val applied = when (kind) {
                     LandscapeGestureKind.BRIGHTNESS -> brightnessController.applyLevel(next)
                     LandscapeGestureKind.VOLUME -> volumeController.applyLevel(next)
-                    LandscapeGestureKind.HORIZONTAL_SEEK -> return@vertical false
+                    LandscapeGestureKind.HORIZONTAL_SEEK, LandscapeGestureKind.SWITCH_EPISODE -> return@vertical false
                 }
                 gestureHud = kind to applied
                 true
@@ -584,7 +584,12 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                             (if (cleanScreen) "显示控制栏" else "隐藏控制栏") to { cleanScreen = !cleanScreen },
                         ), onSeekDrag = seekDrag,
                         landscapeGestures = if (landscape) state.playerGestures else null,
-                        onLandscapeVerticalDrag = if (landscape) landscapeVerticalDrag else null)
+                        onLandscapeVerticalDrag = if (landscape) landscapeVerticalDrag else null,
+                        onLandscapeEpisodeChange = { direction ->
+                            if (landscape && active && !seeking && scrollSyncing == null && page == selected) {
+                                if (direction > 0) model.nextEpisode() else model.previousEpisode()
+                            }
+                        })
                 }
                 when {
                     // The small window shows only the picture, or a small spinner while the next one loads.

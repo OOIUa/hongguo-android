@@ -90,6 +90,30 @@ class PlayerGesturesTest {
         )
     }
 
+    @Test fun episodeSwipeIsConfigurablePerSideAndLeavesHorizontalSeekAlone() {
+        val action = LandscapeVerticalGesture.fromKey("switch_episode", LandscapeVerticalGesture.NONE)
+        assertEquals(LandscapeVerticalGesture.SWITCH_EPISODE, action)
+        val left = PlayerGestureSettings(leftVertical = action)
+        val right = PlayerGestureSettings(rightVertical = action)
+        assertEquals(LandscapeGestureKind.SWITCH_EPISODE, resolveLandscapeGestureKind(250f, 1000f, 5f, -60f, left))
+        assertEquals(LandscapeGestureKind.VOLUME, resolveLandscapeGestureKind(750f, 1000f, 5f, -60f, left))
+        assertEquals(LandscapeGestureKind.SWITCH_EPISODE, resolveLandscapeGestureKind(750f, 1000f, 5f, 60f, right))
+        assertEquals(LandscapeGestureKind.BRIGHTNESS, resolveLandscapeGestureKind(250f, 1000f, 5f, 60f, right))
+        assertEquals(LandscapeGestureKind.HORIZONTAL_SEEK, resolveLandscapeGestureKind(750f, 1000f, 60f, 5f, right))
+    }
+
+    @Test fun episodeSwipeUsesProjectedDistanceAndChangesAtMostOneEpisode() {
+        assertEquals(1, landscapeEpisodeDirection(-150f, 0f, 500f))
+        assertEquals(-1, landscapeEpisodeDirection(150f, 0f, 500f))
+        assertEquals(0, landscapeEpisodeDirection(-149f, 0f, 500f))
+        assertEquals(0, landscapeEpisodeDirection(149f, 0f, 500f))
+        assertEquals(0, landscapeEpisodeDirection(150f, 0f, 1000f))
+        assertEquals(1, landscapeEpisodeDirection(-70f, -500f, 500f))
+        assertEquals(-1, landscapeEpisodeDirection(70f, 500f, 500f))
+        assertEquals(0, landscapeEpisodeDirection(160f, -500f, 500f))
+        assertEquals(1, landscapeEpisodeDirection(-400f, -5000f, 500f))
+    }
+
     @Test fun verticalAdjustmentScalesAndClampsCleanly() {
         // 400px tall container -> effective span 260px (0.65 * 400), upward drag increases level.
         assertEquals(0.75f, adjustedVerticalGestureLevel(0.5f, -65f, 400f, 360f), 0.001f)

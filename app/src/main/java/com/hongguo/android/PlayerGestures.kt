@@ -59,6 +59,7 @@ import kotlin.math.roundToInt
 enum class LandscapeVerticalGesture(val key: String, val label: String) {
     BRIGHTNESS("brightness", "调节亮度"),
     VOLUME("volume", "调节音量"),
+    SWITCH_EPISODE("switch_episode", "切换剧集"),
     NONE("none", "关闭");
 
     companion object {
@@ -97,7 +98,7 @@ data class PlayerGestureSettings(
 }
 
 /** Active landscape drag gesture kind once direction is locked. */
-internal enum class LandscapeGestureKind { BRIGHTNESS, VOLUME, HORIZONTAL_SEEK }
+internal enum class LandscapeGestureKind { BRIGHTNESS, VOLUME, SWITCH_EPISODE, HORIZONTAL_SEEK }
 
 /** Lifecycle phases for a vertical landscape gesture (brightness or volume). */
 internal enum class LandscapeDragPhase { START, MOVE, END, CANCEL }
@@ -136,6 +137,7 @@ internal fun resolveLandscapeGestureKind(
         when (action) {
             LandscapeVerticalGesture.BRIGHTNESS -> LandscapeGestureKind.BRIGHTNESS
             LandscapeVerticalGesture.VOLUME -> LandscapeGestureKind.VOLUME
+            LandscapeVerticalGesture.SWITCH_EPISODE -> LandscapeGestureKind.SWITCH_EPISODE
             LandscapeVerticalGesture.NONE -> null
         }
     } else {
@@ -143,6 +145,18 @@ internal fun resolveLandscapeGestureKind(
             LandscapeHorizontalGesture.SEEK -> LandscapeGestureKind.HORIZONTAL_SEEK
             LandscapeHorizontalGesture.NONE -> null
         }
+    }
+}
+
+/** Match iOS: project the swipe 180 ms ahead and require 30% of the screen height. */
+internal fun landscapeEpisodeDirection(translation: Float, velocity: Float, height: Float): Int {
+    if (height <= 0f) return 0
+    val projected = translation + velocity * 0.18f
+    val threshold = height * 3f / 10f
+    return when {
+        projected <= -threshold -> 1
+        projected >= threshold -> -1
+        else -> 0
     }
 }
 
@@ -305,7 +319,7 @@ internal fun PlayerGestureHud(
             percent < 50 -> AppIcons.VolumeDown
             else -> AppIcons.VolumeUp
         }
-        LandscapeGestureKind.HORIZONTAL_SEEK -> return
+        LandscapeGestureKind.HORIZONTAL_SEEK, LandscapeGestureKind.SWITCH_EPISODE -> return
     }
     val label = if (kind == LandscapeGestureKind.BRIGHTNESS) "亮度" else "音量"
     Column(

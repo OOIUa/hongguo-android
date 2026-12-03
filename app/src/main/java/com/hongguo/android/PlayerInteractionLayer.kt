@@ -27,6 +27,8 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.customActions
@@ -125,6 +127,7 @@ internal fun PlayerInteractionLayer(
     /** Non-null in landscape full screen: enables configurable left/right vertical and direct horizontal gestures. */
     landscapeGestures: PlayerGestureSettings? = null,
     onLandscapeVerticalDrag: ((LandscapeGestureKind, LandscapeDragPhase, Float) -> Boolean)? = null,
+    onLandscapeEpisodeChange: ((Int) -> Unit)? = null,
 ) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val haptics = LocalHapticFeedback.current
@@ -136,6 +139,7 @@ internal fun PlayerInteractionLayer(
     val currentSeekDrag by rememberUpdatedState(onSeekDrag)
     val currentLandscapeGestures by rememberUpdatedState(landscapeGestures)
     val currentLandscapeVerticalDrag by rememberUpdatedState(onLandscapeVerticalDrag)
+    val currentEpisodeChange by rememberUpdatedState(onLandscapeEpisodeChange)
     val hasLandscapeGestures = landscapeGestures != null
     // Status bar / gesture areas, measured even while the bars are hidden in full screen.
     val density = LocalDensity.current
@@ -215,10 +219,13 @@ internal fun PlayerInteractionLayer(
                 taken = false
                 dragged = 0f
             }
-            fun finishLandscape(commit: Boolean) {
+            fun finishLandscape(commit: Boolean, episodeDirection: Int = 0) {
                 val mode = activeLandscapeMode ?: return
                 activeLandscapeMode = null
                 when (mode) {
+                    LandscapeGestureKind.SWITCH_EPISODE -> {
+                        if (commit && episodeDirection != 0) currentEpisodeChange?.invoke(episodeDirection)
+                    }
                     LandscapeGestureKind.HORIZONTAL_SEEK -> {
                         val phase = if (commit) SeekDragPhase.END else SeekDragPhase.CANCEL
                         currentSeekDrag?.invoke(phase, landscapeDx / size.width.coerceAtLeast(1))
@@ -244,6 +251,10 @@ internal fun PlayerInteractionLayer(
                         seekDragMayStart(down.position.y, size.height.toFloat(), currentEdges.top, currentEdges.bottom)
                     }
                     if (!allowedToStart) return@awaitEachGesture
+                    val episodeVelocity = currentLandscapeGestures?.takeIf {
+                        it.leftVertical == LandscapeVerticalGesture.SWITCH_EPISODE ||
+                            it.rightVertical == LandscapeVerticalGesture.SWITCH_EPISODE
+                    }?.let { VelocityTracker().apply { addPointerInputChange(down) } }
                     // Leave room for a short sideways arc before a portrait episode swipe.
                     val seekSlop = maxOf(32.dp.toPx(), viewConfiguration.touchSlop * 4f)
                     var swipedSideways = false
@@ -256,9 +267,19 @@ internal fun PlayerInteractionLayer(
                             break
                         }
                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        episodeVelocity?.addPointerInputChange(change)
                         if (!change.pressed) {
-                            // The shade or another window taking focus mid-drag means the finger was not seeking.
-                            finishLandscape(commit = currentWindowFocused)
+                            // Android can deliver cancellation as a consumed up event.
+                            val direction = if (activeLandscapeMode == LandscapeGestureKind.SWITCH_EPISODE &&
+                                !change.isConsumed && currentEnabled && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+                            ) {
+                                landscapeEpisodeDirection(
+                                    change.position.y - down.position.y,
+                                    episodeVelocity?.calculateVelocity()?.y ?: 0f,
+                                    size.height.toFloat(),
+                                )
+                            } else 0
+                            finishLandscape(commit = currentWindowFocused, episodeDirection = direction)
                             finish(if (currentWindowFocused) SeekDragPhase.END else SeekDragPhase.CANCEL)
                             break
                         }
@@ -274,6 +295,7 @@ internal fun PlayerInteractionLayer(
                             val delta = change.positionChangeIgnoreConsumed()
                             change.consume()
                             when (currentMode) {
+                                LandscapeGestureKind.SWITCH_EPISODE -> Unit // Commit only on release.
                                 LandscapeGestureKind.HORIZONTAL_SEEK -> {
                                     landscapeDx += delta.x
                                     currentSeekDrag?.invoke(SeekDragPhase.MOVE, landscapeDx / size.width.coerceAtLeast(1))
@@ -306,6 +328,11 @@ internal fun PlayerInteractionLayer(
                                 val canStart = currentWindowFocused && currentEnabled &&
                                     lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
                                 when (kind) {
+                                    LandscapeGestureKind.SWITCH_EPISODE -> {
+                                        if (canStart && currentEpisodeChange != null) activeLandscapeMode = kind
+                                        else landscapeDismissed = true
+                                        change.consume()
+                                    }
                                     LandscapeGestureKind.HORIZONTAL_SEEK -> {
                                         if (canStart && currentSeekDrag?.invoke(SeekDragPhase.START, 0f) == true) {
                                             activeLandscapeMode = LandscapeGestureKind.HORIZONTAL_SEEK

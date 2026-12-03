@@ -26,7 +26,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** Real Compose pointer dispatch for landscape brightness, volume, horizontal seek and top-bar status. */
+/** Real Compose pointer dispatch for landscape gestures and top-bar status. */
 @RunWith(AndroidJUnit4::class)
 class LandscapePlayerGesturesTest {
     @get:Rule val compose = createComposeRule()
@@ -79,6 +79,46 @@ class LandscapePlayerGesturesTest {
             assertEquals(LandscapeDragPhase.END, events.last().second)
             assertTrue("downward drag reports positive dy", events.last().third > 0f)
             assertEquals(0, taps)
+        }
+    }
+
+    @Test fun episodeSwipesCommitOnceOnReleaseAndIgnoreCancellation() {
+        val changes = mutableListOf<Int>()
+        var taps = 0
+        var adjustments = 0
+        compose.setContent {
+            PlayerInteractionLayer(
+                modifier = Modifier.testTag("landscape_gesture_layer"),
+                onTap = { taps++ },
+                onHoldSpeedChange = {},
+                landscapeGestures = PlayerGestureSettings(
+                    leftVertical = LandscapeVerticalGesture.SWITCH_EPISODE,
+                    rightVertical = LandscapeVerticalGesture.SWITCH_EPISODE,
+                ),
+                onLandscapeEpisodeChange = { changes += it },
+                onLandscapeVerticalDrag = { _, _, _ -> adjustments++; true },
+            )
+        }
+        val surface = compose.onNodeWithTag("landscape_gesture_layer")
+        surface.performTouchInput {
+            down(Offset(width * .25f, height * .70f))
+            moveTo(Offset(width * .25f, height * .30f))
+        }
+        compose.runOnIdle { assertTrue(changes.isEmpty()) }
+        surface.performTouchInput { up() }
+        surface.performTouchInput {
+            swipe(Offset(width * .75f, height * .30f), Offset(width * .75f, height * .70f), durationMillis = 200)
+        }
+        compose.runOnIdle { assertEquals(listOf(1, -1), changes) }
+        surface.performTouchInput {
+            down(Offset(width * .25f, height * .70f))
+            moveTo(Offset(width * .25f, height * .30f))
+            cancel()
+        }
+        compose.runOnIdle {
+            assertEquals(listOf(1, -1), changes)
+            assertEquals(0, taps)
+            assertEquals(0, adjustments)
         }
     }
 
@@ -202,13 +242,13 @@ class PlaybackGestureSettingsPersistenceTest {
                     PlaybackSettingsScreen(state, model, onBack = {})
                 }
             }
-            compose.onNodeWithTag("settings_gesture_left_volume").performScrollTo().performClick()
+            compose.onNodeWithTag("settings_gesture_left_switch_episode").performScrollTo().performClick()
             compose.onNodeWithTag("settings_gesture_right_brightness").performScrollTo().performClick()
             compose.onNodeWithTag("settings_gesture_horizontal_none").performScrollTo().performClick()
             compose.runOnIdle {
                 assertEquals(
                     PlayerGestureSettings(
-                        leftVertical = LandscapeVerticalGesture.VOLUME,
+                        leftVertical = LandscapeVerticalGesture.SWITCH_EPISODE,
                         rightVertical = LandscapeVerticalGesture.BRIGHTNESS,
                         horizontal = LandscapeHorizontalGesture.NONE,
                     ),
@@ -221,7 +261,7 @@ class PlaybackGestureSettingsPersistenceTest {
             try {
                 compose.runOnIdle {
                     val fresh = ViewModelProvider(store, ViewModelProvider.AndroidViewModelFactory(app))[HongguoViewModel::class.java]
-                    assertEquals(LandscapeVerticalGesture.VOLUME, fresh.state.value.playerGestures.leftVertical)
+                    assertEquals(LandscapeVerticalGesture.SWITCH_EPISODE, fresh.state.value.playerGestures.leftVertical)
                     assertEquals(LandscapeVerticalGesture.BRIGHTNESS, fresh.state.value.playerGestures.rightVertical)
                     assertEquals(LandscapeHorizontalGesture.NONE, fresh.state.value.playerGestures.horizontal)
                 }
