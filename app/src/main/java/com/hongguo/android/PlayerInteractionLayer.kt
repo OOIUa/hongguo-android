@@ -104,9 +104,9 @@ internal fun Modifier.playerPinch(enabled: Boolean, onDecided: (Boolean) -> Unit
  * enabled and decide whether to accept a hold in its callback without losing tap-to-resume.
  * Taps report where they landed as a fraction of the width. With [onDoubleTap] set, a single tap waits out the
  * double-tap timeout before it fires.
- * With [onSeekDrag] set, holding until 2× and then moving sideways moves the progress (reported as a fraction of the
- * width); START answers whether the drag is taken, and the 2× ends once it is. A drag without the long press first is
- * never a seek, so swipes, the notification shade and other quick movements cannot move the progress.
+ * A deliberate sideways swipe seeks without first holding. Once a long press starts 2×, movement belongs to
+ * that hold until release and cannot become a seek or a landscape adjustment. Vertical portrait swipes still
+ * belong to the episode pager; landscape swipes continue to follow the user's gesture settings.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -237,8 +237,8 @@ internal fun PlayerInteractionLayer(
                         seekDragMayStart(down.position.y, size.height.toFloat(), currentEdges.top, currentEdges.bottom)
                     }
                     if (!allowedToStart) return@awaitEachGesture
-                    // Where the finger was when the long press switched to 2×; sideways movement from there seeks.
-                    var anchorX: Float? = null
+                    // Leave room for a short sideways arc before a portrait episode swipe.
+                    val seekSlop = maxOf(32.dp.toPx(), viewConfiguration.touchSlop * 4f)
                     var swipedSideways = false
                     var landscapeDismissed = false
                     while (true) {
@@ -253,6 +253,13 @@ internal fun PlayerInteractionLayer(
                             // The shade or another window taking focus mid-drag means the finger was not seeking.
                             finishLandscape(commit = currentWindowFocused)
                             finish(if (currentWindowFocused) SeekDragPhase.END else SeekDragPhase.CANCEL)
+                            break
+                        }
+                        // Long press owns the rest of this gesture, including sideways/vertical drift.
+                        if (holding) continue
+                        if (change.isConsumed) {
+                            finishLandscape(commit = false)
+                            finish(SeekDragPhase.CANCEL)
                             break
                         }
                         val currentMode = activeLandscapeMode
@@ -277,76 +284,70 @@ internal fun PlayerInteractionLayer(
                             currentSeekDrag?.invoke(SeekDragPhase.MOVE, dragged / size.width.coerceAtLeast(1))
                             continue
                         }
-                        if (!holding) {
-                            if (hasLandscapeGestures) {
-                                if (landscapeDismissed) {
-                                    change.consume()
-                                    continue
-                                }
-                                val moved = change.position - down.position
-                                val slop = viewConfiguration.touchSlop
-                                if (kotlin.math.abs(moved.x) > slop || kotlin.math.abs(moved.y) > slop) {
-                                    val settings = currentLandscapeGestures
-                                    val kind = if (settings != null) {
-                                        resolveLandscapeGestureKind(down.position.x, size.width.toFloat(), moved.x, moved.y, settings)
-                                    } else null
-                                    val canStart = currentWindowFocused && currentEnabled &&
-                                        lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
-                                    when (kind) {
-                                        LandscapeGestureKind.HORIZONTAL_SEEK -> {
-                                            if (canStart && currentSeekDrag?.invoke(SeekDragPhase.START, 0f) == true) {
-                                                activeLandscapeMode = LandscapeGestureKind.HORIZONTAL_SEEK
-                                                landscapeDx = 0f
-                                                change.consume()
-                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            } else {
-                                                landscapeDismissed = true
-                                                change.consume()
-                                            }
-                                        }
-                                        LandscapeGestureKind.BRIGHTNESS, LandscapeGestureKind.VOLUME -> {
-                                            if (canStart && currentLandscapeVerticalDrag?.invoke(kind, LandscapeDragPhase.START, 0f) == true) {
-                                                activeLandscapeMode = kind
-                                                landscapeDy = 0f
-                                                change.consume()
-                                            } else {
-                                                landscapeDismissed = true
-                                                change.consume()
-                                            }
-                                        }
-                                        null -> {
+                        if (hasLandscapeGestures) {
+                            if (landscapeDismissed) {
+                                change.consume()
+                                continue
+                            }
+                            val moved = change.position - down.position
+                            val slop = viewConfiguration.touchSlop
+                            if (kotlin.math.abs(moved.x) > slop || kotlin.math.abs(moved.y) > slop) {
+                                val settings = currentLandscapeGestures
+                                val kind = if (settings != null) {
+                                    resolveLandscapeGestureKind(down.position.x, size.width.toFloat(), moved.x, moved.y, settings)
+                                } else null
+                                val canStart = currentWindowFocused && currentEnabled &&
+                                    lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+                                when (kind) {
+                                    LandscapeGestureKind.HORIZONTAL_SEEK -> {
+                                        if (canStart && currentSeekDrag?.invoke(SeekDragPhase.START, 0f) == true) {
+                                            activeLandscapeMode = LandscapeGestureKind.HORIZONTAL_SEEK
+                                            landscapeDx = 0f
+                                            change.consume()
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        } else {
                                             landscapeDismissed = true
                                             change.consume()
                                         }
                                     }
+                                    LandscapeGestureKind.BRIGHTNESS, LandscapeGestureKind.VOLUME -> {
+                                        if (canStart && currentLandscapeVerticalDrag?.invoke(kind, LandscapeDragPhase.START, 0f) == true) {
+                                            activeLandscapeMode = kind
+                                            landscapeDy = 0f
+                                            change.consume()
+                                        } else {
+                                            landscapeDismissed = true
+                                            change.consume()
+                                        }
+                                    }
+                                    null -> {
+                                        landscapeDismissed = true
+                                        change.consume()
+                                    }
                                 }
-                                continue
                             }
-                            // Portrait: before the long press a drag is never a seek. A clearly sideways swipe does nothing at all:
-                            // consuming it cancels the tap and the long press. It is consumed only on the Final pass, after
-                            // the VerticalPager above has seen the event: a Main-pass consumption made the pager drop the
-                            // whole gesture, so a thumb swipe that opened with a short sideways arc never changed the
-                            // episode. The tap detector below this modifier checks the Final pass and still cancels.
-                            val moved = change.position - down.position
-                            if (!swipedSideways && kotlin.math.abs(moved.x) > viewConfiguration.touchSlop &&
-                                isSidewaysDrag(moved.x, moved.y)) swipedSideways = true
+                            continue
+                        }
+                        if (onSeekDrag == null) continue
+                        val moved = change.position - down.position
+                        val sideways = isSidewaysDrag(moved.x, moved.y)
+                        if (kotlin.math.abs(moved.x) <= seekSlop || !sideways) {
+                            // Cancel taps/holds, but let the pager see the movement before the Final pass.
+                            if (!swipedSideways && kotlin.math.abs(moved.x) > viewConfiguration.touchSlop && sideways)
+                                swipedSideways = true
                             if (swipedSideways) {
                                 awaitPointerEvent(PointerEventPass.Final).changes
                                     .firstOrNull { it.id == down.id }?.consume()
                             }
                             continue
                         }
-                        if (onSeekDrag == null) continue
-                        val anchor = anchorX ?: change.position.x.also { anchorX = it }
-                        if (kotlin.math.abs(change.position.x - anchor) <= viewConfiguration.touchSlop) continue
                         taken = currentWindowFocused && currentEnabled &&
                             lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
                             currentSeekDrag?.invoke(SeekDragPhase.START, 0f) == true
                         if (!taken) break
                         change.consume()
                         dragged = 0f
-                        // Moving the progress takes over from 2×: play at the normal speed and show the progress bar.
-                        currentHoldChange(false)
+                        // Seeking starts directly from a swipe without changing the selected playback speed.
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     }
                 }

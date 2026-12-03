@@ -99,9 +99,9 @@ class PlayerHoldSpeedGestureTest {
         }
     }
 
-    /** Long press until 2×, then move sideways: the 2× ends and the drag moves the progress (issue #3). */
-    @Test fun dragAfterLongPressSeeksWithoutTappingOrPaging() {
-        val phases = mutableListOf<Pair<SeekDragPhase, Float>>()
+    /** Small drift and deliberate movement must stay at 2× until release, without seeking or paging. */
+    @Test fun movementAfterLongPressKeepsDoubleSpeedUntilRelease() {
+        val seeks = mutableListOf<Pair<SeekDragPhase, Float>>()
         var taps = 0
         val holds = mutableListOf<Boolean>()
         lateinit var pager: PagerState
@@ -110,7 +110,7 @@ class PlayerHoldSpeedGestureTest {
                 pager = rememberPagerState(pageCount = { 3 })
                 VerticalPager(pager, Modifier.fillMaxSize()) {
                     PlayerInteractionLayer(Modifier.testTag("gesture_layer"), onTap = { taps++ }, onHoldSpeedChange = holds::add,
-                        onSeekDrag = { phase, fraction -> phases += phase to fraction; true })
+                        onSeekDrag = { phase, fraction -> seeks += phase to fraction; true })
                 }
             }
         }
@@ -119,24 +119,38 @@ class PlayerHoldSpeedGestureTest {
         compose.mainClock.advanceTimeBy(holdMillis)
         compose.runOnIdle { assertEquals(listOf(true), holds) }
         compose.onNodeWithTag("gesture_layer").performTouchInput {
-            for (step in 1..10) moveTo(Offset(width * (.2f + .05f * step), center.y))
-            up()
+            val start = Offset(width * .2f, center.y)
+            // Include an initial event to cover the old seek anchor, then drift past the old threshold both ways.
+            moveTo(start + Offset(1f, 0f))
+            moveTo(start + Offset(viewConfiguration.touchSlop * 2f, 0f))
+            moveTo(start - Offset(viewConfiguration.touchSlop * 2f, 0f))
         }
+        compose.runOnIdle {
+            assertEquals("small sideways drift keeps 2×", listOf(true), holds)
+            assertEquals(0, pager.currentPage)
+        }
+        compose.onNodeWithTag("gesture_layer").performTouchInput {
+            for (step in 1..10) moveTo(Offset(width * (.2f + .05f * step), center.y - height * .025f * step))
+        }
+        compose.runOnIdle {
+            assertEquals("moving while held keeps 2×", listOf(true), holds)
+            assertEquals(0, taps)
+            assertTrue("The gesture must not seek", seeks.isEmpty())
+            assertEquals(0, pager.currentPage)
+        }
+        compose.onNodeWithTag("gesture_layer").performTouchInput { up() }
         compose.mainClock.advanceTimeBy(100)
         compose.runOnIdle {
-            assertEquals(SeekDragPhase.START, phases.first().first)
-            assertEquals(SeekDragPhase.END, phases.last().first)
-            assertTrue(phases.last().second in .35f..0.55f)
-            assertEquals("the seek ends 2× as it starts", listOf(true, false), holds.distinct())
-            assertFalse(holds.last())
+            assertEquals(listOf(true, false), holds)
             assertEquals(0, taps)
+            assertTrue("The gesture must not seek", seeks.isEmpty())
             assertEquals(0, pager.currentPage)
         }
     }
 
-    /** Without the long press, a sideways swipe neither seeks nor taps, and an upward swipe still changes the page. */
-    @Test fun swipeWithoutLongPressNeverSeeks() {
-        val phases = mutableListOf<SeekDragPhase>()
+    /** Horizontal swipes seek directly; vertical swipes still change episodes without seeking. */
+    @Test fun sidewaysSwipeSeeksWithoutHoldingAndVerticalSwipeStillPages() {
+        val seeks = mutableListOf<Pair<SeekDragPhase, Float>>()
         var taps = 0
         val holds = mutableListOf<Boolean>()
         lateinit var pager: PagerState
@@ -145,7 +159,7 @@ class PlayerHoldSpeedGestureTest {
                 pager = rememberPagerState(pageCount = { 3 })
                 VerticalPager(pager, Modifier.fillMaxSize()) {
                     PlayerInteractionLayer(Modifier.testTag("gesture_layer"), onTap = { taps++ }, onHoldSpeedChange = holds::add,
-                        onSeekDrag = { phase, _ -> phases += phase; true })
+                        onSeekDrag = { phase, fraction -> seeks += phase to fraction; true })
                 }
             }
         }
@@ -153,17 +167,20 @@ class PlayerHoldSpeedGestureTest {
             swipe(Offset(width * .2f, center.y), Offset(width * .7f, center.y), 400)
         }
         compose.runOnIdle {
-            assertTrue(phases.isEmpty())
             assertEquals(0, taps)
             assertFalse(holds.any { it })
             assertEquals(0, pager.currentPage)
+            assertEquals(SeekDragPhase.START, seeks.first().first)
+            assertEquals(SeekDragPhase.END, seeks.last().first)
+            assertTrue(seeks.last().second > .2f)
+            seeks.clear()
         }
         compose.onNodeWithTag("gesture_layer").performTouchInput {
             swipe(Offset(center.x, height * .8f), Offset(center.x, height * .2f), 300)
         }
         compose.runOnIdle {
-            assertTrue("an upward swipe still changes the episode", phases.isEmpty())
             assertEquals(1, pager.currentPage)
+            assertTrue(seeks.isEmpty())
         }
     }
 
@@ -172,7 +189,7 @@ class PlayerHoldSpeedGestureTest {
      * swipe: the page still changes, and the gesture neither taps, holds nor seeks.
      */
     @Test fun swipeThatStartsSidewaysStillChangesThePage() {
-        val phases = mutableListOf<SeekDragPhase>()
+        val seeks = mutableListOf<Pair<SeekDragPhase, Float>>()
         var taps = 0
         val holds = mutableListOf<Boolean>()
         lateinit var pager: PagerState
@@ -181,7 +198,7 @@ class PlayerHoldSpeedGestureTest {
                 pager = rememberPagerState(pageCount = { 3 })
                 VerticalPager(pager, Modifier.fillMaxSize()) {
                     PlayerInteractionLayer(Modifier.testTag("gesture_layer"), onTap = { taps++ }, onHoldSpeedChange = holds::add,
-                        onSeekDrag = { phase, _ -> phases += phase; true })
+                        onSeekDrag = { phase, fraction -> seeks += phase to fraction; true })
                 }
             }
         }
@@ -197,29 +214,27 @@ class PlayerHoldSpeedGestureTest {
         }
         compose.runOnIdle {
             assertEquals("the swipe changes the episode", 1, pager.currentPage)
-            assertTrue(phases.isEmpty())
             assertEquals(0, taps)
+            assertTrue("The gesture must not seek", seeks.isEmpty())
             assertFalse(holds.any { it })
         }
     }
 
-    @Test fun refusedDragNeitherSeeksNorTaps() {
+    @Test fun refusedDirectDragNeitherSeeksNorTaps() {
         val phases = mutableListOf<SeekDragPhase>()
         var taps = 0
+        val holds = mutableListOf<Boolean>()
         compose.setContent {
-            PlayerInteractionLayer(Modifier.testTag("gesture_layer"), onTap = { taps++ }, onHoldSpeedChange = {},
+            PlayerInteractionLayer(Modifier.testTag("gesture_layer"), onTap = { taps++ }, onHoldSpeedChange = holds::add,
                 onSeekDrag = { phase, _ -> phases += phase; false })
         }
-        compose.mainClock.autoAdvance = false
-        beginHold()
         compose.onNodeWithTag("gesture_layer").performTouchInput {
-            for (step in 1..10) moveTo(Offset(width * (.25f + .05f * step), center.y))
-            up()
+            swipe(Offset(width * .2f, center.y), Offset(width * .8f, center.y), 300)
         }
-        compose.mainClock.advanceTimeBy(100)
         compose.runOnIdle {
             assertEquals(listOf(SeekDragPhase.START), phases)
             assertEquals(0, taps)
+            assertTrue(holds.isEmpty())
         }
     }
 

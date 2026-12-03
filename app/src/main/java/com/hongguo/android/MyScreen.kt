@@ -1157,7 +1157,7 @@ internal fun PlaybackSettingsScreen(state: HongguoUiState, model: HongguoViewMod
                     onSelect = model::setLandscapeHorizontalGesture,
                 )
                 Text(
-                    text = "长按画面仍支持临时加速，长按后左右拖动可随时调节进度。",
+                    text = "长按画面可临时加速，松手恢复。",
                     color = Muted,
                     fontSize = 12.sp,
                     lineHeight = 19.sp,
