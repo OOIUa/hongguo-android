@@ -16,6 +16,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeUp
 import androidx.lifecycle.ViewModelProvider
 import androidx.media3.common.PlaybackParameters
@@ -75,6 +76,91 @@ class LandscapePlayerLockTest {
     }
 
     @After fun removeLocalMedia() { if (::media.isInitialized) media.delete() }
+
+    @Test fun directHorizontalSwipesSeekBothWaysAndPreservePauseInEitherOrientation() {
+        val seeks = mutableListOf<Long>()
+        compose.runOnIdle { player.addListener(object : Player.Listener {
+            override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {
+                if (reason == Player.DISCONTINUITY_REASON_SEEK) seeks += new.positionMs
+            }
+        }) }
+        for (landscape in listOf(false, true)) {
+            rotate(landscape)
+            compose.runOnIdle {
+                player.pause()
+                player.seekTo(40_000)
+            }
+            compose.waitUntil(5_000) { compose.runOnIdle { player.currentPosition in 39_000..41_000 } }
+            compose.runOnIdle { seeks.clear() }
+            val toggle = compose.onNodeWithTag("player_toggle")
+            toggle.performTouchInput {
+                swipe(Offset(width * .2f, center.y), Offset(width * .8f, center.y), 300)
+            }
+            compose.waitUntil(5_000) { compose.runOnIdle { seeks.isNotEmpty() } }
+            var forwardPosition = 0L
+            compose.runOnIdle {
+                forwardPosition = seeks.last()
+                assertTrue("Right swipe must fast-forward: $seeks", forwardPosition > 45_000)
+                assertTrue("Seeking must preserve pause", !player.playWhenReady)
+                seeks.clear()
+            }
+            toggle.performTouchInput {
+                swipe(Offset(width * .8f, center.y), Offset(width * .2f, center.y), 300)
+            }
+            compose.waitUntil(5_000) { compose.runOnIdle { seeks.isNotEmpty() } }
+            compose.runOnIdle {
+                assertTrue("Left swipe must rewind: $seeks", seeks.last() < forwardPosition - 5_000)
+                assertTrue("Seeking must preserve pause", !player.playWhenReady)
+                assertEquals(1f, player.playbackParameters.speed, .001f)
+            }
+        }
+    }
+
+    @Test fun unlockedHoldMovementKeepsDoubleSpeedAndNeverSeeksInEitherOrientation() {
+        val seeks = mutableListOf<Long>()
+        compose.runOnIdle { player.addListener(object : Player.Listener {
+            override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {
+                if (reason == Player.DISCONTINUITY_REASON_SEEK) seeks += new.positionMs
+            }
+        }) }
+        for (landscape in listOf(false, true)) {
+            rotate(landscape)
+            val toggle = compose.onNodeWithTag("player_toggle")
+            compose.mainClock.autoAdvance = false
+            try {
+                toggle.performTouchInput { down(Offset(width * .3f, center.y)) }
+                compose.mainClock.advanceTimeBy(ViewConfiguration.getLongPressTimeout() + 150L)
+                compose.mainClock.advanceTimeByFrame()
+                compose.runOnIdle { assertEquals(2f, player.playbackParameters.speed, .001f) }
+                toggle.performTouchInput {
+                    val start = Offset(width * .3f, center.y)
+                    moveTo(start + Offset(1f, 0f))
+                    moveTo(start + Offset(viewConfiguration.touchSlop * 2f, 0f))
+                    moveTo(start - Offset(viewConfiguration.touchSlop * 2f, 0f))
+                }
+                compose.mainClock.advanceTimeByFrame()
+                compose.runOnIdle {
+                    assertEquals("Small drift must keep 2×", 2f, player.playbackParameters.speed, .001f)
+                    assertTrue("Small drift must not seek: $seeks", seeks.isEmpty())
+                }
+                toggle.performTouchInput {
+                    for (step in 1..6) moveTo(Offset(width * (.3f + step * .07f), center.y))
+                }
+                compose.mainClock.advanceTimeByFrame()
+                compose.runOnIdle {
+                    assertEquals("Large movement must keep 2×", 2f, player.playbackParameters.speed, .001f)
+                }
+            } finally {
+                toggle.performTouchInput { up() }
+                compose.mainClock.autoAdvance = true
+            }
+            compose.waitUntil(5_000) { compose.runOnIdle { player.playbackParameters.speed == 1f } }
+            compose.runOnIdle {
+                assertTrue("Release must not seek: $seeks", seeks.isEmpty())
+                assertTrue(player.playWhenReady)
+            }
+        }
+    }
 
     @Test fun lockedGesturesLeaveTransportAloneAndOnlyRevealUnlock() {
         rotate(landscape = true)

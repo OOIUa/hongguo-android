@@ -130,6 +130,45 @@ class LandscapePlayerGesturesTest {
         }
     }
 
+    @Test fun holdMovementDoesNotAdjustVolumeOrBypassDisabledHorizontalSeek() {
+        val holds = mutableListOf<Boolean>()
+        var taps = 0
+        var seekCalls = 0
+        var verticalCalls = 0
+        compose.setContent {
+            MaterialTheme {
+                PlayerInteractionLayer(
+                    modifier = Modifier.testTag("landscape_gesture_layer"),
+                    onTap = { taps++ },
+                    onHoldSpeedChange = holds::add,
+                    onSeekDrag = { _, _ -> seekCalls++; true },
+                    landscapeGestures = PlayerGestureSettings(horizontal = LandscapeHorizontalGesture.NONE),
+                    onLandscapeVerticalDrag = { _, _, _ -> verticalCalls++; true },
+                )
+            }
+        }
+        compose.mainClock.autoAdvance = false
+        val surface = compose.onNodeWithTag("landscape_gesture_layer")
+        surface.performTouchInput { down(Offset(width * .25f, center.y)) }
+        compose.mainClock.advanceTimeBy(android.view.ViewConfiguration.getLongPressTimeout() + 150L)
+        surface.performTouchInput {
+            for (step in 1..8) moveTo(Offset(width * (.25f + step * .05f), center.y))
+            for (step in 1..6) moveTo(Offset(width * .65f, center.y - height * .04f * step))
+        }
+        compose.runOnIdle {
+            assertEquals(listOf(true), holds)
+            assertEquals(0, seekCalls)
+            assertEquals(0, verticalCalls)
+        }
+        surface.performTouchInput { up() }
+        compose.runOnIdle {
+            assertEquals(listOf(true, false), holds)
+            assertEquals(0, taps)
+            assertEquals(0, seekCalls)
+            assertEquals(0, verticalCalls)
+        }
+    }
+
     @Test fun topBarShowsSystemClockAndBatteryOnlyWhenEnabled() {
         compose.setContent {
             MaterialTheme {

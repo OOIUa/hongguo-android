@@ -639,7 +639,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
         ) {
             renderedGestureHud?.let { (kind, level) -> PlayerGestureHud(kind, level) }
         }
-        // Holding plays at 2× with the controls gone; the pill says so until release or a drag takes over.
+        // Holding plays at 2× with the controls gone; the pill says so until release.
         AnimatedVisibility(temporaryDoubleSpeed, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 8.dp),
             enter = fadeIn(tween(180)), exit = fadeOut(tween(180))) {
             Row(Modifier.clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = .5f))
