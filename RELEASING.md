@@ -4,7 +4,7 @@
 
 - GitHub 仓库：[OOIUa/hongguo-android](https://github.com/OOIUa/hongguo-android)。
 - 首个支持在线更新的版本：`0.3.0`，`versionCode=3`，tag 为 `v0.3.0`。
-- 当前源码版本为 `0.8.6`，`versionCode=52`。本版同步 iOS 0.1.36 的分集取源、设备信息一致性、分集校验与注册失败处理。
+- 当前源码版本为 `0.8.7`，`versionCode=53`。本版恢复剧集详情和选集，新增横屏手势、时间电量和官方弹幕表情，统一收藏入口并优化播放操作。
 - 账号功能仍处于测试阶段。发行说明需简要说明官网验证、固定批次片单及可选进度上报的使用范围，实际登录与同步结果需用本人账号核对。
 - 应用 ID：`com.hongguo.android`；当前最低系统为 API 26。
 - 固定清单地址：`https://github.com/OOIUa/hongguo-android/releases/latest/download/update.json`。

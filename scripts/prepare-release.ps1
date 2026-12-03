@@ -51,7 +51,7 @@ try {
         sha256 = (Get-FileHash -LiteralPath (Join-Path $output $apkName) -Algorithm SHA256).Hash.ToLowerInvariant()
         sizeBytes = (Get-Item -LiteralPath (Join-Path $output $apkName)).Length
         minSdk = $minimum
-        notes = "### 优化`n- 优化分集播放，优先使用单集接口，并校验返回的片源是否属于所选分集。`n- 统一播放和推荐请求中的设备信息，减少不同接口之间的参数差异。`n`n### 修复`n- 修复部分短剧在首集或切换到后续分集时提示未返回片源、无法播放的问题。`n- 修复片源为空时重复注册设备、掩盖原始错误的问题。遇到限流时按服务端要求等待。"
+        notes = "### 新增`n- 横屏全屏播放时，左侧上下滑动调节亮度，右侧调节音量。可在「播放设置」中自定义或关闭手势。`n- 横屏轻点画面即可在顶栏查看系统时间和电量。`n- 弹幕支持官方表情包，文字和表情可以同屏显示。`n`n### 优化`n- 统一详情页和播放器的收藏入口。未登录时收藏到本机，登录后可收藏到账号，片单合并展示并去重。`n- 调整沉浸暗场首页的剧集信息和预览进度，底栏统一使用「发现」和「片单」。`n- 竖屏直接左右滑动即可预览进度，松手跳转，上下滑动仍可切集。`n`n### 修复`n- 修复剧集详情加载失败、选集列表为空的问题。`n- 修复长按倍速时移动手指误触进度跳转的问题，松手后恢复原速度。`n- 修复快速横滑时进度不变或误触播放控件的问题。"
         publishedAt = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
     }
     $utf8 = New-Object System.Text.UTF8Encoding($false)
