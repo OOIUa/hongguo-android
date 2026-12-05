@@ -58,27 +58,18 @@ class NavigationFlowTest {
         }
     }
 
-    @Test fun bottomChaseOpensFavoritesOnReselectAndOnReturnForBothNavStyles() {
-        val model = compose.runOnIdle { ViewModelProvider(compose.activity)[HongguoViewModel::class.java] }
-        val original = model.state.value.navBarStyle
-        try {
-            for (style in listOf(NavBarStyle.CLASSIC, NavBarStyle.GLASS)) {
-                compose.runOnIdle { model.setNavBarStyle(style) }
-                compose.onNodeWithTag("nav_mine").performClick()
-                compose.onNodeWithTag("nav_favorites").performClick()
-                compose.onNodeWithTag("favorites_list").assertExists()
-                openLibraryHistory()
-                compose.onNodeWithTag("history_list").assertExists()
-                compose.onNodeWithTag("nav_favorites").performClick()
-                compose.onNodeWithTag("favorites_list").assertExists()
-                openLibraryHistory()
-                compose.onNodeWithTag("nav_mine").performClick()
-                compose.onNodeWithTag("nav_favorites").performClick()
-                compose.onNodeWithTag("favorites_list").assertExists()
-            }
-        } finally {
-            compose.runOnIdle { model.setNavBarStyle(original) }
-        }
+    @Test fun floatingBarOpensFavoritesOnReselectAndOnReturn() {
+        compose.onNodeWithTag("nav_mine").performClick()
+        compose.onNodeWithTag("nav_favorites").performClick()
+        compose.onNodeWithTag("favorites_list").assertExists()
+        openLibraryHistory()
+        compose.onNodeWithTag("history_list").assertExists()
+        compose.onNodeWithTag("nav_favorites").performClick()
+        compose.onNodeWithTag("favorites_list").assertExists()
+        openLibraryHistory()
+        compose.onNodeWithTag("nav_mine").performClick()
+        compose.onNodeWithTag("nav_favorites").performClick()
+        compose.onNodeWithTag("favorites_list").assertExists()
     }
 
     private fun openLibraryHistory() {

@@ -61,7 +61,11 @@ import kotlin.math.roundToInt
  * surface 槽位（cardBackground / surface 在浅色主题下是白色，盖在黑色视频面上会闪白），所以
  * 这个值保留写死色；panelBlur 能拿到页面 backdrop 时面板走模糊 + 透明底色，这里只是回落底色。
  */
-internal val PlayerPanelColor = Color(0xFF211E1B)
+internal val PlayerControlShape = RoundedCornerShape(12.dp)
+internal val PlayerPanelRadius = 24.dp
+
+internal val PlayerPanelColor: Color
+    @Composable get() = COUITheme.colorScheme.cardBackground
 
 /**
  * Full screen: 选集 and 收藏 slide in from the right edge over half the picture, and the drama's details from the
@@ -93,8 +97,8 @@ internal fun PlayerSidePanel(visible: Boolean, onDismiss: () -> Unit, tag: Strin
         AnimatedVisibility(visible, Modifier.align(if (fromStart) Alignment.CenterStart else Alignment.CenterEnd),
             enter = slideInHorizontally(tween(240), offscreen), exit = slideOutHorizontally(tween(200), offscreen)) {
             Column(Modifier.width(panelWidth).fillMaxHeight().testTag(tag)
-                .clip(if (fromStart) RoundedCornerShape(topEnd = 18.dp, bottomEnd = 18.dp)
-                    else RoundedCornerShape(topStart = 18.dp, bottomStart = 18.dp))
+                .clip(if (fromStart) RoundedCornerShape(topEnd = PlayerPanelRadius, bottomEnd = PlayerPanelRadius)
+                    else RoundedCornerShape(topStart = PlayerPanelRadius, bottomStart = PlayerPanelRadius))
                 .then(blur?.backgroundModifier ?: Modifier)
                 .background(blur?.backgroundColor ?: containerColor)
                 // Taps on the panel's own blank space must not reach the dimmed picture behind it.
@@ -136,7 +140,7 @@ internal fun <T : Any> PlaybackOptionPicker(
             }
         }
         .width(IntrinsicSize.Max)
-        .clip(RoundedCornerShape(12.dp))
+        .clip(PlayerControlShape)
         .background(PlayerPanelColor.copy(alpha = .94f))
         .verticalScroll(rememberScrollState())
         .padding(vertical = 6.dp)

@@ -640,11 +640,11 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                         }
                     }
                     activeVideo != null && playback.player != null && (!playback.playWhenReady || playback.ended) -> {
-                        IconButton(onClick = togglePlayback, modifier = Modifier.size(76.dp).testTag("player_resume")
+                        IconButton(onClick = togglePlayback, modifier = Modifier.size(56.dp).testTag("player_resume")
                             .semantics { contentDescription = if (playback.ended) "重新播放" else "继续播放" }) {
-                            Surface(color = Color.Black.copy(alpha = .35f), shape = CircleShape) {
-                                Box(Modifier.size(66.dp), Alignment.Center) {
-                                    Icon(COUIIcons.Play, null, tint = COUITheme.colorScheme.labelOnColor, modifier = Modifier.size(42.dp))
+                            Surface(color = PlayerPanelColor.copy(alpha = .82f), shape = CircleShape) {
+                                Box(Modifier.size(48.dp), Alignment.Center) {
+                                    Icon(COUIIcons.Play, null, tint = COUITheme.colorScheme.labelOnColor, modifier = Modifier.size(22.dp))
                                 }
                             }
                         }
@@ -670,7 +670,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
         // Holding plays at 2× with the controls gone; the pill says so until release.
         AnimatedVisibility(temporaryDoubleSpeed, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 8.dp),
             enter = fadeIn(tween(180)), exit = fadeOut(tween(180))) {
-            Row(Modifier.clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = .5f))
+            Row(Modifier.clip(RoundedCornerShape(50)).background(PlayerPanelColor.copy(alpha = .85f))
                 .padding(horizontal = 13.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(AppIcons.FastForward, null, Modifier.size(16.dp), tint = COUITheme.colorScheme.labelOnColor)
                 Text(" ${playbackSpeedLabel(holdSpeed)} 临时加速中",
@@ -787,12 +787,12 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                     IconButton(onClick = togglePlayback, enabled = activeVideo != null && playback.player != null, modifier = Modifier.testTag("player_play_pause")
                         .semantics { contentDescription = if (playback.playWhenReady && !playback.ended) "暂停" else "播放" }) {
                         Icon(if (playback.playWhenReady && !playback.ended) COUIIcons.Pause else COUIIcons.Play, null,
-                            tint = COUITheme.colorScheme.labelOnColor, modifier = Modifier.size(28.dp))
+                            tint = COUITheme.colorScheme.labelOnColor, modifier = Modifier.size(24.dp))
                     }
                     IconButton(onClick = { model.playEpisode(selected + 1) }, enabled = selected + 1 < detail.episodes.size,
                         modifier = Modifier.testTag("player_next").semantics { contentDescription = "下一集" }) {
                         Icon(AppIcons.SkipNext, null, tint = COUITheme.colorScheme.labelOnColor.copy(alpha = if (selected + 1 < detail.episodes.size) 1f else .35f),
-                            modifier = Modifier.size(26.dp))
+                            modifier = Modifier.size(22.dp))
                     }
                 } else Text("${playerTime(displayedPosition)} / $durationLabel",
                     style = COUITheme.textStyles.bodyXS,
@@ -813,7 +813,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                 }
                 if (landscape) IconButton(onClick = { activity?.requestPlayerFullScreen(false) },
                     modifier = Modifier.testTag("player_exit_full_screen").semantics { contentDescription = "退出全屏" }) {
-                    Icon(AppIcons.FullscreenExit, null, tint = COUITheme.colorScheme.labelOnColor, modifier = Modifier.size(26.dp))
+                    Icon(AppIcons.FullscreenExit, null, tint = COUITheme.colorScheme.labelOnColor, modifier = Modifier.size(22.dp))
                 }
             }
         }
@@ -953,8 +953,8 @@ private fun PlayerTextButton(onClick: () -> Unit, modifier: Modifier = Modifier,
                              content: @Composable RowScope.() -> Unit) {
     Button(onClick = onClick, modifier = modifier, enabled = enabled,
         colors = ButtonDefaults.buttonColors(color = Color.Transparent, contentColor = COUITheme.colorScheme.labelOnColor),
-        minWidth = 0.dp, minHeight = 0.dp,
-        insideMargin = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+        minWidth = 48.dp, minHeight = 48.dp,
+        insideMargin = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
         content = content)
 }
 
@@ -982,7 +982,7 @@ private fun EpisodeChooser(detail: DramaDetail, selected: Int, modifier: Modifie
             horizontalArrangement = Arrangement.spacedBy(9.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
             itemsIndexed(detail.episodes, key = { _, episode -> episode.id }) { index, episode ->
                 Surface(onClick = { onChoose(index) },
-                    color = if (index == selected) COUITheme.colorScheme.primary else COUITheme.colorScheme.labelOnColor.copy(alpha = .08f), shape = RoundedCornerShape(11.dp),
+                    color = if (index == selected) COUITheme.colorScheme.primary else COUITheme.colorScheme.labelOnColor.copy(alpha = .08f), shape = PlayerControlShape,
                     modifier = Modifier.height(44.dp).testTag("player_episode_$index")) {
                     Box(contentAlignment = Alignment.Center) { Text("${episode.index}",
                         style = COUITheme.textStyles.bodyM,
@@ -1020,12 +1020,13 @@ internal fun PlayerTopBar(
 ) {
     val safeInsets = statusBarInsets.union(cutoutInsets).only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
     Column(modifier.fillMaxWidth().testTag("player_top_bar")
-        .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = .48f), Color.Transparent)))
-        .windowInsetsPadding(safeInsets).padding(start = 9.dp, end = 14.dp, top = if (title != null) 6.dp else 9.dp, bottom = 24.dp)) {
+        .background(Brush.verticalGradient(0f to Color.Black.copy(alpha = .68f),
+            .55f to Color.Black.copy(alpha = .46f), 1f to Color.Transparent))
+        .windowInsetsPadding(safeInsets).padding(start = 8.dp, end = 12.dp, top = 4.dp, bottom = 16.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack, modifier = Modifier.testTag("player_back")
+            IconButton(onClick = onBack, modifier = Modifier.size(48.dp).testTag("player_back")
                 .semantics { contentDescription = if (title != null) "退出全屏" else "返回详情" }) {
-                Icon(COUIIcons.Back, null, tint = COUITheme.colorScheme.labelOnColor, modifier = Modifier.size(34.dp))
+                Icon(COUIIcons.Back, null, tint = COUITheme.colorScheme.labelOnColor, modifier = Modifier.size(22.dp))
             }
             val labelSize = if (LocalConfiguration.current.screenWidthDp < 360) 14.sp else 16.sp
             Row(Modifier.weight(1f).testTag("player_episode_label"), verticalAlignment = Alignment.CenterVertically) {
@@ -1052,7 +1053,7 @@ internal fun PlayerTopBar(
             }
             if (onPictureInPicture != null) IconButton(onClick = onPictureInPicture,
                 modifier = Modifier.testTag("player_pip").semantics { contentDescription = "小窗播放" }) {
-                Icon(AppIcons.PictureInPicture, null, tint = COUITheme.colorScheme.labelOnColor, modifier = Modifier.size(23.dp))
+                Icon(AppIcons.PictureInPicture, null, tint = COUITheme.colorScheme.labelOnColor, modifier = Modifier.size(22.dp))
             }
             if (onFavorites != null) IconButton(onClick = onFavorites,
                 modifier = Modifier.testTag("player_favorite_options").semantics { contentDescription = if (favorite) "取消收藏" else "收藏" }) {
@@ -1065,7 +1066,7 @@ internal fun PlayerTopBar(
                         style = COUITheme.textStyles.bodyM.copy(fontWeight = FontWeight.Medium),
                         color = COUITheme.colorScheme.labelOnColor
                     )
-                    Icon(COUIIcons.ChevronForward, null, tint = COUITheme.colorScheme.labelOnColor, modifier = Modifier.size(21.dp))
+                    Icon(COUIIcons.ChevronForward, null, tint = COUITheme.colorScheme.labelOnColor, modifier = Modifier.size(16.dp))
                 }
             }
         }
@@ -1074,7 +1075,7 @@ internal fun PlayerTopBar(
 
 @Composable
 private fun SeekDragBadge(targetMs: Long, durationMs: Long, deltaMs: Long, modifier: Modifier = Modifier) {
-    Column(modifier.clip(RoundedCornerShape(14.dp)).background(Color.Black.copy(alpha = .55f))
+    Column(modifier.clip(PlayerControlShape).background(PlayerPanelColor.copy(alpha = .9f))
         .padding(horizontal = 20.dp, vertical = 12.dp).testTag("player_drag_seek"),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text("${playerTime(targetMs)} / ${playerTime(durationMs)}",
@@ -1139,7 +1140,7 @@ private fun PlayerLockButton(locked: Boolean, modifier: Modifier, onClick: () ->
             .windowInsetsPadding(WindowInsets.displayCutout.union(WindowInsets.navigationBars).only(WindowInsetsSides.Horizontal))
             .padding(start = 12.dp)
             .testTag(if (locked) "player_touch_unlock" else "player_touch_lock"),
-        color = Color.Black.copy(alpha = .54f),
+        color = PlayerPanelColor.copy(alpha = .86f),
         contentColor = COUITheme.colorScheme.labelOnColor,
         shape = RoundedCornerShape(14.dp),
     ) {

@@ -97,7 +97,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -142,8 +141,7 @@ private val WarmPeach = Color(0xFFFFD0B8)
 private val FeedTextShadow = Shadow(color = Color.Black.copy(alpha = 0.65f), offset = Offset(0f, 2f), blurRadius = 8f)
 
 @Composable
-internal fun ImmersiveHome(state: HongguoUiState, model: HongguoViewModel, railClearance: Dp = 0.dp,
-                           onVideoSurfaceVisible: ((Boolean) -> Unit)? = null) {
+internal fun ImmersiveHome(state: HongguoUiState, model: HongguoViewModel, railClearance: Dp = 0.dp) {
     val items = state.home.items
     val wide = isWideLayout()
     var topHolding by remember { mutableStateOf(false) }
@@ -175,12 +173,6 @@ internal fun ImmersiveHome(state: HongguoUiState, model: HongguoViewModel, railC
                 val previewEnabled = LocalPageActive.current && state.tab == AppTab.HOME && state.selectedCard == null && !state.playerOpen
                 val preview = rememberFeedPreview(items.getOrNull(pager.settledPage), previewEnabled, model)
                 topHolding = preview.holding
-                if (onVideoSurfaceVisible != null && previewEnabled && preview.rendered && preview.player != null) {
-                    DisposableEffect(onVideoSurfaceVisible) {
-                        onVideoSurfaceVisible(true)
-                        onDispose { onVideoSurfaceVisible(false) }
-                    }
-                }
                 VerticalPager(state = pager, modifier = Modifier.fillMaxSize().testTag("immersive_feed"),
                     key = { items.getOrNull(it)?.id ?: it }, beyondViewportPageCount = 1) { page ->
                     val card = items.getOrNull(page) ?: return@VerticalPager

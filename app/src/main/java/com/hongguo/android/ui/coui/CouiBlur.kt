@@ -2,11 +2,11 @@ package com.hongguo.android.ui.coui
 
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import io.github.suqi8.coui.kmp.basic.ScrollBehavior
 import io.github.suqi8.coui.kmp.basic.glowScrollOffsetPx
@@ -50,16 +50,24 @@ val LocalPageBackdrop = staticCompositionLocalOf<LayerBackdrop?> { null }
 
 /** 返回一个录有页面（画在窗口背景色上）的背景层，模糊关掉时返回 null。 */
 @Composable
-fun rememberPageBackdrop(
-    graphicsLayer: GraphicsLayer? = null,
-    onRecorded: (() -> Unit)? = null,
-): LayerBackdrop? {
+fun rememberPageBackdrop(): LayerBackdrop? {
     if (!LocalCouiBlurEnabled.current || !isRuntimeShaderSupported()) return null
     val background = COUITheme.colorScheme.backgroundWithCard
-    return rememberLayerBackdrop(graphicsLayer ?: rememberGraphicsLayer()) {
+    return rememberLayerBackdrop(rememberGraphicsLayer()) {
         drawRect(background)
         drawContent()
-        onRecorded?.invoke()
+    }
+}
+
+/** The shell samples the active page's existing layer instead of recording it twice. */
+internal val LocalPublishNavBackdrop = staticCompositionLocalOf<((LayerBackdrop?) -> Unit)?> { null }
+
+@Composable
+internal fun PublishNavBackdrop(backdrop: LayerBackdrop?) {
+    val publish = LocalPublishNavBackdrop.current ?: return
+    DisposableEffect(publish, backdrop) {
+        publish(backdrop)
+        onDispose { publish(null) }
     }
 }
 

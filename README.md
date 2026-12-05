@@ -1,13 +1,36 @@
-# 红果独立版 · COUI 版
+# 红果独立版 · COUI
 
-本分支基于官方 [hongguo-android v0.8.7](https://github.com/OOIUa/hongguo-android/releases/tag/v0.8.7)，界面采用 [COUI 2.1.0](https://github.com/suqi8/coui)。手机和平板需要 Android 13（API 33）及以上；TV 功能随官方通用包源码编译。
+**hongguo-android-COUI** 是 [hongguo-android](https://github.com/OOIUa/hongguo-android) 的 Android fork，基于上游 v0.8.7，使用 [COUI 2.1.0](https://github.com/suqi8/coui)。这个 fork 优先打磨日常找剧、切页、续播和横竖屏观看的体验，让控件、动效和视觉风格一致，再逐步加入适合日常使用的小功能。
 
-初次安装默认使用内容卡片首页和经典底栏。已安装用户保存的外观设置会继续生效；可在「我的 → 软件设置 → 外观设置」调整。
+## 目前的体验
 
-构建需要 JDK 21 和 Android SDK 37.0。在 Windows 运行：
+- 提供「内容卡片」「暖白杂志」「沉浸暗场」三种页面布局，可搭配浅色、深色或跟随系统。新安装默认使用内容卡片布局，可在「我的 → 软件设置 → 外观设置」调整。
+- 手机使用 COUI 悬浮底栏，列表可以从胶囊后面滚过；宽屏主页面使用 COUI 侧栏。顶栏在支持背景模糊的页面取样页面内容，回退时使用清晰的主题底色。
+- 播放页统一控件圆角和图标比例，保留选集、清晰度、倍速、弹幕、横屏锁定和系统画中画。
+- 后续功能包括可管理的搜索历史、片单整理、字幕和弹幕偏好、无障碍及大屏适配，详见[路线图](docs/ROADMAP.md)。
+
+## 下载与本地构建
+
+在 [本 fork 的 Releases](https://github.com/NHXXHNWAN/hongguo-android-COUI/releases) 查看已发布版本。手机、平板需要 Android 13（API 33）及以上；TV 界面随通用包构建，维持上游交互。
+
+在 Windows 安装 JDK 21 和 Android SDK 37 后，从仓库根目录构建：
 
 ```powershell
 .\gradlew.bat :app:assembleDebug :app:testDebugUnitTest
 ```
 
-COUI 版的更新清单来自 [NHXXHNWAN/hongguo-android-COUI](https://github.com/NHXXHNWAN/hongguo-android-COUI/releases)。上游版本的功能和使用说明见[官方 README](https://github.com/OOIUa/hongguo-android/tree/v0.8.7)。历史移植过程见 [PORTING_NOTES.md](PORTING_NOTES.md)。
+APK 输出到 `app/build/outputs/apk/debug/`。COUI fork 的正式更新指向自己的发布仓库，见[发布流程](RELEASING.md)。[移植记录](PORTING_NOTES.md)保留历史实现和取舍；上游原版用法见 [v0.8.7 文档](https://github.com/OOIUa/hongguo-android/tree/v0.8.7)。
+
+## Star History
+
+<a href="https://www.star-history.com/#NHXXHNWAN/hongguo-android-COUI&Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=NHXXHNWAN/hongguo-android-COUI&type=Date&theme=dark" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=NHXXHNWAN/hongguo-android-COUI&type=Date" />
+    <img alt="hongguo-android-COUI Star History" src="https://api.star-history.com/svg?repos=NHXXHNWAN/hongguo-android-COUI&type=Date" />
+  </picture>
+</a>
+
+## 致谢与许可
+
+感谢上游项目和 [COUI](https://github.com/suqi8/coui) 的维护者。源码按 [GPL-3.0-only](LICENSE) 提供；第三方许可见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

@@ -73,6 +73,12 @@ import io.github.suqi8.coui.kmp.basic.Button
 import io.github.suqi8.coui.kmp.basic.ButtonDefaults
 import io.github.suqi8.coui.kmp.basic.CircularProgressIndicator
 import io.github.suqi8.coui.kmp.basic.Icon
+import androidx.compose.runtime.CompositionLocalProvider
+import com.hongguo.android.ui.coui.LocalPageBackdrop
+import com.hongguo.android.ui.coui.panelBlur
+import com.hongguo.android.ui.coui.rememberPageBackdrop
+import io.github.suqi8.coui.kmp.blur.MaterialBlurDefaults
+import io.github.suqi8.coui.kmp.blur.layerBackdrop
 import io.github.suqi8.coui.kmp.basic.IconButton
 import io.github.suqi8.coui.kmp.basic.ProgressIndicatorDefaults
 import io.github.suqi8.coui.kmp.basic.Surface
@@ -172,10 +178,12 @@ private fun CinemaDetailContent(
         }
     }
     val infoPane: @Composable () -> Unit = {
+        val backdrop = rememberPageBackdrop()
         Box(Modifier.fillMaxSize().background(COUITheme.colorScheme.backgroundWithCard)) {
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
+                    .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)
                     .then(if (wide) Modifier else Modifier.testTag(rootTag)),
                 state = infoList,
                 contentPadding = PaddingValues(bottom = 36.dp),
@@ -408,19 +416,20 @@ private fun CinemaDetailContent(
                 }
             }
 
-            // Pinned frosted back button over the transparent status bar
-            IconButton(
-                onClick = model::closeDetail,
-                modifier = Modifier
-                    .align(Alignment.TopStart)
+            // The lit circle samples the scrolling pane; the 48dp click target stays above it.
+            CompositionLocalProvider(LocalPageBackdrop provides backdrop) {
+                val blur = panelBlur(MaterialBlurDefaults::bottomSheet)
+                Box(Modifier.align(Alignment.TopStart)
                     .then(if (wide) Modifier else Modifier.statusBarsPadding())
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.36f))
-                    .testTag("detail_back"),
-            ) {
-                Icon(COUIIcons.Back, contentDescription = "返回", tint = COUITheme.colorScheme.labelOnColor)
+                    .padding(horizontal = 10.dp, vertical = 6.dp), contentAlignment = Alignment.Center) {
+                    Box(Modifier.size(36.dp).clip(CircleShape)
+                        .then(blur?.backgroundModifier ?: Modifier)
+                        .background(Color.Black.copy(alpha = if (blur == null) .52f else .24f)))
+                    IconButton(onClick = model::closeDetail, modifier = Modifier.size(48.dp).testTag("detail_back")) {
+                        Icon(COUIIcons.Back, contentDescription = "返回", modifier = Modifier.size(22.dp),
+                            tint = COUITheme.colorScheme.labelOnColor)
+                    }
+                }
             }
 
             // Keep light status-bar icons while the blurred backdrop is visibly behind the transparent bar

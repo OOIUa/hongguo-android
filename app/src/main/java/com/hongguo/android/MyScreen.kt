@@ -689,15 +689,6 @@ internal fun ThemeStyleScreen(state: HongguoUiState, model: HongguoViewModel, on
                             onSelectedIndexChange = { model.setThemeMode(ThemeMode.entries[it]) },
                         )
                     }
-                    item {
-                        OverlayDropdownPreference(
-                            items = NavBarStyle.entries.map { it.label },
-                            selectedIndex = state.navBarStyle.ordinal,
-                            title = "底栏样式",
-                            modifier = Modifier.testTag("settings_navbar"),
-                            onSelectedIndexChange = { model.setNavBarStyle(NavBarStyle.entries[it]) },
-                        )
-                    }
                     item { DisplayModeSetting() }
                     item {
                         OverlayDropdownPreference(

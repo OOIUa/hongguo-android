@@ -35,7 +35,6 @@ import com.hongguo.android.ui.coui.CouiPageScaffold
 import com.hongguo.android.ui.coui.CouiTopBarStyle
 import com.hongguo.android.ui.coui.isWideWindow
 import com.hongguo.android.ui.coui.mergedWith
-import com.hongguo.android.ui.coui.rememberPageBackdrop
 import io.github.suqi8.coui.kmp.basic.Button
 import io.github.suqi8.coui.kmp.basic.ButtonDefaults
 import io.github.suqi8.coui.kmp.basic.Card
@@ -83,14 +82,12 @@ import java.util.Locale
  * 今日推荐与继续观看是分组卡片，内容源 Tab 是 COUI [TabRow]。
  */
 @Composable
-internal fun HomeScreen(state: HongguoUiState, model: HongguoViewModel, glassBackdrop: GlassBackdrop? = null) {
+internal fun HomeScreen(state: HongguoUiState, model: HongguoViewModel) {
     CouiPageScaffold(
         title = "首页",
         modifier = Modifier.fillMaxSize().testTag("home_screen"),
         topBarStyle = CouiTopBarStyle.SettingsHome,
         wide = isWideWindow(),
-        backdrop = rememberPageBackdrop(glassBackdrop?.layer, glassBackdrop?.let { it::markRecorded }),
-        backdropModifier = if (glassBackdrop != null) Modifier.trackGlassBackdropPosition(glassBackdrop) else Modifier,
         topBarBottomContent = {
             Box(Modifier.padding(horizontal = 16.dp)) {
                 CatalogSearchEntry("搜索剧名，发现好故事", "home_search") { model.selectTab(AppTab.SEARCH) }
@@ -261,7 +258,6 @@ internal fun CategoryScreen(state: HongguoUiState, model: HongguoViewModel) {
         modifier = Modifier.fillMaxSize().testTag("category_screen"),
         topBarStyle = CouiTopBarStyle.SettingsHome,
         wide = isWideWindow(),
-        backdrop = rememberPageBackdrop(),
         topBarBottomContent = {
             Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)) {

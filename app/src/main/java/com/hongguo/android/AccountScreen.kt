@@ -58,6 +58,14 @@ import io.github.suqi8.coui.kmp.preference.PreferenceCategory
 import io.github.suqi8.coui.kmp.preference.SwitchPreference
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.layout.onSizeChanged
+import com.hongguo.android.ui.coui.rememberPageBackdrop
+import com.hongguo.android.ui.coui.rememberPopupMaterialBlur
+import androidx.compose.runtime.CompositionLocalProvider
+import io.github.suqi8.coui.kmp.blur.TopAppBarGlow
+import io.github.suqi8.coui.kmp.blur.LayerBackdrop
+import io.github.suqi8.coui.kmp.blur.layerBackdrop
+import io.github.suqi8.coui.kmp.effect.LocalPopupMaterialBlur
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
@@ -144,7 +152,7 @@ internal fun AccountScreen(
     val atReservations = accountPageVisit > 0 && signedIn && state.selectedSection == AccountSection.RESERVATIONS
     val wide = isWideLayout()
     val portraitList = key(accountPageVisit, state.profile?.id) {
-        val shelfStart = 2 + (if (hasNotice) 1 else 0) + (if (hasPendingNotice) 1 else 0)
+        val shelfStart = 1 + (if (hasNotice) 1 else 0) + (if (hasPendingNotice) 1 else 0)
         rememberLazyListState(initialFirstVisibleItemIndex = if (atReservations) shelfStart else 0)
     }
 
@@ -159,8 +167,7 @@ internal fun AccountScreen(
     val heroCollapsePx = with(LocalDensity.current) { 116.dp.roundToPx() }
     val heroUnderBar by remember(listState, heroCollapsePx) {
         derivedStateOf {
-            listState.firstVisibleItemIndex == 0 ||
-                (listState.firstVisibleItemIndex == 1 && listState.firstVisibleItemScrollOffset < heroCollapsePx)
+            listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset < heroCollapsePx
         }
     }
     val reportHeroUnderBar = LocalAccountHeroUnderBar.current
@@ -170,19 +177,6 @@ internal fun AccountScreen(
     }
 
     val identityItems: LazyListScope.() -> Unit = {
-        stickyHeader(key = "account_title") {
-            AccountCinemaTopBar(
-                statusTop = statusTop,
-                overHero = heroUnderBar,
-                signedIn = signedIn,
-                busy = state.busy,
-                onBack = { accountModel.cancelLogin(); onBack() },
-                onRefresh = accountModel::refresh,
-                onAccountSettings = onAccountSettings,
-                onLogout = { logoutRequested = true },
-            )
-        }
-
         item(key = "account_hero") {
             when {
                 signedIn -> AccountSignedInHero(state = state, onAccountSettings = onAccountSettings)
@@ -472,23 +466,50 @@ internal fun AccountScreen(
         }
     }
 
-    Row(Modifier.fillMaxSize().background(COUITheme.colorScheme.backgroundWithCard).then(if (wide) Modifier.statusBarsPadding() else Modifier)) {
+    val backdrop = rememberPageBackdrop()
+    val popupBlur = rememberPopupMaterialBlur(backdrop)
+    val density = LocalDensity.current
+    var titleHeight by remember(statusTop) { mutableStateOf(statusTop + 62.dp) }
+    val recordedPane = if (backdrop == null) Modifier else Modifier.layerBackdrop(backdrop)
+    val titleBar: @Composable () -> Unit = {
+        CompositionLocalProvider(LocalPopupMaterialBlur provides popupBlur) {
+            AccountCinemaTopBar(
+                statusTop = statusTop,
+                overHero = heroUnderBar,
+                signedIn = signedIn,
+                busy = state.busy,
+                onBack = { accountModel.cancelLogin(); onBack() },
+                onRefresh = accountModel::refresh,
+                onAccountSettings = onAccountSettings,
+                onLogout = { logoutRequested = true },
+                modifier = Modifier.onSizeChanged { titleHeight = with(density) { it.height.toDp() } },
+                backdrop = backdrop,
+            )
+        }
+    }
+    Row(Modifier.fillMaxSize().background(COUITheme.colorScheme.backgroundWithCard)
+        .then(if (wide) Modifier.statusBarsPadding() else Modifier)) {
         if (wide) {
-            LazyColumn(
-                state = identityList,
-                modifier = Modifier.weight(1f).fillMaxHeight().testTag("account_wide_identity"),
-            ) {
-                identityItems()
+            Box(Modifier.weight(1f).fillMaxHeight()) {
+                LazyColumn(
+                    state = identityList,
+                    modifier = Modifier.fillMaxSize().then(recordedPane).testTag("account_wide_identity"),
+                    contentPadding = PaddingValues(top = titleHeight),
+                ) { identityItems() }
+                titleBar()
             }
             Box(Modifier.width(1.dp).fillMaxHeight().background(COUITheme.colorScheme.divider))
         }
-        LazyColumn(
-            state = if (wide) rightList else portraitList,
-            modifier = Modifier.weight(1f).fillMaxHeight().testTag("account_screen"),
-            contentPadding = PaddingValues(bottom = 28.dp),
-        ) {
-            if (!wide) identityItems()
-            contentItems()
+        Box(Modifier.weight(1f).fillMaxHeight()) {
+            LazyColumn(
+                state = if (wide) rightList else portraitList,
+                modifier = Modifier.fillMaxSize().then(if (wide) Modifier else recordedPane).testTag("account_screen"),
+                contentPadding = PaddingValues(top = if (wide) 0.dp else titleHeight, bottom = 28.dp),
+            ) {
+                if (!wide) identityItems()
+                contentItems()
+            }
+            if (!wide) titleBar()
         }
     }
 
@@ -521,7 +542,10 @@ private fun AccountCinemaTopBar(
     onRefresh: () -> Unit,
     onAccountSettings: () -> Unit,
     onLogout: () -> Unit,
+    modifier: Modifier = Modifier,
+    backdrop: LayerBackdrop? = null,
 ) {
+    val glowOffset = with(LocalDensity.current) { 30.dp.toPx() }
     val barBg by animateColorAsState(if (overHero) COUITheme.colorScheme.primary else COUITheme.colorScheme.backgroundWithCard, tween(200), label = "account_bar_bg")
     val titleColor by animateColorAsState(if (overHero) COUITheme.colorScheme.labelOnColor else COUITheme.colorScheme.labelPrimary, tween(200), label = "account_bar_fg")
     val buttonBg by animateColorAsState(
@@ -536,7 +560,11 @@ private fun AccountCinemaTopBar(
     )
     var menuOpen by remember { mutableStateOf(false) }
 
-    Column(Modifier.fillMaxWidth().background(barBg)) {
+    Box(modifier.fillMaxWidth().background(if (overHero || backdrop == null) barBg else Color.Transparent)) {
+        if (!overHero && backdrop != null) {
+            TopAppBarGlow(backdrop = backdrop, scrollOffsetPx = glowOffset, isDark = COUITheme.colorScheme.isDark,
+                baseColor = COUITheme.colorScheme.backgroundWithCard, enabled = true)
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -546,7 +574,7 @@ private fun AccountCinemaTopBar(
         ) {
             Box(
                 modifier = Modifier
-                    .size(38.dp)
+                    .size(48.dp)
                     .clip(CircleShape)
                     .background(buttonBg)
                     .border(1.dp, buttonBorder, CircleShape)
@@ -567,7 +595,7 @@ private fun AccountCinemaTopBar(
             if (signedIn) {
                 Box(
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(48.dp)
                         .clip(CircleShape)
                         .background(buttonBg)
                         .border(1.dp, buttonBorder, CircleShape)
@@ -635,10 +663,6 @@ private fun AccountCinemaTopBar(
                 }
             }
         }
-        if (!overHero) {
-            // 顶栏底部分隔线不是设置行分隔线，用 1dp Box 保留原视觉。
-            Box(Modifier.fillMaxWidth().height(1.dp).background(COUITheme.colorScheme.divider.copy(alpha = 0.7f)))
-        }
     }
 }
 
@@ -662,7 +686,7 @@ private fun AccountSignedInHero(
                 ),
             ),
     ) {
-        // Warm glow & subtle brand watermark, kept below the top edge so stickyHeader blends seamlessly
+        // Warm glow & subtle brand watermark, kept below the top edge so the pinned title blends seamlessly
         Box(Modifier.matchParentSize(), contentAlignment = Alignment.CenterEnd) {
             Box(
                 Modifier

@@ -92,18 +92,6 @@ internal object ThemePreferences {
     const val DARK_FOLLOWS_SYSTEM = "theme_dark_follows_system"
     /** 跟随系统, 浅色 or 深色; absent until the user picks one, so each layout keeps its natural look. */
     const val MODE = "theme_mode"
-    const val NAV_BAR_STYLE = "nav_bar_style"
-}
-
-/** Bottom bar look, chosen in 我的 › 设置. */
-enum class NavBarStyle(val key: String, val label: String) {
-    CLASSIC("classic", "经典"),
-    GLASS("glass", "液态玻璃");
-
-    companion object {
-        /** A saved choice wins; new installs use the classic COUI bar. */
-        fun resolve(savedKey: String?): NavBarStyle = entries.firstOrNull { it.key == savedKey } ?: CLASSIC
-    }
 }
 
 /** Every color the screens read. Screens use the named accessors below instead of literal colors. */

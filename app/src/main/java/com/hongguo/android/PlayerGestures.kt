@@ -21,8 +21,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
+import io.github.suqi8.coui.kmp.basic.Icon
+import io.github.suqi8.coui.kmp.basic.Text
+import io.github.suqi8.coui.kmp.theme.COUITheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Stable
@@ -310,8 +311,8 @@ internal fun PlayerGestureHud(
     val label = if (kind == LandscapeGestureKind.BRIGHTNESS) "亮度" else "音量"
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(Color.Black.copy(alpha = 0.62f))
+            .clip(PlayerControlShape)
+            .background(PlayerPanelColor.copy(alpha = .92f))
             .padding(horizontal = 18.dp, vertical = 12.dp)
             .testTag("player_gesture_hud")
             .semantics { contentDescription = "$label $percent%" },
@@ -334,7 +335,7 @@ internal fun PlayerGestureHud(
                 style = TextStyle(fontFeatureSettings = "tnum"),
             )
         }
-        val accent = Orange
+        val accent = COUITheme.colorScheme.primary
         Canvas(Modifier.width(126.dp).height(4.dp)) {
             val radius = CornerRadius(size.height / 2f)
             drawRoundRect(Color.White.copy(alpha = 0.24f), cornerRadius = radius)

@@ -8,7 +8,13 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.asPaddingValues
+import com.hongguo.android.LocalNavClearance
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
@@ -113,14 +119,18 @@ fun CouiPageScaffold(
     floatingToolbar: @Composable () -> Unit = {},
     floatingToolbarPosition: ToolbarPosition = ToolbarPosition.BottomCenter,
     backdrop: LayerBackdrop? = rememberPageBackdrop(),
-    backdropModifier: Modifier = Modifier,
     content: @Composable (CouiPageContentScope) -> Unit,
 ) {
+    val overlayNav = LocalNavClearance.current > 0.dp
+    PublishNavBackdrop(backdrop)
     val scrollBehavior = COUIScrollBehavior()
     val materialBackdrop = rememberMaterialBackdropProvider(backdrop)
     val popupBlur = rememberPopupMaterialBlur(backdrop)
     Scaffold(
         modifier = modifier,
+        contentWindowInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout).let {
+            if (overlayNav) it.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal) else it
+        },
         topBar = {
             // topBarContainer 可以包住顶栏，例如把东西锚到它上面。
             topBarContainer {
@@ -161,7 +171,7 @@ fun CouiPageScaffold(
         floatingToolbarPosition = floatingToolbarPosition,
         snackbarHost = { if (snackbarHostState != null) SnackbarHost(state = snackbarHostState) },
     ) { innerPadding ->
-        val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        val navBottom = if (overlayNav) 0.dp else WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         // 在列表布局时再读脚手架的内边距，不要在组合时读：否则列表会比
         // 收缩中的顶栏慢一帧。
         val padding = remember(innerPadding, navBottom) { PageContentPadding(innerPadding, navBottom) }
@@ -171,7 +181,6 @@ fun CouiPageScaffold(
         Box(
             Modifier.fillMaxSize()
                 .nestedScroll(scrollBehavior.nestedScrollConnection)
-                .then(backdropModifier)
                 .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier),
         ) {
             CompositionLocalProvider(

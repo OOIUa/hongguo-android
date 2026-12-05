@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -83,7 +82,7 @@ internal fun backReturnsToPortrait(requestedOrientation: Int?): Boolean =
 
 @Composable
 internal fun FullScreenWatchButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
-    Surface(onClick = onClick, color = COUITheme.colorScheme.labelOnColor.copy(alpha = .14f), contentColor = COUITheme.colorScheme.labelOnColor, shape = RoundedCornerShape(8.dp),
+    Surface(onClick = onClick, color = COUITheme.colorScheme.labelOnColor.copy(alpha = .14f), contentColor = COUITheme.colorScheme.labelOnColor, shape = PlayerControlShape,
         modifier = modifier.testTag("player_full_screen").semantics { role = Role.Button; contentDescription = "全屏观看" }) {
         Row(Modifier.padding(horizontal = 13.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(AppIcons.ScreenRotation, null, modifier = Modifier.size(17.dp))

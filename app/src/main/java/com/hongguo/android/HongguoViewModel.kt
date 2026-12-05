@@ -150,7 +150,6 @@ data class HongguoUiState(
     val playerGestures: PlayerGestureSettings = PlayerGestureSettings(),
     val themeStyle: AppThemeStyle = AppThemeStyle.CARDS,
     val themeMode: ThemeMode? = null,
-    val navBarStyle: NavBarStyle = NavBarStyle.CLASSIC,
 ) {
     val hasMoreRanks: Boolean
         get() = if (actorRankSelected) actorRankCursor != null else rankPage < rankTotalPages
@@ -203,8 +202,7 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
         ),
         themeStyle = AppThemeStyle.fromKey(preferences.getString(ThemePreferences.STYLE, null)),
         themeMode = ThemeMode.stored(preferences.getString(ThemePreferences.MODE, null),
-            preferences.getBoolean(ThemePreferences.DARK_FOLLOWS_SYSTEM, false)),
-        navBarStyle = NavBarStyle.resolve(preferences.getString(ThemePreferences.NAV_BAR_STYLE, null))))
+            preferences.getBoolean(ThemePreferences.DARK_FOLLOWS_SYSTEM, false))))
     val state = mutableState.asStateFlow()
     private var searchJob: Job? = null
     private var detailJob: Job? = null
@@ -659,10 +657,6 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
     fun setThemeStyle(style: AppThemeStyle) {
         preferences.edit { putString(ThemePreferences.STYLE, style.key) }
         mutableState.update { it.copy(themeStyle = style) }
-    }
-    fun setNavBarStyle(style: NavBarStyle) {
-        preferences.edit { putString(ThemePreferences.NAV_BAR_STYLE, style.key) }
-        mutableState.update { it.copy(navBarStyle = style) }
     }
     fun setThemeMode(mode: ThemeMode) {
         preferences.edit { putString(ThemePreferences.MODE, mode.key) }

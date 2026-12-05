@@ -16,6 +16,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
+private const val LegacyNavBarStyle = "nav_bar_style"
+
 @RunWith(AndroidJUnit4::class)
 class StartupLayoutTest {
     @get:Rule val compose = createEmptyComposeRule()
@@ -24,7 +26,7 @@ class StartupLayoutTest {
         scenario.onActivity {
             val state = ViewModelProvider(it)[HongguoViewModel::class.java].state.value
             assertEquals(AppThemeStyle.CARDS, state.themeStyle)
-            assertEquals(NavBarStyle.CLASSIC, state.navBarStyle)
+
         }
         compose.onNodeWithTag("cards_home").assertExists()
         compose.onNodeWithTag("theme_onboarding").assertDoesNotExist()
@@ -33,15 +35,10 @@ class StartupLayoutTest {
         compose.onNodeWithTag("cards_home").assertExists()
     }
 
-    @Test fun warmLayoutCanOpenComicRankingWithClassicBar() = verifyWarmRanking(NavBarStyle.CLASSIC)
-
-    @Test fun warmLayoutCanOpenComicRankingWithGlassBar() = verifyWarmRanking(NavBarStyle.GLASS)
-
-    private fun verifyWarmRanking(navBar: NavBarStyle) = withLayout("warm", navBar.key) { scenario ->
+    @Test fun legacyGlassPreferenceStillUsesTheCouiBar() = withLayout("warm", "glass") { scenario ->
         scenario.onActivity {
             val state = ViewModelProvider(it)[HongguoViewModel::class.java].state.value
             assertEquals(AppThemeStyle.WARM, state.themeStyle)
-            assertEquals(navBar, state.navBarStyle)
         }
         compose.onNodeWithTag("home_screen").assertExists()
         compose.onNodeWithText("漫剧榜单").performTouchInput { click() }
@@ -59,10 +56,10 @@ class StartupLayoutTest {
         val preferences = InstrumentationRegistry.getInstrumentation().targetContext
             .getSharedPreferences(ThemePreferences.FILE, 0)
         val previousStyle = preferences.getString(ThemePreferences.STYLE, null)
-        val previousNav = preferences.getString(ThemePreferences.NAV_BAR_STYLE, null)
+        val previousNav = preferences.getString(LegacyNavBarStyle, null)
         fun write(style: String?, nav: String?) = preferences.edit()
             .putString(ThemePreferences.STYLE, style)
-            .putString(ThemePreferences.NAV_BAR_STYLE, nav)
+            .putString(LegacyNavBarStyle, nav)
             .commit()
         try {
             check(write(savedStyle, savedNav))
