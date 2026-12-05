@@ -448,7 +448,7 @@ class PlayerHoldSpeedGestureTest {
             MaterialTheme {
                 Box(Modifier.fillMaxSize().padding(32.dp)) {
                     PlayerInteractionLayer(Modifier.testTag("gesture_layer"), onTap = { taps++ }, onHoldSpeedChange = changes::add)
-                    PlayerSeekBar(value, .9f, { value = it }, { finished++ }, true,
+                    PlayerSeekBar(value, { value = it }, { finished++ }, true,
                         Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp).testTag("overlay_seek"))
                 }
             }

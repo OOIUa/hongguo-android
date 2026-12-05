@@ -21,13 +21,6 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -51,6 +44,17 @@ import com.hongguo.account.AccountSection
 import com.hongguo.account.AccountSessionStatus
 import com.hongguo.account.AccountState
 import com.hongguo.account.AccountViewModel
+import io.github.suqi8.coui.kmp.basic.Button
+import io.github.suqi8.coui.kmp.theme.COUITheme
+import io.github.suqi8.coui.kmp.basic.ButtonDefaults
+import io.github.suqi8.coui.kmp.basic.Card
+import io.github.suqi8.coui.kmp.basic.CardDefaults
+import io.github.suqi8.coui.kmp.basic.CircularProgressIndicator
+import io.github.suqi8.coui.kmp.basic.Icon
+import io.github.suqi8.coui.kmp.basic.Text
+import io.github.suqi8.coui.kmp.basic.TextButton
+import io.github.suqi8.coui.kmp.icon.COUIIcons
+import io.github.suqi8.coui.kmp.icon.extended.CloudFill
 import java.util.Locale
 
 /** Cloud panel owns its scroll container; it never upgrades a website-only session to a cloud owner. */
@@ -77,13 +81,13 @@ internal fun CloudLibraryContent(
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         text = state.profile?.nickname?.ifBlank { "红果账号" }.orEmpty(),
-                        color = Muted,
-                        fontSize = 12.sp,
+                        color = COUITheme.colorScheme.labelSecondary,
+                        style = COUITheme.textStyles.bodyXS,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
-                    TextButton(onClick = onSignIn) { Text("账号管理", fontSize = 14.sp) }
+                    TextButton("账号管理", onClick = onSignIn)
                 }
             }
             cloudLibraryItems(state, accountModel, onOpenLibrary, { removeTarget = it }, showTitle = false)
@@ -94,7 +98,8 @@ internal fun CloudLibraryContent(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Icon(AppIcons.Cloud, null, Modifier.size(36.dp), tint = Muted)
+                    // COUI 没有 CloudQueue 图标，用实心云图标代替。
+                    Icon(COUIIcons.CloudFill, null, Modifier.size(36.dp), tint = COUITheme.colorScheme.labelSecondary)
                     Text(
                         text = when (state.sessionStatus) {
                             AccountSessionStatus.WEBSITE_ONLY -> "官网已登录，云片单待连接"
@@ -102,9 +107,9 @@ internal fun CloudLibraryContent(
                             AccountSessionStatus.RESTORING -> "正在确认已保存账号"
                             else -> "连接红果账号，查看云片单"
                         },
-                        color = Ink,
+                        color = COUITheme.colorScheme.labelPrimary,
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 18.sp,
+                        style = COUITheme.textStyles.headlineS,
                     )
                     Text(
                         text = when (state.sessionStatus) {
@@ -113,13 +118,14 @@ internal fun CloudLibraryContent(
                             AccountSessionStatus.RESTORING -> "确认完成后会显示账号的收藏、点赞和预约。"
                             else -> "登录后可查看账号的收藏、点赞和预约。"
                         },
-                        color = Muted,
-                        fontSize = 14.sp,
+                        color = COUITheme.colorScheme.labelSecondary,
+                        style = COUITheme.textStyles.bodyM,
                         lineHeight = 22.sp,
                     )
                     if (state.sessionStatus == AccountSessionStatus.RESTORING) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
-                    Button(onClick = onSignIn, modifier = Modifier.testTag("cloud_open_account")) {
-                        Text(if (state.sessionStatus == AccountSessionStatus.SIGNED_OUT) "登录红果账号" else "打开账号管理", fontSize = 14.sp)
+                    Button(onClick = onSignIn, modifier = Modifier.testTag("cloud_open_account"),
+                        colors = ButtonDefaults.buttonColorsPrimary()) {
+                        Text(if (state.sessionStatus == AccountSessionStatus.SIGNED_OUT) "登录红果账号" else "打开账号管理", style = COUITheme.textStyles.bodyM)
                     }
                 }
             }
@@ -170,14 +176,14 @@ internal fun LazyListScope.cloudLibraryItems(
                 Row(
                     modifier = Modifier
                         .weight(1f)
-                        .slidingIndicator(tabs, selectedSection, Orange, width = 20.dp, height = 3.dp),
+                        .slidingIndicator(tabs, selectedSection, COUITheme.colorScheme.primary, width = 20.dp, height = 3.dp),
                     horizontalArrangement = Arrangement.spacedBy(22.dp),
                     verticalAlignment = Alignment.Bottom,
                 ) {
                     cloudLibrarySections.forEach { (section, title) ->
                         val selected = selectedSection == section
-                        val labelColor by animatedTabColor(selected, Ink, Muted)
-                        val countColor by animatedTabColor(selected, AccentInk, Muted)
+                        val labelColor by animatedTabColor(selected, COUITheme.colorScheme.labelPrimary, COUITheme.colorScheme.labelSecondary)
+                        val countColor by animatedTabColor(selected, COUITheme.colorScheme.primaryText, COUITheme.colorScheme.labelSecondary)
                         val count = counts[section] ?: 0
                         Row(
                             modifier = Modifier
@@ -192,13 +198,15 @@ internal fun LazyListScope.cloudLibraryItems(
                             Text(
                                 text = title,
                                 color = labelColor,
+                                // 选中态 18sp / 未选中 15sp 之间有动画过渡（animatedTabSize），
+                                // 不是固定字号，textStyles 没有对应的动画 token，保留。
                                 fontSize = animatedTabSize(selected, 18.sp, 15.sp),
                                 fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
                             )
                             Text(
                                 text = count.toString(),
                                 color = countColor,
-                                fontSize = 11.sp,
+                                style = COUITheme.textStyles.description,
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier.padding(bottom = 1.dp),
                             )
@@ -207,25 +215,23 @@ internal fun LazyListScope.cloudLibraryItems(
                 }
                 if (showHeaderRefresh) {
                     if (state.busy) CircularProgressIndicator(Modifier.size(16.dp).padding(bottom = 8.dp), strokeWidth = 2.dp)
-                    TextButton(
-                        onClick = accountModel::refresh,
+                    TextButton("刷新", onClick = accountModel::refresh,
                         enabled = !state.busy,
-                        modifier = Modifier.testTag("account_refresh"),
-                    ) { Text("刷新", fontSize = 13.sp) }
+                        modifier = Modifier.testTag("account_refresh"))
                 } else if (showTitle) {
                     Text(
                         text = "我的记录",
-                        color = Muted,
-                        fontSize = 12.sp,
+                        color = COUITheme.colorScheme.labelSecondary,
+                        style = COUITheme.textStyles.bodyXS,
                         modifier = Modifier.padding(bottom = 11.dp),
                     )
                 }
             }
-            HorizontalDivider(color = Line)
+            // 标签行自带橙色滑动指示条，不再另画分隔线。
             // The account page shows these in its hero header.
             if (!showTitle) {
                 accountStatsLine(state)?.let {
-                    Text(it, color = Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 10.dp).testTag("account_stats"))
+                    Text(it, color = COUITheme.colorScheme.labelSecondary, style = COUITheme.textStyles.bodyXS, modifier = Modifier.padding(top = 10.dp).testTag("account_stats"))
                 }
             }
             Spacer(Modifier.height(14.dp))
@@ -317,10 +323,12 @@ private fun AccountLibraryCell(
                 .fillMaxWidth()
                 .aspectRatio(DramaPosterRatio)
                 .clip(RoundedCornerShape(15.dp))
-                .background(Cream),
+                .background(COUITheme.colorScheme.container4),
         ) {
             Cover(entry.card.cover, entry.card.title, Modifier.fillMaxSize())
             if (section != AccountSection.RESERVATIONS && epBadge != null) {
+                // 封面底部黑色渐变罩 + 半透明黑角标底：保证集数文字在任意封面上
+                // 可读，是图片上的遮罩而非主题色，保留 Color.Black。
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -328,75 +336,67 @@ private fun AccountLibraryCell(
                         .height(42.dp)
                         .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.66f)))),
                 )
-                Surface(
-                    shape = RoundedCornerShape(7.dp),
-                    color = Color.Black.copy(alpha = 0.5f),
+                Box(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
-                        .padding(6.dp),
+                        .padding(6.dp)
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(Color.Black.copy(alpha = 0.5f))
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         text = epBadge,
-                        color = Color.White.copy(alpha = 0.94f),
-                        fontSize = 10.sp,
+                        color = COUITheme.colorScheme.labelOnColor.copy(alpha = 0.94f),
+                        style = COUITheme.textStyles.caption,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                     )
                 }
             }
         }
         Text(
             text = entry.card.title,
-            color = Ink,
-            fontSize = 13.sp,
+            color = COUITheme.colorScheme.labelPrimary,
+            style = COUITheme.textStyles.bodyS,
             lineHeight = 18.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
         if (reservationCaption != null) {
-            Surface(
-                shape = CircleShape,
-                color = if (canOpen) StatusOkSoft else SoftOrange,
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(if (canOpen) COUITheme.colorScheme.success.copy(alpha = 0.12f) else COUITheme.colorScheme.containerRed)
+                    .padding(horizontal = 7.dp, vertical = 2.dp),
+                contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = reservationCaption,
-                    color = if (canOpen) StatusOk else AccentInk,
-                    fontSize = 10.sp,
+                    color = if (canOpen) COUITheme.colorScheme.success else COUITheme.colorScheme.primaryText,
+                    style = COUITheme.textStyles.caption,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
                 )
             }
         }
         if (section == AccountSection.FAVORITES) {
             if (favoriteBusy) {
-                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = AccentInk)
+                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
             } else if (uncertain) {
-                Text(
-                    text = "核对状态",
-                    color = AccentInk,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
+                TextButton("核对状态", onClick = onResolve,
                     modifier = Modifier
-                        .clickable(role = Role.Button, onClick = onResolve)
                         .padding(vertical = 2.dp)
                         .testTag("account_favorite_resolve_${entry.card.id}"),
-                )
+                    insideMargin = PaddingValues(0.dp))
             } else {
-                Text(
-                    text = "取消收藏",
-                    color = Muted,
-                    fontSize = 11.sp,
-                    maxLines = 1,
+                TextButton("取消收藏", onClick = onRemove,
                     modifier = Modifier
-                        .clickable(role = Role.Button, onClick = onRemove)
                         .padding(vertical = 2.dp)
                         .testTag("account_favorite_remove_${entry.card.id}"),
-                )
+                    insideMargin = PaddingValues(0.dp))
             }
         }
     }
@@ -405,19 +405,19 @@ private fun AccountLibraryCell(
 @Composable
 internal fun AccountNotice(message: String, action: String? = null, onAction: () -> Unit = {}, enabled: Boolean = true, tag: String) {
     val shape = RoundedCornerShape(16.dp)
-    Surface(
-        color = CardSurface,
-        shape = shape,
+    Card(
         modifier = Modifier
             .fillMaxWidth()
-            .border(1.dp, Line, shape),
+            .border(1.dp, COUITheme.colorScheme.divider, shape),
+        cornerRadius = 16.dp,
+        colors = CardDefaults.defaultColors(color = COUITheme.colorScheme.cardBackground),
     ) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(16.dp).testTag(tag),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text(message, color = Muted, fontSize = 14.sp, lineHeight = 22.sp)
-            if (action != null) TextButton(onClick = onAction, enabled = enabled) { Text(action, fontSize = 14.sp) }
+            Text(message, color = COUITheme.colorScheme.labelSecondary, style = COUITheme.textStyles.bodyM, lineHeight = 22.sp)
+            if (action != null) TextButton(action, onClick = onAction, enabled = enabled)
         }
     }
 }

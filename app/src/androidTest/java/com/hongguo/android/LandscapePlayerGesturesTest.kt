@@ -8,6 +8,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -191,6 +194,11 @@ class LandscapePlayerGesturesTest {
 class PlaybackGestureSettingsPersistenceTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
+    private fun selectGesture(tag: String, option: String) {
+        compose.onNodeWithTag(tag).performScrollTo().performClick()
+        compose.onNode(hasText(option) and !hasAnyAncestor(hasTestTag("settings_gestures_card"))).performClick()
+    }
+
     @Test fun playbackSettingsCustomizesAndPersistsLandscapeGestures() {
         lateinit var model: HongguoViewModel
         compose.runOnIdle { model = ViewModelProvider(compose.activity)[HongguoViewModel::class.java] }
@@ -202,9 +210,9 @@ class PlaybackGestureSettingsPersistenceTest {
                     PlaybackSettingsScreen(state, model, onBack = {})
                 }
             }
-            compose.onNodeWithTag("settings_gesture_left_volume").performScrollTo().performClick()
-            compose.onNodeWithTag("settings_gesture_right_brightness").performScrollTo().performClick()
-            compose.onNodeWithTag("settings_gesture_horizontal_none").performScrollTo().performClick()
+            selectGesture("settings_gesture_left", LandscapeVerticalGesture.VOLUME.label)
+            selectGesture("settings_gesture_right", LandscapeVerticalGesture.BRIGHTNESS.label)
+            selectGesture("settings_gesture_horizontal", LandscapeHorizontalGesture.NONE.label)
             compose.runOnIdle {
                 assertEquals(
                     PlayerGestureSettings(

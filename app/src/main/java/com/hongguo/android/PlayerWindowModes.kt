@@ -21,9 +21,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -35,7 +32,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -44,10 +40,13 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.app.PictureInPictureModeChangedInfo
 import androidx.core.content.ContextCompat
 import androidx.core.util.Consumer
+import io.github.suqi8.coui.kmp.basic.Icon
+import io.github.suqi8.coui.kmp.basic.Surface
+import io.github.suqi8.coui.kmp.basic.Text
+import io.github.suqi8.coui.kmp.theme.COUITheme
 
 /** Only a picture wider than tall gains anything from landscape, so only such episodes offer 全屏观看. */
 internal fun isLandscapeVideo(width: Int, height: Int): Boolean = width > 0 && height > 0 && width > height
@@ -84,12 +83,12 @@ internal fun backReturnsToPortrait(requestedOrientation: Int?): Boolean =
 
 @Composable
 internal fun FullScreenWatchButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
-    Surface(onClick = onClick, color = Color.White.copy(alpha = .14f), contentColor = Color.White, shape = RoundedCornerShape(8.dp),
+    Surface(onClick = onClick, color = COUITheme.colorScheme.labelOnColor.copy(alpha = .14f), contentColor = COUITheme.colorScheme.labelOnColor, shape = RoundedCornerShape(8.dp),
         modifier = modifier.testTag("player_full_screen").semantics { role = Role.Button; contentDescription = "全屏观看" }) {
         Row(Modifier.padding(horizontal = 13.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(AppIcons.ScreenRotation, null, modifier = Modifier.size(17.dp))
             Spacer(Modifier.width(6.dp))
-            Text("全屏观看", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            Text("全屏观看", style = COUITheme.textStyles.bodyS.copy(fontWeight = FontWeight.Medium))
         }
     }
 }

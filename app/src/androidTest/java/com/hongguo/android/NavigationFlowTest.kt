@@ -1,5 +1,8 @@
 package com.hongguo.android
 
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -22,34 +25,37 @@ class NavigationFlowTest {
     @Test fun fullScreenSearchAndAccountReturnToTheirOriginalTabs() {
         lateinit var model: HongguoViewModel
         compose.runOnIdle { model = ViewModelProvider(compose.activity)[HongguoViewModel::class.java] }
-        val isImmersive = model.state.value.themeStyle == AppThemeStyle.IMMERSIVE
-        val categorySearch = if (isImmersive) "theater_search" else "category_search"
-        val homeSearch = if (isImmersive) "immersive_search" else "home_search"
-        compose.onNodeWithTag("nav_search").assertDoesNotExist()
-        compose.onNodeWithTag("nav_category").performClick()
-        compose.onNodeWithTag(categorySearch).performClick()
-        compose.onNodeWithTag("search_input").assertExists()
-        compose.onNodeWithTag("nav_home").assertDoesNotExist()
-        compose.runOnIdle { model.selectTab(AppTab.ACCOUNT) }
-        compose.onNodeWithTag("account_back").performScrollTo().performClick()
-        compose.runOnIdle { assertEquals(AppTab.SEARCH, model.state.value.tab) }
-        pressBack()
-        compose.runOnIdle { assertEquals(AppTab.CATEGORY, model.state.value.tab) }
-        compose.onNodeWithTag("nav_favorites").performClick()
-        compose.onNodeWithTag("favorites_list").assertExists()
-        compose.runOnIdle { model.selectTab(AppTab.ACCOUNT) }
-        compose.onNodeWithTag("account_back").performScrollTo().performClick()
-        compose.onNodeWithTag("favorites_list").assertExists()
-        compose.onNodeWithText("云片单").assertDoesNotExist()
-        compose.onNodeWithTag("library_history").performClick()
-        compose.onNodeWithTag("history_list").assertExists()
-        compose.onNodeWithTag("cloud_library").assertDoesNotExist()
-        pressBack()
-        compose.runOnIdle { assertEquals(AppTab.CATEGORY, model.state.value.tab) }
-        compose.onNodeWithTag("nav_home").performClick()
-        compose.onNodeWithTag(homeSearch).performClick()
-        pressBack()
-        compose.runOnIdle { assertEquals(AppTab.HOME, model.state.value.tab) }
+        val originalStyle = model.state.value.themeStyle
+        try {
+            compose.runOnIdle { model.setThemeStyle(AppThemeStyle.WARM) }
+            compose.onNodeWithTag("nav_search").assertDoesNotExist()
+            compose.onNodeWithTag("nav_category").performClick()
+            compose.onNodeWithTag("category_search").performClick()
+            compose.onNodeWithTag("search_input").assertExists()
+            compose.onNodeWithTag("nav_home").assertDoesNotExist()
+            compose.runOnIdle { model.selectTab(AppTab.ACCOUNT) }
+            compose.onNodeWithTag("account_back").performScrollTo().performClick()
+            compose.runOnIdle { assertEquals(AppTab.SEARCH, model.state.value.tab) }
+            pressBack()
+            compose.runOnIdle { assertEquals(AppTab.CATEGORY, model.state.value.tab) }
+            compose.onNodeWithTag("nav_favorites").performClick()
+            compose.onNodeWithTag("favorites_list").assertExists()
+            compose.runOnIdle { model.selectTab(AppTab.ACCOUNT) }
+            compose.onNodeWithTag("account_back").performScrollTo().performClick()
+            compose.onNodeWithTag("favorites_list").assertExists()
+            compose.onNodeWithText("云片单").assertDoesNotExist()
+            openLibraryHistory()
+            compose.onNodeWithTag("history_list").assertExists()
+            compose.onNodeWithTag("cloud_library").assertDoesNotExist()
+            pressBack()
+            compose.runOnIdle { assertEquals(AppTab.CATEGORY, model.state.value.tab) }
+            compose.onNodeWithTag("nav_home").performClick()
+            compose.onNodeWithTag("home_search").performClick()
+            pressBack()
+            compose.runOnIdle { assertEquals(AppTab.HOME, model.state.value.tab) }
+        } finally {
+            compose.runOnIdle { model.setThemeStyle(originalStyle) }
+        }
     }
 
     @Test fun bottomChaseOpensFavoritesOnReselectAndOnReturnForBothNavStyles() {
@@ -61,11 +67,11 @@ class NavigationFlowTest {
                 compose.onNodeWithTag("nav_mine").performClick()
                 compose.onNodeWithTag("nav_favorites").performClick()
                 compose.onNodeWithTag("favorites_list").assertExists()
-                compose.onNodeWithTag("library_history").performClick()
+                openLibraryHistory()
                 compose.onNodeWithTag("history_list").assertExists()
                 compose.onNodeWithTag("nav_favorites").performClick()
                 compose.onNodeWithTag("favorites_list").assertExists()
-                compose.onNodeWithTag("library_history").performClick()
+                openLibraryHistory()
                 compose.onNodeWithTag("nav_mine").performClick()
                 compose.onNodeWithTag("nav_favorites").performClick()
                 compose.onNodeWithTag("favorites_list").assertExists()
@@ -73,6 +79,10 @@ class NavigationFlowTest {
         } finally {
             compose.runOnIdle { model.setNavBarStyle(original) }
         }
+    }
+
+    private fun openLibraryHistory() {
+        compose.onNode(hasText("历史") and hasAnyAncestor(hasTestTag("library_tabs"))).performClick()
     }
 
     @Test fun accountSectionsUseOnePageAndReturnToMine() {

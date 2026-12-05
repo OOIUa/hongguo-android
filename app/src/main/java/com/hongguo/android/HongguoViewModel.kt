@@ -148,12 +148,9 @@ data class HongguoUiState(
     val danmaku: DanmakuSettings = DanmakuSettings(),
     /** Landscape full-screen swipe gestures (brightness/volume/seek); portrait paging is unaffected. */
     val playerGestures: PlayerGestureSettings = PlayerGestureSettings(),
-    val themeStyle: AppThemeStyle = AppThemeStyle.IMMERSIVE,
+    val themeStyle: AppThemeStyle = AppThemeStyle.CARDS,
     val themeMode: ThemeMode? = null,
     val navBarStyle: NavBarStyle = NavBarStyle.CLASSIC,
-    val themeOnboardingPending: Boolean = false,
-    /** Confirmation after the first-launch picker; cleared only once the snackbar has been shown. */
-    val themeHint: String? = null,
 ) {
     val hasMoreRanks: Boolean
         get() = if (actorRankSelected) actorRankCursor != null else rankPage < rankTotalPages
@@ -207,9 +204,7 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
         themeStyle = AppThemeStyle.fromKey(preferences.getString(ThemePreferences.STYLE, null)),
         themeMode = ThemeMode.stored(preferences.getString(ThemePreferences.MODE, null),
             preferences.getBoolean(ThemePreferences.DARK_FOLLOWS_SYSTEM, false)),
-        navBarStyle = NavBarStyle.resolve(preferences.getString(ThemePreferences.NAV_BAR_STYLE, null), SystemRom.isHyperOs),
-        themeOnboardingPending = !preferences.getBoolean(ThemePreferences.ONBOARDING_DONE, false) ||
-            preferences.getInt(ThemePreferences.ONBOARDING_VERSION, 1) < ThemePreferences.CURRENT_ONBOARDING_VERSION))
+        navBarStyle = NavBarStyle.resolve(preferences.getString(ThemePreferences.NAV_BAR_STYLE, null))))
     val state = mutableState.asStateFlow()
     private var searchJob: Job? = null
     private var detailJob: Job? = null
@@ -673,20 +668,6 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
         preferences.edit { putString(ThemePreferences.MODE, mode.key) }
         mutableState.update { it.copy(themeMode = mode) }
     }
-    /** Answers the first-launch picker. A null [choice] keeps the current style ("暂不选择"). Shown only once. */
-    fun completeThemeOnboarding(choice: AppThemeStyle?) {
-        preferences.edit {
-            if (choice != null) putString(ThemePreferences.STYLE, choice.key)
-            putBoolean(ThemePreferences.ONBOARDING_DONE, true)
-            putInt(ThemePreferences.ONBOARDING_VERSION, ThemePreferences.CURRENT_ONBOARDING_VERSION)
-        }
-        mutableState.update {
-            val style = choice ?: it.themeStyle
-            it.copy(themeStyle = style, themeOnboardingPending = false,
-                themeHint = themeAppliedMessage(style, chosen = choice != null))
-        }
-    }
-    fun consumeThemeHint() = mutableState.update { it.copy(themeHint = null) }
 
     fun setPlaybackSpeed(speed: Float) {
         if (speed !in PlaybackSpeeds) return

@@ -8,15 +8,15 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
-import androidx.compose.ui.res.painterResource
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SnackbarResult
-import androidx.compose.material3.Text
+import io.github.suqi8.coui.kmp.basic.Scaffold
+import io.github.suqi8.coui.kmp.blur.isRuntimeShaderSupported
+import io.github.suqi8.coui.kmp.theme.COUITheme
+import io.github.suqi8.coui.kmp.basic.SnackbarHost
+import io.github.suqi8.coui.kmp.basic.SnackbarHostState
+import io.github.suqi8.coui.kmp.basic.SnackbarDuration
+import io.github.suqi8.coui.kmp.basic.Text
+import io.github.suqi8.coui.kmp.basic.SnackbarResult
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.ContentTransform
@@ -49,13 +49,12 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.hongguo.account.AccountSessionStatus
 import com.hongguo.account.AccountViewModel
+import com.hongguo.android.ui.coui.LocalCouiBlurEnabled
 import com.hongguo.tv.TvMode
 
 private val GlassRailWidth = 60.dp
@@ -125,9 +124,10 @@ class MainActivity : ComponentActivity() {
                         AppTab.SEARCH, AppTab.RANK, AppTab.ACCOUNT, AppTab.SETTINGS, AppTab.THEME_STYLE,
                         AppTab.PLAYBACK_SETTINGS, AppTab.ACCOUNT_SETTINGS, AppTab.STORAGE_SETTINGS, AppTab.ABOUT, AppTab.PLAY_HISTORY, AppTab.LOCAL_FAVORITES,
                     )
-                    // 液态玻璃: the bar floats as a liquid-glass capsule and the page runs underneath it.
-                    val floatingNav = showNav && state.navBarStyle == NavBarStyle.GLASS
-                    val backdrop = rememberGlassBackdrop()
+                    val floatingNav = showNav && state.navBarStyle == NavBarStyle.GLASS && isLiquidGlassShaderAvailable()
+                    val shareWarmBackdrop = floatingNav && layout == AppThemeStyle.WARM &&
+                        state.tab == AppTab.HOME && LocalCouiBlurEnabled.current && isRuntimeShaderSupported()
+                    val backdrop = if (floatingNav) rememberGlassBackdrop() else null
                     val wide = isWideLayout()
                     val glassRail = floatingNav && wide
                     val glassBottom = floatingNav && !wide
@@ -143,11 +143,11 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     Box(Modifier.weight(1f).fillMaxHeight()) {
-                    Scaffold(containerColor = Canvas,
+                    Scaffold(containerColor = COUITheme.colorScheme.backgroundWithCard,
                         snackbarHost = { SnackbarHost(snackbar, Modifier.testTag("app_snackbar")
                             .padding(start = railClearance, bottom = if (glassBottom) 76.dp else 0.dp)) }, bottomBar = {
                         if (showNav && !floatingNav && !wide) HongguoTheme(layout, dark = dark || feedDark, applyToWindow = false) {
-                            AppNavigation(state.tab, model::selectTab, style = layout)
+                            AppNavigation(state.tab, model::selectTab, style = layout, useGlass = false)
                         }
                     }) { insets ->
                         val direction = LocalLayoutDirection.current
@@ -168,16 +168,19 @@ class MainActivity : ComponentActivity() {
                         SideEffect { state.selectedCard?.let { lastDetail.key = "detail_${it.id}"; lastDetail.state = state } }
                         val screenKey = state.selectedCard?.let { "detail_${it.id}" } ?: "tab_${state.tab.name}"
                         Column(Modifier.fillMaxSize()
-                            .then(if (floatingNav && !glassOverVideo) Modifier.glassBackdropSource(backdrop).background(Canvas) else Modifier)
+                            .then(if (backdrop != null && !glassOverVideo && !shareWarmBackdrop) Modifier.glassBackdropSource(backdrop).background(COUITheme.colorScheme.backgroundWithCard) else Modifier)
                             .padding(pagePadding).semantics { testTagsAsResourceId = true }) {
                         AnimatedContent(targetState = screenKey, label = "page_transition", modifier = Modifier.fillMaxSize(),
                             transitionSpec = { pageTransition(initialState, targetState) }) { key ->
                         val pageActive = transition.targetState == EnterExitState.Visible
-                        CompositionLocalProvider(LocalPageActive provides pageActive) {
+                        CompositionLocalProvider(
+                            LocalPageActive provides pageActive,
+                            LocalCouiBlurEnabled provides (LocalCouiBlurEnabled.current && pageActive),
+                        ) {
                         pageStates.SaveableStateProvider(key) {
                         Box(Modifier.fillMaxSize()) {
                         val immersiveHome = layout == AppThemeStyle.IMMERSIVE && key == "tab_${AppTab.HOME.name}"
-                        Column(Modifier.fillMaxSize().background(Canvas)
+                        Column(Modifier.fillMaxSize().background(COUITheme.colorScheme.backgroundWithCard)
                             .padding(start = if (immersiveHome) 0.dp else railClearance,
                                 top = if (drawsUnderStatusBar(key, layout)) 0.dp else topInset)) {
                             // Each page draws its own state: a leaving detail page keeps its drama, never the next one.
@@ -203,8 +206,9 @@ class MainActivity : ComponentActivity() {
                                     }
                                     AppThemeStyle.CARDS -> CardsHome(state, model)
                                     AppThemeStyle.WARM -> {
-                                        BrandHeader()
-                                        HomeScreen(state, model)
+                                        // 首页不再画品牌头：大标题就是 CouiPageScaffold 的“首页”
+                                        // 大标题，搜索胶囊挂在顶栏下方，导航/搜索功能都在 HomeScreen 里。
+                                        HomeScreen(state, model, if (shareWarmBackdrop && pageActive) backdrop else null)
                                     }
                                 }
                                 AppTab.CATEGORY -> when (layout) {
@@ -279,33 +283,20 @@ class MainActivity : ComponentActivity() {
                                 .size(GlassRailWidth, 256.dp)
                             else Modifier.align(Alignment.BottomCenter)
                             AppNavigation(state.tab, model::selectTab, placement,
-                                style = layout, backdrop = backdrop, vertical = glassRail, overVideo = glassOverVideo)
+                                style = layout, backdrop = backdrop, useGlass = true, vertical = glassRail, overVideo = glassOverVideo)
                         }
                         }
                     }
                     }
                     }
                 }
-                }
-                if (state.themeOnboardingPending) {
-                    ThemeOnboardingDialog(current = state.themeStyle,
-                        onConfirm = { choice -> model.completeThemeOnboarding(choice) },
-                        onSkip = { model.completeThemeOnboarding(null) })
-                }
-                // The "change it in settings" hint waits for any update dialog, and survives rotation: it is only
-                // cleared after it has been shown. A dialog appearing mid-way cancels it and it is shown again later.
-                val themeHint = state.themeHint
-                LaunchedEffect(themeHint, updateState.visible, state.themeOnboardingPending) {
-                    if (themeHint == null || updateState.visible || state.themeOnboardingPending) return@LaunchedEffect
-                    snackbar.showSnackbar(themeHint, withDismissAction = true, duration = SnackbarDuration.Long)
-                    model.consumeThemeHint()
                 }
                 val updateNotice = updateState.notice
                 LaunchedEffect(updateNotice, state.playerOpen) {
                     if (updateNotice == null) return@LaunchedEffect
                     val failed = updateState.error != null && !updateState.downloading
-                    updateModel.consumeNotice()
                     if (state.playerOpen) {
+                        updateModel.consumeNotice()
                         Toast.makeText(this@MainActivity, updateNotice, Toast.LENGTH_SHORT).show()
                         return@LaunchedEffect
                     }
@@ -314,10 +305,10 @@ class MainActivity : ComponentActivity() {
                         actionLabel = if (failed) "查看" else null,
                         duration = if (failed) SnackbarDuration.Long else SnackbarDuration.Short,
                     )
+                    updateModel.consumeNotice()
                     if (result == SnackbarResult.ActionPerformed) updateModel.showUpdateDialog()
                 }
-                // A startup update prompt waits until the theme picker has been answered, so two dialogs never stack.
-                UpdateDialogs(updateState, updateModel, this@MainActivity, deferred = state.themeOnboardingPending)
+                UpdateDialogs(updateState, updateModel, this@MainActivity)
                 ReservationResultDialog(accountState.reservationResult, accountModel::consumeReservationResult)
                 }
             }
@@ -333,21 +324,11 @@ class MainActivity : ComponentActivity() {
 private fun ComponentActivity.storedThemePalette(): HongguoPalette {
     val preferences = getSharedPreferences(ThemePreferences.FILE, android.content.Context.MODE_PRIVATE)
     val systemDark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-    val style = AppThemeStyle.fromKey(preferences.getString(ThemePreferences.STYLE, null))
     val mode = ThemeMode.stored(preferences.getString(ThemePreferences.MODE, null),
         preferences.getBoolean(ThemePreferences.DARK_FOLLOWS_SYSTEM, false))
-    // 沉浸暗场 opens on its always-dark feed.
-    return style.palette(resolveDark(mode, style, systemDark) || style == AppThemeStyle.IMMERSIVE)
-}
-
-@Composable
-private fun BrandHeader() {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        // Minimal red-fruit brand mark, shared with the launcher icon (res/drawable/ic_logo.xml, vector).
-        Image(painterResource(R.drawable.ic_logo), contentDescription = null, modifier = Modifier.size(34.dp))
-        Text("红果剧场", fontSize = 23.sp, fontWeight = FontWeight.Bold, color = Ink)
-    }
+    // COUI (phase9): the pre-Compose window paint uses the stored COUI palette. The layout no
+    // longer forces dark — 沉浸暗场 opens on its always-dark feed through HongguoTheme instead.
+    return storedCouiPalette(resolveDark(mode, systemDark))
 }
 
 /** Pages opened on top (detail, 搜索, 账号, 设置, 主题样式) slide in from the right and back out; switching tabs cross-fades. */

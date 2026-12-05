@@ -35,13 +35,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -76,6 +69,23 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.hongguo.account.AccountViewModel
+import io.github.suqi8.coui.kmp.basic.Button
+import io.github.suqi8.coui.kmp.basic.ButtonDefaults
+import io.github.suqi8.coui.kmp.basic.CircularProgressIndicator
+import io.github.suqi8.coui.kmp.basic.Icon
+import io.github.suqi8.coui.kmp.basic.IconButton
+import io.github.suqi8.coui.kmp.basic.ProgressIndicatorDefaults
+import io.github.suqi8.coui.kmp.basic.Surface
+import io.github.suqi8.coui.kmp.basic.Text
+import io.github.suqi8.coui.kmp.icon.COUIIcons
+import io.github.suqi8.coui.kmp.icon.extended.Back
+import io.github.suqi8.coui.kmp.icon.extended.Close
+import io.github.suqi8.coui.kmp.icon.extended.Favorites
+import io.github.suqi8.coui.kmp.icon.extended.Image
+import io.github.suqi8.coui.kmp.icon.extended.FavoritesFill
+import io.github.suqi8.coui.kmp.icon.extended.Play
+import io.github.suqi8.coui.kmp.icon.extended.Sort
+import io.github.suqi8.coui.kmp.theme.COUITheme
 
 @Composable
 internal fun DetailScreen(state: HongguoUiState, model: HongguoViewModel, accountModel: AccountViewModel) {
@@ -83,9 +93,7 @@ internal fun DetailScreen(state: HongguoUiState, model: HongguoViewModel, accoun
 }
 
 /**
- * 柔焦铺底与居中完整海报详情页（全 3 套主题 × 深浅 6 色板统一适配）。
- * 底层使用柔焦海报铺满通顶（状态栏全程透明），前景居中完整展示无裁切海报并支持点击看原图；
- * 剧名、标签与操作按钮全部置于海报下方，零遮挡画面主体。
+ * 详情页由柔焦背景、完整海报和右侧剧集资料组成；点击海报可查看原图。
  */
 @Composable
 internal fun CinemaDetailScreen(
@@ -118,7 +126,16 @@ private fun CinemaDetailContent(
     LaunchedEffect(card.id, detail?.id, pageActive) {
         if (pageActive && detail?.id == card.id) model.preloadReviewSummary(card.id)
     }
-    val coverUrl = detail?.cover?.takeIf { it.isNotBlank() } ?: card.cover
+    val coverCandidates = remember(detail?.cover, card.cover) {
+        listOfNotNull(detail?.cover, card.cover).map(String::trim).filter(String::isNotEmpty).distinct()
+    }
+    var failedCoverUrls by remember(card.id, coverCandidates) { mutableStateOf(emptySet<String>()) }
+    val coverUrl = coverCandidates.firstOrNull { it !in failedCoverUrls }.orEmpty()
+    val coverContext = LocalContext.current
+    val coverRequest = remember(coverContext, coverUrl) {
+        coverUrl.takeIf(String::isNotEmpty)?.let { ImageRequest.Builder(coverContext).data(it).crossfade(true).build() }
+    }
+    var posterLoaded by remember(card.id, coverUrl) { mutableStateOf(false) }
     val title = detail?.title?.takeIf { it.isNotBlank() } ?: card.title
     val totalEpisodes = detail?.episodes?.size ?: card.episodeCount
     val favorite = state.chaseFavorites.any { it.entry.card.id == card.id }
@@ -129,7 +146,7 @@ private fun CinemaDetailContent(
     var posterPreviewOpen by rememberSaveable(card.id) { mutableStateOf(false) }
     var reviewsOpen by rememberSaveable(card.id) { mutableStateOf(false) }
     // Adaptive portrait ratio matching the poster's intrinsic ratio (defaults to 3:4 = 0.75f).
-    var posterRatio by remember(coverUrl) { mutableFloatStateOf(0.75f) }
+    var posterRatio by remember(card.id, coverUrl) { mutableFloatStateOf(0.75f) }
 
     val portraitList = rememberLazyListState()
     val wideInfoList = rememberLazyListState()
@@ -155,7 +172,7 @@ private fun CinemaDetailContent(
         }
     }
     val infoPane: @Composable () -> Unit = {
-        Box(Modifier.fillMaxSize().background(Canvas)) {
+        Box(Modifier.fillMaxSize().background(COUITheme.colorScheme.backgroundWithCard)) {
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
@@ -164,7 +181,7 @@ private fun CinemaDetailContent(
                 contentPadding = PaddingValues(bottom = 36.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                // 1. C1 Hero: Full-bleed blurred ambient backdrop + Centered uncut 3:4 framed poster
+                // Full-bleed backdrop, uncut poster and adjacent detail information
                 item(key = "hero") {
                     Box(modifier = Modifier.fillMaxWidth()) {
                         // Ambient blurred backdrop running edge-to-edge under the transparent status bar
@@ -191,21 +208,23 @@ private fun CinemaDetailContent(
                                         alpha = 0.55f
                                     }
                             }
+                            Box(
+                                Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(
+                                    COUITheme.colorScheme.containerRed,
+                                    COUITheme.colorScheme.backgroundWithCard,
+                                ))),
+                            )
                             if (coverUrl.isNotBlank()) {
                                 AsyncImage(
-                                    model = ImageRequest.Builder(LocalContext.current).data(coverUrl).crossfade(true).build(),
+                                    model = coverRequest,
                                     contentDescription = null,
                                     contentScale = ContentScale.Crop,
                                     modifier = blurModifier,
                                 )
-                            } else {
-                                Box(
-                                    Modifier
-                                        .fillMaxSize()
-                                        .background(Brush.verticalGradient(listOf(Color(0xFF4A251D), Canvas))),
-                                )
                             }
-                            // Soft ambient vignette & seamless bottom melt into current theme Canvas
+                            // Soft ambient vignette & seamless bottom melt into the current theme background.
+                            // The vignette itself is pure black over the photo (a photo scrim, not UI chrome),
+                            // so it stays black in both themes; only its bottom stop follows the theme.
                             Box(
                                 Modifier
                                     .fillMaxSize()
@@ -213,7 +232,7 @@ private fun CinemaDetailContent(
                                         Brush.verticalGradient(
                                             0.0f to Color.Black.copy(alpha = 0.36f),
                                             0.48f to Color.Black.copy(alpha = 0.16f),
-                                            1.0f to Canvas,
+                                            1.0f to COUITheme.colorScheme.backgroundWithCard,
                                         ),
                                     ),
                             )
@@ -239,18 +258,29 @@ private fun CinemaDetailContent(
                                         spotColor = Color.Black.copy(alpha = 0.42f),
                                     )
                                     .clip(posterShape)
-                                    .background(Color(0xFF1C1715))
-                                    .border(1.dp, Color.White.copy(alpha = 0.24f), posterShape)
+                                    // Poster placeholder behind the image: neutral COUI container, not a fixed dark hex.
+                                    .background(COUITheme.colorScheme.containerSolid)
+                                    .border(1.dp, COUITheme.colorScheme.labelOnColor.copy(alpha = 0.24f), posterShape)
                                     .testTag("detail_poster")
-                                    .clickable(enabled = coverUrl.isNotBlank()) { posterPreviewOpen = true },
+                                    .clickable(enabled = posterLoaded) { posterPreviewOpen = true },
                                 contentAlignment = Alignment.Center,
                             ) {
+                                if (!posterLoaded) {
+                                    Icon(
+                                        imageVector = COUIIcons.Image,
+                                        contentDescription = if (coverUrl.isEmpty()) "$title 海报不可用" else null,
+                                        modifier = Modifier.size(28.dp),
+                                        tint = COUITheme.colorScheme.labelSecondary.copy(alpha = 0.45f),
+                                    )
+                                }
                                 if (coverUrl.isNotBlank()) {
                                     AsyncImage(
-                                        model = ImageRequest.Builder(LocalContext.current).data(coverUrl).crossfade(true).build(),
+                                        model = coverRequest,
                                         contentDescription = "$title 完整海报",
                                         contentScale = ContentScale.Fit,
+                                        onError = { failedCoverUrls = failedCoverUrls + coverUrl },
                                         onSuccess = { result ->
+                                            posterLoaded = true
                                             val w = result.painter.intrinsicSize.width
                                             val h = result.painter.intrinsicSize.height
                                             if (w > 0f && h > 0f && w.isFinite() && h.isFinite()) {
@@ -259,6 +289,8 @@ private fun CinemaDetailContent(
                                         },
                                         modifier = Modifier.fillMaxSize(),
                                     )
+                                }
+                                if (posterLoaded) {
                                     Surface(
                                         shape = CircleShape,
                                         color = Color.Black.copy(alpha = 0.54f),
@@ -266,16 +298,12 @@ private fun CinemaDetailContent(
                                             .align(Alignment.BottomEnd)
                                             .padding(6.dp),
                                     ) {
-                                        Text(
-                                            text = "看原图",
-                                            color = Color.White.copy(alpha = 0.92f),
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                        Text(text = "看原图",
+                                            style = COUITheme.textStyles.tag,
+                                            color = COUITheme.colorScheme.labelOnColor.copy(alpha = 0.92f),
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                         )
                                     }
-                                } else {
-                                    Cover("", title, Modifier.fillMaxSize())
                                 }
                             }
 
@@ -291,10 +319,10 @@ private fun CinemaDetailContent(
                                 ) {
                                     Text(
                                         text = title,
-                                        color = Ink,
-                                        fontSize = 19.sp,
-                                        lineHeight = 25.sp,
-                                        fontWeight = FontWeight.Black,
+                                        color = COUITheme.colorScheme.labelPrimary,
+                                        style = COUITheme.textStyles.headlineXS.copy(
+                                            fontSize = 19.sp, lineHeight = 25.sp, fontWeight = FontWeight.Black,
+                                        ),
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis,
                                     )
@@ -308,16 +336,16 @@ private fun CinemaDetailContent(
                                                 state.loadingDetail -> "正在读取剧集"
                                                 else -> "短剧详情"
                                             },
-                                            color = Muted,
-                                            fontSize = 12.sp,
+                                            color = COUITheme.colorScheme.labelSecondary,
+                                            style = COUITheme.textStyles.bodyXS,
                                             maxLines = 1,
                                         )
                                         if (episodeLabel != null) {
-                                            Text("·", color = Muted, fontSize = 12.sp)
+                                            Text("·", color = COUITheme.colorScheme.labelSecondary, style = COUITheme.textStyles.bodyXS)
                                             Text(
                                                 text = "看至第 $episodeLabel 集",
                                                 color = AccentInk,
-                                                fontSize = 12.sp,
+                                                style = COUITheme.textStyles.bodyXS,
                                                 fontWeight = FontWeight.SemiBold,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
@@ -392,7 +420,7 @@ private fun CinemaDetailContent(
                     .background(Color.Black.copy(alpha = 0.36f))
                     .testTag("detail_back"),
             ) {
-                Icon(AppIcons.ArrowBack, contentDescription = "返回", tint = Color.White)
+                Icon(COUIIcons.Back, contentDescription = "返回", tint = COUITheme.colorScheme.labelOnColor)
             }
 
             // Keep light status-bar icons while the blurred backdrop is visibly behind the transparent bar
@@ -401,9 +429,9 @@ private fun CinemaDetailContent(
     }
 
     if (wide) {
-        Row(Modifier.fillMaxSize().background(Canvas).testTag(rootTag).statusBarsPadding()) {
+        Row(Modifier.fillMaxSize().background(COUITheme.colorScheme.backgroundWithCard).testTag(rootTag).statusBarsPadding()) {
             Box(Modifier.weight(1f).fillMaxHeight()) { infoPane() }
-            Box(Modifier.width(1.dp).fillMaxHeight().background(Muted.copy(alpha = .16f)))
+            Box(Modifier.width(1.dp).fillMaxHeight().background(COUITheme.colorScheme.divider))
             LazyColumn(
                 modifier = Modifier.weight(1f).fillMaxHeight(),
                 state = wideEpisodeList,
@@ -426,7 +454,7 @@ private fun CinemaDetailContent(
         )
     }
 
-    if (posterPreviewOpen && coverUrl.isNotBlank()) {
+    if (posterPreviewOpen && posterLoaded) {
         DetailPosterLightbox(
             url = coverUrl,
             title = title,
@@ -445,8 +473,16 @@ private fun LazyListScope.detailLoadState(state: HongguoUiState, model: HongguoV
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = AccentInk)
-                Text("正在获取完整选集…", Modifier.padding(start = 10.dp), color = Muted, fontSize = 14.sp)
+                // COUI 圆形进度条没有 color 参数，用 loadingViewColors 指定弧线颜色；轨道透明，与原来一致。
+                CircularProgressIndicator(
+                    colors = ProgressIndicatorDefaults.loadingViewColors(
+                        foregroundColor = COUITheme.colorScheme.primaryText, backgroundColor = Color.Transparent),
+                    strokeWidth = 2.dp, size = 20.dp)
+                Text("正在获取完整选集…",
+                    style = COUITheme.textStyles.bodyM,
+                    modifier = Modifier.padding(start = 10.dp),
+                    color = COUITheme.colorScheme.labelSecondary
+                )
             }
         }
     }
@@ -476,23 +512,21 @@ private fun DetailActions(
         Button(
             onClick = model::openPlayer,
             enabled = detail != null && detail.episodes.isNotEmpty(),
-            colors = ButtonDefaults.buttonColors(containerColor = Orange, contentColor = OnOrange),
-            shape = RoundedCornerShape(14.dp),
+            colors = ButtonDefaults.buttonColorsPrimary(color = COUITheme.colorScheme.primary, contentColor = COUITheme.colorScheme.onPrimary),
+            cornerRadius = 14.dp,
             modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("open_player"),
         ) {
-            Icon(AppIcons.PlayFilled, contentDescription = null, modifier = Modifier.size(20.dp))
+            Icon(COUIIcons.Play, contentDescription = null, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(6.dp))
-            Text(
-                text = when {
+            Text(text = when {
                     episodeLabel != null -> "立即播放 第 $episodeLabel 集"
                     detail != null -> "暂无可播放剧集"
                     loading -> "正在读取选集…"
                     else -> "暂时无法播放"
                 },
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Bold,
+                style = COUITheme.textStyles.bodyL.copy(fontWeight = FontWeight.Bold),
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                overflow = TextOverflow.Ellipsis
             )
         }
 
@@ -505,13 +539,13 @@ private fun DetailActions(
             favorite -> "取消收藏"
             else -> "加入收藏"
         }
-        // Single Unified Favorite Button
+        val favoriteColor = if (favorite) COUITheme.colorScheme.primaryText else COUITheme.colorScheme.labelPrimary
         Surface(
             onClick = { model.toggleFavorite(card) },
             enabled = !busy,
             shape = RoundedCornerShape(14.dp),
-            color = if (favorite) SoftOrange else CardSurface,
-            border = BorderStroke(1.dp, if (favorite) AccentBorder else Line),
+            color = if (favorite) COUITheme.colorScheme.containerRed else COUITheme.colorScheme.cardBackground,
+            border = BorderStroke(1.dp, COUITheme.colorScheme.divider),
             modifier = Modifier
                 .heightIn(min = 48.dp)
                 .testTag("favorite_toggle")
@@ -523,19 +557,25 @@ private fun DetailActions(
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 if (busy) {
-                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = AccentInk)
+                    CircularProgressIndicator(
+                        colors = ProgressIndicatorDefaults.loadingViewColors(
+                            foregroundColor = favoriteColor, backgroundColor = Color.Transparent,
+                        ),
+                        strokeWidth = 2.dp,
+                        size = 18.dp,
+                    )
                 } else {
                     Icon(
-                        imageVector = if (favorite) AppIcons.StarFilled else AppIcons.Star,
+                        imageVector = if (favorite) COUIIcons.FavoritesFill else COUIIcons.Favorites,
                         contentDescription = null,
                         modifier = Modifier.size(20.dp),
-                        tint = if (favorite) AccentInk else Ink,
+                        tint = favoriteColor,
                     )
                 }
                 Text(
                     text = if (uncertain) "核对" else if (favorite) "已收藏" else "收藏",
-                    color = if (favorite) AccentInk else Ink,
-                    fontSize = 14.sp,
+                    color = favoriteColor,
+                    style = COUITheme.textStyles.bodyM,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                 )
@@ -558,28 +598,27 @@ private fun DetailSummary(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text("简介", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            Text("简介",
+                style = COUITheme.textStyles.headlineXS.copy(fontWeight = FontWeight.Bold),
+                color = COUITheme.colorScheme.labelPrimary
+            )
             if (summary.length > 68) {
-                Text(
-                    text = if (expanded) "收起" else "展开",
-                    color = AccentInk,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
+                Text(text = if (expanded) "收起" else "展开",
+                    style = COUITheme.textStyles.bodyXS.copy(fontWeight = FontWeight.Medium),
+                    color = COUITheme.colorScheme.primaryText,
                     modifier = Modifier
                         .clip(CircleShape)
                         .clickable(onClick = onToggle)
                         .padding(horizontal = 6.dp, vertical = 2.dp)
-                        .testTag("detail_summary_toggle"),
+                        .testTag("detail_summary_toggle")
                 )
             }
         }
-        Text(
-            text = summary,
-            color = Muted,
-            fontSize = 14.sp,
-            lineHeight = 22.sp,
+        Text(text = summary,
+            style = COUITheme.textStyles.bodyM.copy(lineHeight = 22.sp),
+            color = COUITheme.colorScheme.labelSecondary,
             maxLines = if (expanded) Int.MAX_VALUE else 3,
-            overflow = TextOverflow.Ellipsis,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -609,7 +648,10 @@ private fun LazyListScope.detailEpisodes(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text("选集", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+            Text("选集",
+                style = COUITheme.textStyles.headlineS.copy(fontSize = 17.sp, fontWeight = FontWeight.Bold),
+                color = COUITheme.colorScheme.labelPrimary
+            )
             Row(
                 modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -620,7 +662,8 @@ private fun LazyListScope.detailEpisodes(
                         val selected = i == currentRange
                         Text(
                             text = "${detail.episodes[indices.first()].index}-${detail.episodes[indices.last()].index}",
-                            color = if (selected) AccentInk else Muted,
+                            style = COUITheme.textStyles.bodyS,
+                            color = if (selected) COUITheme.colorScheme.primaryText else COUITheme.colorScheme.labelSecondary,
                             fontSize = 13.sp,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                             modifier = Modifier
@@ -642,8 +685,11 @@ private fun LazyListScope.detailEpisodes(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
-                    Icon(AppIcons.SwapVert, null, Modifier.size(14.dp), tint = Muted)
-                    Text(if (reverseOrder) "倒序" else "正序", color = Muted, fontSize = 12.sp)
+                    Icon(COUIIcons.Sort, null, Modifier.size(14.dp), tint = COUITheme.colorScheme.labelSecondary)
+                    Text(if (reverseOrder) "倒序" else "正序",
+                        style = COUITheme.textStyles.bodyXS,
+                        color = COUITheme.colorScheme.labelSecondary
+                    )
                 }
             }
         }
@@ -660,13 +706,14 @@ private fun LazyListScope.detailEpisodes(
                 Surface(
                     onClick = { onPlay(index) },
                     shape = RoundedCornerShape(10.dp),
-                    color = if (selected) Orange else Cream,
+                    color = if (selected) COUITheme.colorScheme.primary else COUITheme.colorScheme.container4,
                     modifier = Modifier.weight(1f).heightIn(min = 44.dp).testTag("episode_$index"),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Text(
                             text = "${detail.episodes[index].index}",
-                            color = if (selected) OnOrange else Ink,
+                            style = COUITheme.textStyles.bodyM,
+                            color = if (selected) COUITheme.colorScheme.onPrimary else COUITheme.colorScheme.labelPrimary,
                             fontSize = 14.sp,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                             modifier = Modifier.padding(vertical = 10.dp),
@@ -679,6 +726,12 @@ private fun LazyListScope.detailEpisodes(
     }
 }
 
+/**
+ * 海报原图全屏查看。COUI 没有全屏图片查看器：OverlayDialog / WindowDialog 都是带标题、
+ * 摘要与按钮栏的定宽提示框（DialogDefaults.MaxWidth），装不下全屏原图，所以这里保留
+ * androidx Dialog 只做全屏窗口宿主，窗口内的关闭按钮与文字已是 COUI 组件与 COUI 颜色；
+ * 背景是盖在照片上的纯黑遮罩（照片面常暗，深浅主题下都保持黑色），不是 UI 配色。
+ */
 @Composable
 private fun DetailPosterLightbox(url: String, title: String, onDismiss: () -> Unit) {
     Dialog(
@@ -709,10 +762,9 @@ private fun DetailPosterLightbox(url: String, title: String, onDismiss: () -> Un
                         .weight(1f, fill = false)
                         .clip(RoundedCornerShape(16.dp)),
                 )
-                Text(
-                    text = "完整海报 · 点击任意位置关闭",
-                    color = Color.White.copy(alpha = 0.72f),
-                    fontSize = 12.sp,
+                Text(text = "完整海报 · 点击任意位置关闭",
+                    style = COUITheme.textStyles.bodyXS,
+                    color = COUITheme.colorScheme.labelOnColor.copy(alpha = 0.72f)
                 )
             }
             IconButton(
@@ -723,9 +775,9 @@ private fun DetailPosterLightbox(url: String, title: String, onDismiss: () -> Un
                     .padding(16.dp)
                     .size(40.dp)
                     .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.14f)),
+                    .background(COUITheme.colorScheme.labelOnColor.copy(alpha = 0.14f)),
             ) {
-                Icon(AppIcons.Close, contentDescription = "关闭原图", tint = Color.White)
+                Icon(COUIIcons.Close, contentDescription = "关闭原图", tint = COUITheme.colorScheme.labelOnColor)
             }
         }
     }
@@ -736,7 +788,10 @@ private fun DetailPosterLightbox(url: String, title: String, onDismiss: () -> Un
 internal fun CastSection(cast: List<CastMember>) {
     var expandedId by remember { mutableStateOf<String?>(null) }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("演员表", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+        Text("演员表",
+            style = COUITheme.textStyles.headlineXS.copy(fontWeight = FontWeight.Bold),
+            color = COUITheme.colorScheme.labelPrimary
+        )
         LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             items(cast, key = { it.id }) { member ->
                 Column(
@@ -752,8 +807,8 @@ internal fun CastSection(cast: List<CastMember>) {
                         modifier = Modifier
                             .size(52.dp)
                             .clip(CircleShape)
-                            .background(Cream)
-                            .border(1.dp, Line, CircleShape),
+                            .background(COUITheme.colorScheme.container4)
+                            .border(1.dp, COUITheme.colorScheme.divider, CircleShape),
                         contentAlignment = Alignment.Center,
                     ) {
                         if (member.avatar.isNotBlank()) {
@@ -764,23 +819,23 @@ internal fun CastSection(cast: List<CastMember>) {
                                 modifier = Modifier.fillMaxSize().clip(CircleShape),
                             )
                         } else {
-                            Text(member.name.take(1), color = Ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                            Text(member.name.take(1),
+                                style = COUITheme.textStyles.headlineS.copy(fontWeight = FontWeight.SemiBold),
+                                color = COUITheme.colorScheme.labelPrimary
+                            )
                         }
                     }
-                    Text(
-                        text = member.name,
-                        color = Ink,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
+                    Text(text = member.name,
+                        style = COUITheme.textStyles.bodyXS.copy(fontWeight = FontWeight.SemiBold),
+                        color = COUITheme.colorScheme.labelPrimary,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        overflow = TextOverflow.Ellipsis
                     )
-                    Text(
-                        text = if (member.role.isBlank()) "演员" else "饰 ${member.role}",
-                        color = Muted,
-                        fontSize = 11.sp,
+                    Text(text = if (member.role.isBlank()) "演员" else "饰 ${member.role}",
+                        style = COUITheme.textStyles.bodyXS.copy(fontSize = 11.sp),
+                        color = COUITheme.colorScheme.labelSecondary,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -789,8 +844,8 @@ internal fun CastSection(cast: List<CastMember>) {
         if (selected != null && selected.intro.isNotBlank()) {
             Surface(
                 shape = RoundedCornerShape(14.dp),
-                color = CardSurface,
-                border = BorderStroke(1.dp, Line),
+                color = COUITheme.colorScheme.cardBackground,
+                border = BorderStroke(1.dp, COUITheme.colorScheme.divider),
             ) {
                 Column(
                     modifier = Modifier
@@ -798,8 +853,14 @@ internal fun CastSection(cast: List<CastMember>) {
                         .padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Text(selected.name, color = AccentInk, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                    Text(selected.intro, color = Muted, fontSize = 12.sp, lineHeight = 19.sp)
+                    Text(selected.name,
+                        style = COUITheme.textStyles.bodyXS.copy(fontWeight = FontWeight.SemiBold),
+                        color = COUITheme.colorScheme.primaryText
+                    )
+                    Text(selected.intro,
+                        style = COUITheme.textStyles.bodyXS.copy(lineHeight = 19.sp),
+                        color = COUITheme.colorScheme.labelSecondary
+                    )
                 }
             }
         }

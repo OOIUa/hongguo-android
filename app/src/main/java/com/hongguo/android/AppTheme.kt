@@ -39,6 +39,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toDrawable
+import io.github.suqi8.coui.kmp.theme.COUITheme
+import io.github.suqi8.coui.kmp.theme.ColorSchemeMode
+import io.github.suqi8.coui.kmp.theme.Colors
+import io.github.suqi8.coui.kmp.theme.ThemeController
+import io.github.suqi8.coui.kmp.theme.darkColorScheme as couiDarkColorScheme
+import io.github.suqi8.coui.kmp.theme.lightColorScheme as couiLightColorScheme
 
 /** User-selectable interface styles. The key is what is persisted, so never rename an existing key. */
 enum class AppThemeStyle(val key: String, val label: String, val summary: String) {
@@ -47,7 +53,7 @@ enum class AppThemeStyle(val key: String, val label: String, val summary: String
     CARDS("cards", "内容卡片", "切换推荐、新剧和漫剧频道，用双列卡片浏览剧集。");
 
     companion object {
-        fun fromKey(key: String?): AppThemeStyle = entries.firstOrNull { it.key == key } ?: IMMERSIVE
+        fun fromKey(key: String?): AppThemeStyle = entries.firstOrNull { it.key == key } ?: CARDS
     }
 }
 
@@ -71,6 +77,13 @@ internal fun resolveDark(mode: ThemeMode?, style: AppThemeStyle, systemDark: Boo
     ThemeMode.DARK -> true
 }
 
+/** phase9's overload: without a layout, an unset mode follows the system. Used by [storedCouiPalette]. */
+internal fun resolveDark(mode: ThemeMode?, systemDark: Boolean): Boolean = when (mode ?: ThemeMode.SYSTEM) {
+    ThemeMode.SYSTEM -> systemDark
+    ThemeMode.LIGHT -> false
+    ThemeMode.DARK -> true
+}
+
 /** Preference keys in the "hongguo_local" store. Never rename: they are persisted on users' devices. */
 internal object ThemePreferences {
     const val FILE = "hongguo_local"
@@ -79,12 +92,6 @@ internal object ThemePreferences {
     const val DARK_FOLLOWS_SYSTEM = "theme_dark_follows_system"
     /** 跟随系统, 浅色 or 深色; absent until the user picks one, so each layout keeps its natural look. */
     const val MODE = "theme_mode"
-    /** Set once the user has answered the first-launch theme picker (0.7.3+). */
-    const val ONBOARDING_DONE = "theme_onboarding_done"
-    /** Which picker the user answered. 0.7.4 gave each theme its own layout, so 0.7.3 answers are asked again once. */
-    const val ONBOARDING_VERSION = "theme_onboarding_version"
-    const val CURRENT_ONBOARDING_VERSION = 2
-    /** 底栏样式; absent until the user picks one, so the device default can still apply. */
     const val NAV_BAR_STYLE = "nav_bar_style"
 }
 
@@ -94,9 +101,8 @@ enum class NavBarStyle(val key: String, val label: String) {
     GLASS("glass", "液态玻璃");
 
     companion object {
-        /** A saved choice wins; otherwise HyperOS (澎湃OS) starts with the glass capsule and other phones with the classic bar. */
-        fun resolve(savedKey: String?, hyperOs: Boolean): NavBarStyle =
-            entries.firstOrNull { it.key == savedKey } ?: if (hyperOs) GLASS else CLASSIC
+        /** A saved choice wins; new installs use the classic COUI bar. */
+        fun resolve(savedKey: String?): NavBarStyle = entries.firstOrNull { it.key == savedKey } ?: CLASSIC
     }
 }
 
@@ -236,7 +242,7 @@ internal fun AppThemeStyle.palette(dark: Boolean = this == AppThemeStyle.IMMERSI
     AppThemeStyle.CARDS -> if (dark) CardsDarkPalette else CardsPalette
 }
 
-internal val LocalHongguoPalette = staticCompositionLocalOf { WarmPalette }
+internal val LocalHongguoPalette = staticCompositionLocalOf { storedCouiPalette(false) }
 
 // Named colors used across the screens. They follow the active theme.
 internal val Orange: Color @Composable @ReadOnlyComposable get() = LocalHongguoPalette.current.accent
@@ -270,6 +276,55 @@ internal val StatusWarnSoft: Color @Composable @ReadOnlyComposable get() = Local
 internal val StatusBlue: Color @Composable @ReadOnlyComposable get() = LocalHongguoPalette.current.statusBlue
 internal val StatusBlueSoft: Color @Composable @ReadOnlyComposable get() = LocalHongguoPalette.current.statusBlueSoft
 
+/**
+ * Build a [HongguoPalette] from live COUI colors. The first 16 fields are phase9's exact mapping
+ * (decompiled AppThemeKt.couiHongguoPalette): accent from primary, soft accents from containerRed,
+ * text from the label slots, surfaces from backgroundWithCard / container4 / cardBackground.
+ *
+ * TODO(COUI): the 13 fields below are new in v0.8.2 and have no phase9 counterpart, so they are
+ * derived from the closest COUI slots instead of restored. `success`/`tips`/`orange` are COUI's
+ * own status hues (green #00BD13, blue #0080FF, orange #FF7700 in the light scheme); the soft
+ * variants are the same hue at low alpha over the card, which reads like the original light tints
+ * on light themes and like the original dark tints on dark themes. The account hero has no COUI
+ * slot: it reuses the brand red (`primary` / theme-colored `primaryText`) with the original glow
+ * alphas (card 0.10, hero 0.25). Revisit visually if the account header or status chips look off.
+ */
+internal fun couiHongguoPalette(coui: Colors): HongguoPalette = HongguoPalette(
+    isDark = coui.isDark,
+    accent = coui.primary,
+    onAccent = coui.onPrimary,
+    accentText = coui.primaryText,
+    accentBorder = coui.containerSolid,
+    softAccent = coui.containerRed,
+    ink = coui.labelPrimary,
+    muted = coui.labelSecondary,
+    canvas = coui.backgroundWithCard,
+    cream = coui.container4,
+    line = coui.divider,
+    card = coui.cardBackground,
+    navMuted = coui.labelTertiary,
+    navDivider = coui.divider,
+    noticeBackground = coui.containerRed,
+    noticeText = coui.primaryText,
+    accountCardStart = coui.cardBackground,
+    accountCardEnd = coui.container4,
+    accountCardBorder = coui.divider,
+    accountCardGlow = coui.primary.copy(alpha = 0.10f),
+    accountHeroStart = coui.primary,
+    accountHeroEnd = coui.primaryText,
+    accountHeroGlow = coui.primary.copy(alpha = 0.25f),
+    statusOk = coui.success,
+    statusOkSoft = coui.success.copy(alpha = 0.12f),
+    statusWarn = coui.orange,
+    statusWarnSoft = coui.containerOrange,
+    statusBlue = coui.tips,
+    statusBlueSoft = coui.tips.copy(alpha = 0.12f),
+)
+
+/** Match the COUI default palette before Compose draws the first frame. */
+internal fun storedCouiPalette(dark: Boolean): HongguoPalette =
+    couiHongguoPalette(if (dark) couiDarkColorScheme() else couiLightColorScheme())
+
 private val LightNavigationScrim = android.graphics.Color.argb(0xe6, 0xFF, 0xFF, 0xFF)
 private val DarkNavigationScrim = android.graphics.Color.argb(0x80, 0x1b, 0x1b, 0x1b)
 
@@ -291,61 +346,90 @@ internal fun ComponentActivity.applyThemeWindow(palette: HongguoPalette, statusB
  * Native Android type and shared surfaces across content, forms and system dialogs.
  * [applyToWindow] is false for nested previews, and while the player owns the system bars. Turning it back on
  * re-applies the theme after the player restores its saved bar state, which may predate a rotation.
+ *
+ * COUI (phase9): colors no longer come from the Warm/Immersive/Cards palettes — [style] is kept for
+ * signature compatibility but does not select colors; the layout is chosen by the screens. A
+ * [ThemeController] uses the default COUI family; the live COUI colors
+ * are bridged into a [HongguoPalette] for the screens, and a Material3 scheme bridged from the same
+ * COUI colors feeds [MaterialTheme]. [windowDark] / [statusBarOverPicture] are kept from v0.8.2: the
+ * window paint uses the stored COUI palette for [windowDark] (feed video can be dark while the
+ * content stays light), and the status bar is forced dark over pictures.
  */
 @Composable
-internal fun HongguoTheme(style: AppThemeStyle = AppThemeStyle.WARM, dark: Boolean = style == AppThemeStyle.IMMERSIVE,
+internal fun HongguoTheme(style: AppThemeStyle = AppThemeStyle.WARM, dark: Boolean = false,
                           windowDark: Boolean = dark, statusBarOverPicture: Boolean = false, applyToWindow: Boolean = true,
                           content: @Composable () -> Unit) {
-    val palette = style.palette(dark)
-    val windowPalette = style.palette(windowDark)
-    val view = LocalView.current
-    if (applyToWindow && !view.isInEditMode) {
-        LaunchedEffect(windowPalette, statusBarOverPicture) { (view.context as? ComponentActivity)?.applyThemeWindow(windowPalette, statusBarOverPicture) }
+    val couiMode = if (dark) ColorSchemeMode.Dark else ColorSchemeMode.Light
+    // ThemeController is immutable: a mode change rebuilds it (COUI skill rule).
+    val couiController = remember(couiMode) {
+        ThemeController(colorSchemeMode = couiMode)
     }
-    CompositionLocalProvider(LocalHongguoPalette provides palette) {
-        MaterialTheme(
-            colorScheme = palette.colorScheme(),
-            typography = Typography(
-                headlineSmall = nativeStyle(fontFamily = FontFamily.SansSerif, fontSize = 24.sp, lineHeight = 32.sp, fontWeight = FontWeight.Bold),
-                titleLarge = nativeStyle(fontFamily = FontFamily.SansSerif, fontSize = 22.sp, lineHeight = 30.sp, fontWeight = FontWeight.Bold),
-                titleMedium = nativeStyle(fontFamily = FontFamily.SansSerif, fontSize = 17.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold),
-                titleSmall = nativeStyle(fontFamily = FontFamily.SansSerif, fontSize = 15.sp, lineHeight = 22.sp, fontWeight = FontWeight.Medium),
-                bodyLarge = nativeStyle(fontFamily = FontFamily.SansSerif, fontSize = 16.sp, lineHeight = 24.sp),
-                bodyMedium = nativeStyle(fontFamily = FontFamily.SansSerif, fontSize = 14.sp, lineHeight = 22.sp),
-                bodySmall = nativeStyle(fontFamily = FontFamily.SansSerif, fontSize = 12.sp, lineHeight = 19.sp),
-                labelLarge = nativeStyle(fontFamily = FontFamily.SansSerif, fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium),
-                labelMedium = nativeStyle(fontFamily = FontFamily.SansSerif, fontSize = 12.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium),
-                labelSmall = nativeStyle(fontFamily = FontFamily.SansSerif, fontSize = 12.sp, lineHeight = 18.sp),
-            ),
-            shapes = Shapes(extraSmall = RoundedCornerShape(8.dp), small = RoundedCornerShape(12.dp),
-                medium = RoundedCornerShape(16.dp), large = RoundedCornerShape(20.dp), extraLarge = RoundedCornerShape(24.dp)),
-            content = content,
-        )
+    COUITheme(couiController) {
+        val couiColors = COUITheme.colorScheme
+        val palette = remember(couiColors) { couiHongguoPalette(couiColors) }
+        val view = LocalView.current
+        if (applyToWindow && !view.isInEditMode) {
+            LaunchedEffect(windowDark, statusBarOverPicture) {
+                (view.context as? ComponentActivity)?.applyThemeWindow(storedCouiPalette(windowDark), statusBarOverPicture)
+            }
+        }
+        val bridgedScheme = remember(palette, couiColors) { palette.couiBridgedColorScheme(couiColors) }
+        CompositionLocalProvider(LocalHongguoPalette provides palette) {
+            MaterialTheme(
+                colorScheme = bridgedScheme,
+                typography = Typography(
+                    headlineSmall = nativeStyle(fontFamily = FontFamily.SansSerif, fontSize = 24.sp, lineHeight = 32.sp, fontWeight = FontWeight.Bold),
+                    titleLarge = nativeStyle(fontFamily = FontFamily.SansSerif, fontSize = 22.sp, lineHeight = 30.sp, fontWeight = FontWeight.Bold),
+                    titleMedium = nativeStyle(fontFamily = FontFamily.SansSerif, fontSize = 17.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold),
+                    titleSmall = nativeStyle(fontFamily = FontFamily.SansSerif, fontSize = 15.sp, lineHeight = 22.sp, fontWeight = FontWeight.Medium),
+                    bodyLarge = nativeStyle(fontFamily = FontFamily.SansSerif, fontSize = 16.sp, lineHeight = 24.sp),
+                    bodyMedium = nativeStyle(fontFamily = FontFamily.SansSerif, fontSize = 14.sp, lineHeight = 22.sp),
+                    bodySmall = nativeStyle(fontFamily = FontFamily.SansSerif, fontSize = 12.sp, lineHeight = 19.sp),
+                    labelLarge = nativeStyle(fontFamily = FontFamily.SansSerif, fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium),
+                    labelMedium = nativeStyle(fontFamily = FontFamily.SansSerif, fontSize = 12.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium),
+                    labelSmall = nativeStyle(fontFamily = FontFamily.SansSerif, fontSize = 12.sp, lineHeight = 18.sp),
+                ),
+                shapes = Shapes(extraSmall = RoundedCornerShape(8.dp), small = RoundedCornerShape(12.dp),
+                    medium = RoundedCornerShape(16.dp), large = RoundedCornerShape(20.dp), extraLarge = RoundedCornerShape(24.dp)),
+                content = content,
+            )
+        }
     }
 }
 
-private fun HongguoPalette.colorScheme(): ColorScheme = if (isDark) darkColorScheme(
-    primary = accent, onPrimary = onAccent,
-    primaryContainer = softAccent, onPrimaryContainer = accentText,
-    secondary = accent, onSecondary = onAccent,
-    secondaryContainer = softAccent, onSecondaryContainer = accentText,
-    background = canvas, onBackground = ink,
-    surface = canvas, onSurface = ink, onSurfaceVariant = muted,
-    surfaceVariant = cream, outline = line, outlineVariant = line,
-    surfaceContainer = card, surfaceContainerLow = canvas,
-    surfaceContainerHigh = card, surfaceContainerHighest = cream,
+/**
+ * Bridge the live COUI colors into the Material3 scheme the non-COUI screens still read. This is
+ * phase9's exact mapping (decompiled AppThemeKt.couiBridgedColorScheme), written with named
+ * arguments: containers come from `containerRed`, text from the label slots, surfaces from
+ * `backgroundWithCard` / `cardBackground`, outlines from `divider`. It replaces the old
+ * `HongguoPalette.colorScheme()`, which read the Warm/Immersive/Cards palettes.
+ */
+private fun HongguoPalette.couiBridgedColorScheme(coui: Colors): ColorScheme = if (isDark) darkColorScheme(
+    primary = coui.primary, onPrimary = coui.onPrimary,
+    primaryContainer = coui.containerRed, onPrimaryContainer = coui.labelPrimary,
+    secondary = coui.secondary, onSecondary = coui.onPrimary,
+    secondaryContainer = coui.containerRed, onSecondaryContainer = coui.labelPrimary,
+    background = coui.backgroundWithCard, onBackground = coui.labelPrimary,
+    surface = coui.backgroundWithCard, onSurface = coui.labelPrimary,
+    surfaceVariant = coui.container4, onSurfaceVariant = coui.labelSecondary,
     surfaceTint = Color.Transparent,
+    error = coui.error, onError = coui.onError,
+    outline = coui.divider, outlineVariant = coui.divider,
+    surfaceContainer = coui.cardBackground, surfaceContainerHigh = coui.cardBackground,
+    surfaceContainerHighest = coui.containerSolid, surfaceContainerLow = coui.backgroundWithCard,
 ) else lightColorScheme(
-    primary = accent, onPrimary = onAccent,
-    primaryContainer = softAccent, onPrimaryContainer = accent,
-    secondary = accent, onSecondary = onAccent,
-    secondaryContainer = softAccent, onSecondaryContainer = accent,
-    background = canvas, onBackground = ink,
-    surface = canvas, onSurface = ink, onSurfaceVariant = muted,
-    surfaceVariant = cream, outline = line, outlineVariant = line,
-    surfaceContainer = card, surfaceContainerLow = canvas,
-    surfaceContainerHigh = card, surfaceContainerHighest = cream,
+    primary = coui.primary, onPrimary = coui.onPrimary,
+    primaryContainer = coui.containerRed, onPrimaryContainer = coui.labelPrimary,
+    secondary = coui.secondary, onSecondary = coui.onPrimary,
+    secondaryContainer = coui.containerRed, onSecondaryContainer = coui.labelPrimary,
+    background = coui.backgroundWithCard, onBackground = coui.labelPrimary,
+    surface = coui.backgroundWithCard, onSurface = coui.labelPrimary,
+    surfaceVariant = coui.container4, onSurfaceVariant = coui.labelSecondary,
     surfaceTint = Color.Transparent,
+    error = coui.error, onError = coui.onError,
+    outline = coui.divider, outlineVariant = coui.divider,
+    surfaceContainer = coui.cardBackground, surfaceContainerHigh = coui.cardBackground,
+    surfaceContainerHighest = coui.containerSolid, surfaceContainerLow = coui.backgroundWithCard,
 )
 
 private fun nativeStyle(fontFamily: FontFamily, fontSize: TextUnit, lineHeight: TextUnit,

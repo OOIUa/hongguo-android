@@ -1,8 +1,7 @@
 package com.hongguo.android
 
-import androidx.compose.ui.test.assertIsSelected
-import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -35,7 +34,7 @@ class ThemeSettingsFlowTest {
         compose.onNodeWithTag("settings_screen").assertDoesNotExist()
     }
 
-    @Test fun settingsEntryOpensThemePickerAndChoicePersists() {
+    @Test fun appearanceUsesDropdownsAndPreservesTheInstalledLayout() {
         lateinit var model: HongguoViewModel
         compose.runOnIdle { model = ViewModelProvider(compose.activity)[HongguoViewModel::class.java] }
         val originalStyle = model.state.value.themeStyle
@@ -47,17 +46,12 @@ class ThemeSettingsFlowTest {
             compose.onNodeWithTag("settings_screen").assertExists()
             compose.onNodeWithTag("settings_theme").performScrollTo().performClick()
             compose.onNodeWithTag("theme_screen").assertExists()
-            compose.onNodeWithTag("theme_option_warm").assertIsSelected()
-
-            compose.onNodeWithTag("theme_option_immersive").performClick()
-            compose.runOnIdle { assertEquals(AppThemeStyle.IMMERSIVE, model.state.value.themeStyle) }
-            compose.onNodeWithTag("theme_option_immersive").assertIsSelected()
-            compose.onNodeWithTag("theme_option_warm").assertIsNotSelected()
-
-            compose.onNodeWithTag("theme_option_cards").performClick()
-            compose.onNodeWithTag("theme_mode_dark").performScrollTo().performClick()
+            compose.onNodeWithTag("theme_option_warm").assertDoesNotExist()
+            compose.onNodeWithTag("theme_option_cards").assertDoesNotExist()
+            compose.onNodeWithTag("theme_mode").performScrollTo().performClick()
+            compose.onNodeWithText("深色").performClick()
             compose.runOnIdle {
-                assertEquals(AppThemeStyle.CARDS, model.state.value.themeStyle)
+                assertEquals(AppThemeStyle.WARM, model.state.value.themeStyle)
                 assertEquals(ThemeMode.DARK, model.state.value.themeMode)
             }
 
@@ -67,14 +61,14 @@ class ThemeSettingsFlowTest {
             try {
                 compose.runOnIdle {
                     val fresh = ViewModelProvider(store, ViewModelProvider.AndroidViewModelFactory(app))[HongguoViewModel::class.java]
-                    assertEquals(AppThemeStyle.CARDS, fresh.state.value.themeStyle)
+                    assertEquals(AppThemeStyle.WARM, fresh.state.value.themeStyle)
                     assertEquals(ThemeMode.DARK, fresh.state.value.themeMode)
                 }
             } finally { compose.runOnIdle { store.clear() } }
 
             pressBack()
             compose.onNodeWithTag("settings_screen").assertExists()
-            compose.onNodeWithTag("settings_back").performScrollTo().performClick()
+            pressBack()
             compose.onNodeWithTag("my_screen").assertExists()
         } finally {
             compose.runOnIdle {

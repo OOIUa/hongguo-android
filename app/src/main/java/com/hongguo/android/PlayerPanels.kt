@@ -31,8 +31,6 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.LocalContentColor
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
@@ -51,8 +49,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.hongguo.android.ui.coui.panelBlur
+import io.github.suqi8.coui.kmp.basic.Text
+import io.github.suqi8.coui.kmp.blur.MaterialBlurDefaults
+import io.github.suqi8.coui.kmp.theme.LocalContentColor
+import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlin.math.roundToInt
 
+/**
+ * 播放器侧边面板 / 底部弹窗的底色：视频面上常暗的暖黑。COUI 没有“在深浅主题下都保持深色”的
+ * surface 槽位（cardBackground / surface 在浅色主题下是白色，盖在黑色视频面上会闪白），所以
+ * 这个值保留写死色；panelBlur 能拿到页面 backdrop 时面板走模糊 + 透明底色，这里只是回落底色。
+ */
 internal val PlayerPanelColor = Color(0xFF211E1B)
 
 /**
@@ -60,15 +68,22 @@ internal val PlayerPanelColor = Color(0xFF211E1B)
  * left ([fromStart]), next to the title that opens them. A bottom sheet there only had half the screen's height to
  * show. The rest of the picture dims; a tap on it or back closes the panel.
  * Drawn inside the player, not in its own window, so the hidden system bars stay hidden.
+ * [contentColor] defaults to white: the panels sit over the black video in both themes, so
+ * their default text/icons are labelOnColor-white, not the theme's labelPrimary.
  */
 @Composable
 internal fun PlayerSidePanel(visible: Boolean, onDismiss: () -> Unit, tag: String, fromStart: Boolean = false,
                              dim: Boolean = true, containerColor: Color = PlayerPanelColor.copy(alpha = .97f),
                              contentColor: Color = Color.White, content: @Composable ColumnScope.() -> Unit) {
     BackHandler(enabled = visible, onBack = onDismiss)
+    // phase9 同款：面板用 COUI 17 底部弹窗材质模糊（CouiBlur.kt 接线）；播放器没有录进背景层的
+    // 祖先时 panelBlur 返回 null，退回不透明底色，外观与原来一致。
+    val blur = panelBlur(MaterialBlurDefaults::bottomSheet)
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val panelWidth = maxOf(maxWidth * .5f, 340.dp).coerceAtMost(maxWidth)
         // dim = false keeps the picture at full brightness; the transparent layer still closes on a tap.
+        // The dim itself is black over the video (a video scrim, not UI chrome), so it stays black
+        // in both themes; only the panel behind it follows the theme / blur.
         AnimatedVisibility(visible, enter = fadeIn(tween(200)), exit = fadeOut(tween(180))) {
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = if (dim) .38f else 0f))
                 .testTag("${tag}_scrim")
@@ -80,7 +95,8 @@ internal fun PlayerSidePanel(visible: Boolean, onDismiss: () -> Unit, tag: Strin
             Column(Modifier.width(panelWidth).fillMaxHeight().testTag(tag)
                 .clip(if (fromStart) RoundedCornerShape(topEnd = 18.dp, bottomEnd = 18.dp)
                     else RoundedCornerShape(topStart = 18.dp, bottomStart = 18.dp))
-                .background(containerColor)
+                .then(blur?.backgroundModifier ?: Modifier)
+                .background(blur?.backgroundColor ?: containerColor)
                 // Taps on the panel's own blank space must not reach the dimmed picture behind it.
                 .pointerInput(Unit) { detectTapGestures { } }
                 .windowInsetsPadding(WindowInsets.displayCutout.union(WindowInsets.navigationBars)
@@ -133,7 +149,11 @@ internal fun <T : Any> PlaybackOptionPicker(
                 .semantics { selected = isSelected; contentDescription = "$optionLabel$optionName" }
                 .clickable { onSelect(option) }.padding(horizontal = 22.dp),
                 contentAlignment = Alignment.Center) {
-                Text(optionLabel, color = if (isSelected) Orange else Color.White, fontSize = 14.sp,
+                // Base style is the COUI token; the selected-state weight stays an explicit
+                // param (COUI Text lets explicit params override the style), so the size/weight
+                // still follow the selection exactly as before.
+                Text(optionLabel, style = COUITheme.textStyles.bodyM,
+                    color = if (isSelected) COUITheme.colorScheme.primary else COUITheme.colorScheme.labelOnColor, fontSize = 14.sp,
                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
             }
         }

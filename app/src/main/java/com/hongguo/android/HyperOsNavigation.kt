@@ -299,6 +299,11 @@ internal class GlassBackdrop(val layer: GraphicsLayer) {
     internal var origin by mutableStateOf(Offset.Zero)
     /** Bumped whenever the page re-records, so the capsule redraws even when only content behind it moved. */
     internal var version by mutableIntStateOf(0)
+        private set
+
+    fun markRecorded() {
+        Snapshot.withoutReadObservation { version++ }
+    }
 }
 
 @Composable
@@ -314,13 +319,26 @@ internal fun rememberGlassBackdrop(): GlassBackdrop {
 internal fun Modifier.glassBackdropSource(backdrop: GlassBackdrop): Modifier =
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) this
     else this
-        .onGloballyPositioned { backdrop.origin = it.positionInRoot() }
+        .trackGlassBackdropPosition(backdrop)
         .drawWithContent {
             backdrop.layer.record { this@drawWithContent.drawContent() }
             drawLayer(backdrop.layer)
             // Only the glass surface should observe this counter when the page records a new frame.
-            Snapshot.withoutReadObservation { backdrop.version++ }
+            backdrop.markRecorded()
         }
+
+internal fun Modifier.trackGlassBackdropPosition(backdrop: GlassBackdrop): Modifier =
+    onGloballyPositioned { backdrop.origin = it.positionInRoot() }
+
+private val liquidGlassShaderAvailable by lazy {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) true
+    else runCatching {
+        RuntimeShader(IOS_SHELL_AGSL)
+        RuntimeShader(IOS_DROPLET_LENS_AGSL)
+    }.isSuccess
+}
+
+internal fun isLiquidGlassShaderAvailable(): Boolean = liquidGlassShaderAvailable
 
 /**
  * iOS 26 Liquid Glass floating tab bar with authentic Z-ordering:

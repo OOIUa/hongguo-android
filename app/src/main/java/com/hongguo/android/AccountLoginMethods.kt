@@ -7,26 +7,38 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
+import com.hongguo.account.AccountState
+import com.hongguo.account.AccountViewModel
+import com.hongguo.account.PhoneStep
+import io.github.suqi8.coui.kmp.basic.Button
+import io.github.suqi8.coui.kmp.basic.ButtonDefaults
+import io.github.suqi8.coui.kmp.basic.Card
+import io.github.suqi8.coui.kmp.basic.CircularProgressIndicator
+import io.github.suqi8.coui.kmp.basic.Icon
+import io.github.suqi8.coui.kmp.basic.IconButton
+import io.github.suqi8.coui.kmp.basic.ProgressIndicatorDefaults
+import io.github.suqi8.coui.kmp.basic.Surface
+import io.github.suqi8.coui.kmp.basic.Text
+import io.github.suqi8.coui.kmp.basic.TextButton
+import io.github.suqi8.coui.kmp.basic.TextField
+import io.github.suqi8.coui.kmp.basic.TextFieldDefaults
+import io.github.suqi8.coui.kmp.basic.TextFieldMode
+import io.github.suqi8.coui.kmp.icon.COUIIcons
+import io.github.suqi8.coui.kmp.icon.extended.Close
+import io.github.suqi8.coui.kmp.icon.extended.Phone
+import io.github.suqi8.coui.kmp.icon.extended.Scan
+import io.github.suqi8.coui.kmp.theme.COUITheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -41,13 +53,11 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -57,13 +67,10 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.hongguo.account.AccountState
-import com.hongguo.account.AccountViewModel
-import com.hongguo.account.PhoneStep
 
 private enum class LoginMethod(val label: String, val tag: String, val icon: ImageVector) {
-    PHONE("手机验证码", "account_method_sms", AppIcons.PhoneAndroid),
-    QR("扫码登录", "account_method_qr", AppIcons.QrCode),
+    PHONE("手机验证码", "account_method_sms", COUIIcons.Phone),
+    QR("扫码登录", "account_method_qr", COUIIcons.Scan),
 }
 
 private val MainlandMobile = Regex("1[3-9][0-9]{9}")
@@ -98,30 +105,32 @@ internal fun AccountLoginMethods(state: AccountState, model: AccountViewModel) {
     val trackShape = RoundedCornerShape(14.dp)
     val tabs = rememberTabIndicator()
 
-    Surface(
-        shape = cardShape,
-        color = CardSurface,
+    // 登录卡片用 COUI Card（原来是 Surface + 自绘描边），与账号设置页的
+    // 卡片一致；描边仍用 Modifier.border(1.dp, divider, shape)。
+    Card(
+        cornerRadius = 24.dp,
+        insideMargin = PaddingValues(18.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .border(1.dp, Line, cardShape),
+            .border(1.dp, COUITheme.colorScheme.divider, cardShape),
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(18.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(trackShape)
-                    .background(Canvas)
-                    .border(1.dp, Line, trackShape)
+                    .background(COUITheme.colorScheme.backgroundWithCard)
+                    .border(1.dp, COUITheme.colorScheme.divider, trackShape)
                     .padding(4.dp)
-                    .slidingPill(tabs, method, CardSurface, corner = 11.dp),
+                    .slidingPill(tabs, method, COUITheme.colorScheme.cardBackground, corner = 11.dp),
             ) {
                 LoginMethod.entries.forEach { entry ->
                     val selected = method == entry
-                    val labelColor by animatedTabColor(selected, Ink, Muted)
-                    val iconColor by animatedTabColor(selected, AccentInk, Muted)
+                    val labelColor by animatedTabColor(selected, COUITheme.colorScheme.labelPrimary, COUITheme.colorScheme.labelSecondary)
+                    val iconColor by animatedTabColor(selected, COUITheme.colorScheme.primaryText, COUITheme.colorScheme.labelSecondary)
                     Row(
                         modifier = Modifier
                             .weight(1f)
@@ -139,7 +148,7 @@ internal fun AccountLoginMethods(state: AccountState, model: AccountViewModel) {
                         Text(
                             text = entry.label,
                             color = labelColor,
-                            fontSize = 14.sp,
+                            style = COUITheme.textStyles.bodyM,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                         )
                     }
@@ -168,31 +177,32 @@ private fun ColumnScope.PhoneLoginForm(state: AccountState, model: AccountViewMo
     val verify = {
         if (!state.busy && code.length >= 4) { submitted = true; model.verifySms(code); code = "" }
     }
-    val fieldColors = OutlinedTextFieldDefaults.colors(
-        focusedContainerColor = Canvas,
-        unfocusedContainerColor = Canvas,
-        disabledContainerColor = Canvas,
-        focusedBorderColor = AccentInk,
-        unfocusedBorderColor = Line,
+    // COUI TextField 没有原字段的容器色参数：Rectangle 模式自带
+    // 描边容器，只定制描边色（聚焦用品牌色、平时用分隔线色）。
+    val fieldColors = TextFieldDefaults.textFieldColors(
+        borderColor = COUITheme.colorScheme.primaryText,
+        unfocusedBorderColor = COUITheme.colorScheme.divider,
     )
 
     if (!codeStep) {
-        OutlinedTextField(
-            value = phone,
-            onValueChange = { phone = mainlandPhoneDigits(it) },
-            label = { Text("手机号") },
-            prefix = { Text("+86  ", color = Muted, fontWeight = FontWeight.SemiBold) },
-            singleLine = true,
-            shape = RoundedCornerShape(14.dp),
+        TextField(
+            value = TextFieldValue(phone, TextRange(phone.length)),
+            onValueChange = { phone = mainlandPhoneDigits(it.text) },
+            label = "手机号",
+            backgroundMode = TextFieldMode.Rectangle,
+            cornerRadius = 14.dp,
             colors = fieldColors,
             visualTransformation = MainlandPhoneTransformation,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone, imeAction = ImeAction.Send),
             keyboardActions = KeyboardActions(onSend = { if (canSend) model.sendSms(phone) }),
             isError = phone.length == 11 && !valid,
-            supportingText = if (phone.length == 11 && !valid) ({ Text("请输入有效的中国大陆手机号") }) else null,
+            // COUI TextField 没有 prefix / supportingText 槽位：前缀用 leadingIcon
+            // 画，错误提示放在字段下方单独一行。
+            leadingIcon = { Text("+86  ", color = COUITheme.colorScheme.labelSecondary, fontWeight = FontWeight.SemiBold) },
+            singleLine = true,
             trailingIcon = if (phone.isEmpty() || state.busy) null else ({
                 IconButton(onClick = { phone = "" }, modifier = Modifier.testTag("account_phone_clear")) {
-                    Icon(AppIcons.Close, "清空手机号", Modifier.size(18.dp), tint = Muted)
+                    Icon(COUIIcons.Close, "清空手机号", Modifier.size(18.dp), tint = COUITheme.colorScheme.labelSecondary)
                 }
             }),
             enabled = !state.busy,
@@ -201,19 +211,27 @@ private fun ColumnScope.PhoneLoginForm(state: AccountState, model: AccountViewMo
                 .semantics { contentType = ContentType.PhoneNumberNational }
                 .testTag("account_phone"),
         )
+        if (phone.length == 11 && !valid) {
+            Text(
+            "请输入有效的中国大陆手机号",
+            color = COUITheme.colorScheme.error,
+            style = COUITheme.textStyles.bodyXS,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        }
         Button(
             onClick = { model.sendSms(phone) },
             enabled = canSend,
-            shape = RoundedCornerShape(14.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = Orange,
-                contentColor = OnOrange,
-                disabledContainerColor = Orange.copy(alpha = 0.36f),
-                disabledContentColor = OnOrange.copy(alpha = 0.9f),
+            cornerRadius = 14.dp,
+            minHeight = 50.dp,
+            colors = ButtonDefaults.buttonColorsPrimary(
+                color = COUITheme.colorScheme.primary,
+                contentColor = COUITheme.colorScheme.onPrimary,
+                disabledColor = COUITheme.colorScheme.primary.copy(alpha = 0.36f),
+                disabledContentColor = COUITheme.colorScheme.onPrimary.copy(alpha = 0.9f),
             ),
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 50.dp)
                 .testTag("account_sms_send"),
         ) {
             Text(
@@ -222,7 +240,7 @@ private fun ColumnScope.PhoneLoginForm(state: AccountState, model: AccountViewMo
                     state.phoneRemainingSeconds > 0 -> "${state.phoneRemainingSeconds} 秒后可重新获取"
                     else -> "获取验证码"
                 },
-                fontSize = 15.sp,
+                style = COUITheme.textStyles.bodyL,
                 fontWeight = FontWeight.Bold,
             )
         }
@@ -231,21 +249,28 @@ private fun ColumnScope.PhoneLoginForm(state: AccountState, model: AccountViewMo
         LaunchedEffect(Unit) { focus.requestFocus() }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             val masked = state.phoneMasked.ifEmpty { phone.take(3) + "****" + phone.takeLast(4) }
-            Text("验证码已发送至 $masked", Modifier.weight(1f), color = Muted, fontSize = 13.sp)
-            TextButton(onClick = { model.cancelLogin(); code = "" }, modifier = Modifier.testTag("account_sms_cancel")) {
-                Text("更换手机号", color = AccentInk)
-            }
+            Text("验证码已发送至 $masked", Modifier.weight(1f), color = COUITheme.colorScheme.labelSecondary, style = COUITheme.textStyles.bodyS)
+            TextButton(
+                text = "更换手机号",
+                onClick = { model.cancelLogin(); code = "" },
+                colors = ButtonDefaults.textButtonColorsTransparent(textColor = COUITheme.colorScheme.primaryText),
+                modifier = Modifier.testTag("account_sms_cancel"),
+            )
         }
-        OutlinedTextField(
-            value = code,
-            onValueChange = { value -> code = value.filter(Char::isDigit).take(8) },
-            label = { Text("短信验证码") },
-            singleLine = true,
-            shape = RoundedCornerShape(14.dp),
+        TextField(
+            value = TextFieldValue(code, TextRange(code.length)),
+            onValueChange = { value -> code = value.text.filter(Char::isDigit).take(8) },
+            label = "短信验证码",
+            backgroundMode = TextFieldMode.Rectangle,
+            cornerRadius = 14.dp,
             colors = fieldColors,
-            textStyle = TextStyle(fontSize = 20.sp, letterSpacing = 4.sp, textAlign = TextAlign.Center, color = Ink),
+            // 验证码用等宽感的大字号：COUI headlineM（20sp）再加字距。
+            textStyle = COUITheme.textStyles.headlineM.copy(
+                letterSpacing = 4.sp, textAlign = TextAlign.Center, color = COUITheme.colorScheme.labelPrimary,
+            ),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = { verify() }),
+            singleLine = true,
             enabled = !state.busy,
             modifier = Modifier
                 .fillMaxWidth()
@@ -256,34 +281,32 @@ private fun ColumnScope.PhoneLoginForm(state: AccountState, model: AccountViewMo
         Button(
             onClick = { verify() },
             enabled = !state.busy && code.length >= 4,
-            shape = RoundedCornerShape(14.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = Orange,
-                contentColor = OnOrange,
-                disabledContainerColor = Orange.copy(alpha = 0.36f),
-                disabledContentColor = OnOrange.copy(alpha = 0.9f),
+            cornerRadius = 14.dp,
+            minHeight = 50.dp,
+            colors = ButtonDefaults.buttonColorsPrimary(
+                color = COUITheme.colorScheme.primary,
+                contentColor = COUITheme.colorScheme.onPrimary,
+                disabledColor = COUITheme.colorScheme.primary.copy(alpha = 0.36f),
+                disabledContentColor = COUITheme.colorScheme.onPrimary.copy(alpha = 0.9f),
             ),
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 50.dp)
                 .testTag("account_sms_verify"),
         ) {
-            Text(if (submitted) "正在验证…" else "验证并登录", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            Text(if (submitted) "正在验证…" else "验证并登录", style = COUITheme.textStyles.bodyL, fontWeight = FontWeight.Bold)
         }
         TextButton(
+            text = when {
+                resending -> "正在重新发送…"
+                state.phoneRemainingSeconds > 0 -> "${state.phoneRemainingSeconds} 秒后可重新获取"
+                else -> "没收到？重新获取"
+            },
             onClick = { resending = true; code = ""; model.sendSms(phone) },
             enabled = !state.busy && state.phoneRemainingSeconds <= 0,
+            colors = ButtonDefaults.textButtonColorsTransparent(textColor = COUITheme.colorScheme.primaryText),
+            textStyle = COUITheme.textStyles.bodyS,
             modifier = Modifier.align(Alignment.CenterHorizontally).testTag("account_sms_send"),
-        ) {
-            Text(
-                text = when {
-                    resending -> "正在重新发送…"
-                    state.phoneRemainingSeconds > 0 -> "${state.phoneRemainingSeconds} 秒后可重新获取"
-                    else -> "没收到？重新获取"
-                },
-                fontSize = 13.sp,
-            )
-        }
+        )
     }
 }
 
@@ -294,12 +317,14 @@ private fun QrLoginForm(state: AccountState, model: AccountViewModel) {
     val qrShape = RoundedCornerShape(18.dp)
 
     Box(Modifier.fillMaxWidth().padding(top = 2.dp), Alignment.Center) {
+        // 二维码底色必须是纯白（扫码对比度要求）：labelOnColor 在浅色/深色
+        // 主题下都是纯白，这里用 token 而不用写死 hex。
         Surface(
             shape = qrShape,
-            color = Color.White,
+            color = COUITheme.colorScheme.labelOnColor,
             modifier = Modifier
                 .size(224.dp)
-                .border(1.dp, Line, qrShape),
+                .border(1.dp, COUITheme.colorScheme.divider, qrShape),
         ) {
             Box(Modifier.fillMaxWidth().padding(12.dp), Alignment.Center) {
                 if (bitmap != null) {
@@ -312,7 +337,11 @@ private fun QrLoginForm(state: AccountState, model: AccountViewModel) {
                             .testTag("account_qr_image"),
                     )
                 } else if (state.busy) {
-                    CircularProgressIndicator(Modifier.size(26.dp), strokeWidth = 2.dp, color = Orange)
+                    CircularProgressIndicator(
+                        size = 26.dp,
+                        strokeWidth = 2.dp,
+                        colors = ProgressIndicatorDefaults.loadingViewColors(foregroundColor = COUITheme.colorScheme.primary),
+                    )
                 }
             }
         }
@@ -324,8 +353,8 @@ private fun QrLoginForm(state: AccountState, model: AccountViewModel) {
             else -> "二维码已过期，请刷新"
         },
         modifier = Modifier.fillMaxWidth().testTag("account_qr_expiry"),
-        color = Muted,
-        fontSize = 13.sp,
+        color = COUITheme.colorScheme.labelSecondary,
+        style = COUITheme.textStyles.bodyS,
         lineHeight = 20.sp,
         textAlign = TextAlign.Center,
     )
@@ -334,19 +363,24 @@ private fun QrLoginForm(state: AccountState, model: AccountViewModel) {
         horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        OutlinedButton(
+        // COUI 没有 OutlinedButton：用透明底色的 COUI Button 做描边感缺失的
+        // 胶囊按钮（与旁边纯文字的“取消登录”仍能区分）。
+        Button(
             onClick = model::startQrLogin,
             enabled = !state.busy || state.qrBytes != null,
-            shape = CircleShape,
+            cornerRadius = 24.dp,
+            colors = ButtonDefaults.buttonColorsTransparent(contentColor = COUITheme.colorScheme.labelPrimary),
             modifier = Modifier.testTag("account_qr_refresh"),
         ) {
             Text(if (bitmap == null) "获取二维码" else "刷新二维码", fontWeight = FontWeight.SemiBold)
         }
         if (state.qrBytes != null || state.busy) {
             TextButton(
+                text = "取消登录",
                 onClick = model::cancelLogin,
+                colors = ButtonDefaults.textButtonColorsTransparent(textColor = COUITheme.colorScheme.labelSecondary),
                 modifier = Modifier.testTag("account_login_cancel"),
-            ) { Text("取消登录", color = Muted) }
+            )
         }
     }
 }

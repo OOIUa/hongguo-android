@@ -11,9 +11,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -43,24 +40,15 @@ class PlayerControlsTest {
     private fun assertTouchReachesEdge(end: Boolean) {
         var value by mutableFloatStateOf(.5f)
         var finished = 0
-        var layoutBounds = Rect.Zero
         compose.setContent {
             ControlsFixture {
-                PlayerSeekBar(value, .8f, { value = it }, { finished++ }, true,
-                    Modifier.testTag("seek_control").onGloballyPositioned { layoutBounds = it.boundsInRoot() })
+                PlayerSeekBar(value, { value = it }, { finished++ }, true,
+                    Modifier.testTag("seek_control"))
             }
         }
 
-        // Material3 expands slider semantics horizontally beyond the pointer input layout.
-        // Convert the drawn thumb's endpoint from actual layout bounds to test-node coordinates.
-        val semanticsBounds = compose.onNodeWithTag("seek_control").fetchSemanticsNode().boundsInRoot
-        val halfThumb = with(compose.density) { 8.dp.toPx() }
-        val endpoint = Offset(
-            (if (end) layoutBounds.right - halfThumb else layoutBounds.left + halfThumb) - semanticsBounds.left,
-            layoutBounds.center.y - semanticsBounds.top,
-        )
         compose.onNodeWithTag("seek_control").performTouchInput {
-            click(endpoint)
+            click(Offset(if (end) width - 1f else 1f, center.y))
         }
         compose.runOnIdle {
             assertEquals("The ${if (end) "end" else "beginning"} must be reachable by touch", if (end) 1f else 0f, value, .001f)
@@ -73,7 +61,7 @@ class PlayerControlsTest {
         var finished = 0
         compose.setContent {
             ControlsFixture {
-                PlayerSeekBar(value, .8f, { value = it }, { finished++ }, true,
+                PlayerSeekBar(value, { value = it }, { finished++ }, true,
                     Modifier.testTag("seek_control"))
             }
         }
@@ -92,7 +80,7 @@ class PlayerControlsTest {
         var finished = 0
         compose.setContent {
             ControlsFixture {
-                PlayerSeekBar(.4f, .8f, { changes++ }, { finished++ }, false,
+                PlayerSeekBar(.4f, { changes++ }, { finished++ }, false,
                     Modifier.testTag("seek_control"))
             }
         }
@@ -112,7 +100,7 @@ class PlayerControlsTest {
         var finished = 0
         compose.setContent {
             ControlsFixture {
-                PlayerSeekBar(value, .8f, { value = it }, { finished++ }, true,
+                PlayerSeekBar(value, { value = it }, { finished++ }, true,
                     Modifier.testTag("seek_control"))
             }
         }

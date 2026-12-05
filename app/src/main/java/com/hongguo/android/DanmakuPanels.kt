@@ -18,9 +18,6 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,18 +33,22 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hongguo.android.danmaku.DanmakuPrefs
 import com.hongguo.android.danmaku.DanmakuSettings
+import io.github.suqi8.coui.kmp.basic.Switch
+import io.github.suqi8.coui.kmp.basic.SwitchDefaults
+import io.github.suqi8.coui.kmp.basic.Text
+import io.github.suqi8.coui.kmp.theme.COUITheme
 
 /** 弹幕开关与设置的图标入口，尺寸刚好贴在倍速左边，横竖屏一致。 */
 @Composable
 internal fun DanmakuControl(enabled: Boolean, onToggle: () -> Unit, onSettings: () -> Unit, modifier: Modifier = Modifier) {
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(34.dp).clip(RoundedCornerShape(9.dp))
-            .background(if (enabled) Orange.copy(alpha = .22f) else Color.White.copy(alpha = .10f))
+            .background(if (enabled) COUITheme.colorScheme.primary.copy(alpha = .22f) else COUITheme.colorScheme.labelOnColor.copy(alpha = .10f))
             .clickable(onClickLabel = if (enabled) "关闭弹幕" else "开启弹幕", onClick = onToggle)
             .testTag("player_danmaku")
             .semantics { contentDescription = if (enabled) "关闭弹幕" else "开启弹幕" },
             contentAlignment = Alignment.Center) {
-            DanmakuGlyph(enabled = enabled, tint = if (enabled) Orange else Color.White.copy(alpha = .6f),
+            DanmakuGlyph(enabled = enabled, tint = if (enabled) COUITheme.colorScheme.primary else COUITheme.colorScheme.labelOnColor.copy(alpha = .6f),
                 modifier = Modifier.size(22.dp))
         }
         Box(Modifier.size(34.dp).clip(RoundedCornerShape(9.dp))
@@ -55,7 +56,7 @@ internal fun DanmakuControl(enabled: Boolean, onToggle: () -> Unit, onSettings: 
             .testTag("player_danmaku_settings")
             .semantics { contentDescription = "弹幕设置" },
             contentAlignment = Alignment.Center) {
-            DanmakuGlyph(enabled = true, tint = Color.White.copy(alpha = .82f), settings = true,
+            DanmakuGlyph(enabled = true, tint = COUITheme.colorScheme.labelOnColor.copy(alpha = .82f), settings = true,
                 modifier = Modifier.size(22.dp))
         }
     }
@@ -76,13 +77,17 @@ internal fun DanmakuSettingsPanel(
         verticalArrangement = Arrangement.spacedBy(9.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically) {
-            Text("弹幕", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            Text("弹幕",
+                style = COUITheme.textStyles.headlineXS.copy(fontWeight = FontWeight.SemiBold),
+                color = COUITheme.colorScheme.labelOnColor
+            )
             Switch(checked = settings.enabled, onCheckedChange = { onChange(settings.copy(enabled = it)) },
                 modifier = Modifier.scale(.85f),
-                colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = Orange,
-                    uncheckedThumbColor = Color.White.copy(alpha = .8f),
-                    uncheckedTrackColor = Color.White.copy(alpha = .22f),
-                    uncheckedBorderColor = Color.White.copy(alpha = .35f)))
+                // COUI Switch 没有边框颜色参数（无 uncheckedBorderColor）；四色走 COUI 槽位：
+                // 拇指 labelOnColor、选中轨道 primary、未选中轨道半透明 labelOnColor（视频面常暗）。
+                colors = SwitchDefaults.switchColors(checkedThumbColor = COUITheme.colorScheme.labelOnColor, checkedTrackColor = COUITheme.colorScheme.primary,
+                    uncheckedThumbColor = COUITheme.colorScheme.labelOnColor.copy(alpha = .8f),
+                    uncheckedTrackColor = COUITheme.colorScheme.labelOnColor.copy(alpha = .22f)))
         }
         DanmakuChoiceRow("屏幕占比", DanmakuPrefs.COVERAGE_LABELS, settings.coverage, settings.enabled) {
             onChange(settings.copy(coverage = it))
@@ -104,13 +109,16 @@ internal fun DanmakuSettingsPanel(
         DanmakuChoiceRow("移动速度", DanmakuPrefs.SPEED_LABELS, settings.speed, settings.enabled) {
             onChange(settings.copy(speed = it))
         }
-        Text("恢复默认设置", color = Color.White.copy(alpha = .7f), fontSize = 12.sp,
+        Text("恢复默认设置",
+            style = COUITheme.textStyles.bodyXS,
+            color = COUITheme.colorScheme.labelOnColor.copy(alpha = .7f),
             modifier = Modifier.align(Alignment.End).clip(RoundedCornerShape(8.dp))
                 .clickable(onClickLabel = "恢复弹幕默认设置") {
                     // 只重置显示参数，开关状态保持用户当前的选择。
                     onChange(DanmakuSettings(enabled = settings.enabled))
                 }
-                .padding(horizontal = 8.dp, vertical = 5.dp).testTag("player_danmaku_reset"))
+                .padding(horizontal = 8.dp, vertical = 5.dp).testTag("player_danmaku_reset")
+        )
     }
 }
 
@@ -122,23 +130,27 @@ private val LabelWidth = 74.dp
 private fun DanmakuChoiceRow(label: String, labels: List<String>, selected: Int, enabled: Boolean, onSelect: (Int) -> Unit) {
     Row(Modifier.fillMaxWidth().height(32.dp), verticalAlignment = Alignment.CenterVertically) {
         // 名称占固定宽度，四条候选才会左右两端对齐，不会因为「屏幕占比」少一个字就变长。
-        Text(label, color = Color.White.copy(alpha = if (enabled) .9f else .45f), fontSize = 13.sp,
-            modifier = Modifier.width(LabelWidth), maxLines = 1)
+        Text(label,
+            style = COUITheme.textStyles.bodyS,
+            color = COUITheme.colorScheme.labelOnColor.copy(alpha = if (enabled) .9f else .45f),
+            modifier = Modifier.width(LabelWidth),
+            maxLines = 1
+        )
         Row(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(8.dp))
-            .background(Color.White.copy(alpha = .12f)).selectableGroup()) {
+            .background(COUITheme.colorScheme.labelOnColor.copy(alpha = .12f)).selectableGroup()) {
             labels.forEachIndexed { index, text ->
                 if (index > 0) {
-                    Box(Modifier.width(1.dp).fillMaxHeight().background(Color.White.copy(alpha = .16f)))
+                    Box(Modifier.width(1.dp).fillMaxHeight().background(COUITheme.colorScheme.labelOnColor.copy(alpha = .16f)))
                 }
                 val active = index == selected
                 Box(Modifier.weight(1f).fillMaxHeight().testTag("player_danmaku_choice_${label}_$index")
-                    .background(if (active) Orange.copy(alpha = .92f) else Color.Transparent)
+                    .background(if (active) COUITheme.colorScheme.primary.copy(alpha = .92f) else Color.Transparent)
                     .selectable(selected = active, enabled = enabled, role = Role.RadioButton) { onSelect(index) },
                     contentAlignment = Alignment.Center) {
-                    Text(text, color = when {
-                        active -> Color.White
-                        enabled -> Color.White.copy(alpha = .72f)
-                        else -> Color.White.copy(alpha = .32f)
+                    Text(text, style = COUITheme.textStyles.bodyXS, color = when {
+                        active -> COUITheme.colorScheme.labelOnColor
+                        enabled -> COUITheme.colorScheme.labelOnColor.copy(alpha = .72f)
+                        else -> COUITheme.colorScheme.labelOnColor.copy(alpha = .32f)
                     }, fontSize = 12.sp, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                         maxLines = 1, softWrap = false)
                 }

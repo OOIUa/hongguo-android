@@ -1,27 +1,16 @@
 package com.hongguo.android
 
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsDraggedAsState
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Slider
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.unit.dp
+import io.github.suqi8.coui.kmp.basic.Slider
+import io.github.suqi8.coui.kmp.basic.SliderDefaults
+import io.github.suqi8.coui.kmp.theme.COUITheme
 
 internal val PlaybackSpeeds = listOf(.5f, .75f, 1f, 1.25f, 1.5f, 2f, 2.5f, 3f)
 
@@ -41,44 +30,46 @@ internal fun qualityFallbackNotice(requested: String, actualDefinition: String):
     return "本集无 $requested，已自动切换为 $display"
 }
 
-/** One track owns all three progress layers, aligned to the slider's circular thumb. */
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * 播放进度条（COUI Slider）。
+ *
+ * COUI Slider 没有自定义 thumb / track 的槽位，也没有缓冲层：进度用主题 primary，轨道与拇指用
+ * labelOnColor（半透明）——进度条画在黑色视频面上，labelOnColor 在深浅主题下都是白色，所以
+ * 不用 sliderBackground（浅色主题下它是深色，落在黑面上看不见）；拖动时轨道与拇指由 COUI 自己
+ * 放大，带触觉反馈。缓冲进度因此不再画出来，拖动 / 松手 seek 的逻辑不变。
+ */
 @Composable
 internal fun PlayerSeekBar(
     value: Float,
-    bufferedFraction: Float,
     onValueChange: (Float) -> Unit,
     onValueChangeFinished: () -> Unit,
     enabled: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val interactions = remember { MutableInteractionSource() }
-    val dragging by interactions.collectIsDraggedAsState()
     Slider(
         value = value.coerceIn(0f, 1f),
         onValueChange = onValueChange,
         onValueChangeFinished = onValueChangeFinished,
         enabled = enabled,
-        interactionSource = interactions,
-        modifier = modifier.fillMaxWidth().height(48.dp),
-        thumb = {
-            Box(Modifier.size(16.dp), contentAlignment = Alignment.Center) {
-                Box(Modifier.size(if (dragging) 16.dp else 12.dp)
-                    .shadow(if (enabled) 2.dp else 0.dp, CircleShape)
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = if (enabled) 1f else .35f)))
+        modifier = modifier.fillMaxWidth().heightIn(min = 48.dp).semantics {
+            if (!enabled) disabled()
+            // The COUI accessibility action only changes the value. A player seek must commit too.
+            setProgress { target ->
+                if (!enabled) false
+                else {
+                    onValueChange(target.coerceIn(0f, 1f))
+                    onValueChangeFinished()
+                    true
+                }
             }
         },
-        track = { slider ->
-            val accent = Orange
-            Canvas(Modifier.fillMaxWidth().height(if (dragging) 5.dp else 3.dp)) {
-                val corners = CornerRadius(size.height / 2)
-                drawRoundRect(Color.White.copy(alpha = .22f), cornerRadius = corners)
-                drawRoundRect(Color.White.copy(alpha = if (enabled) .42f else .18f),
-                    size = Size(size.width * bufferedFraction.coerceIn(0f, 1f), size.height), cornerRadius = corners)
-                drawRoundRect(if (enabled) accent else Color.White.copy(alpha = .3f),
-                    size = Size(size.width * slider.value.coerceIn(0f, 1f), size.height), cornerRadius = corners)
-            }
-        },
+        colors = SliderDefaults.sliderColors(
+            foregroundColor = COUITheme.colorScheme.primary,
+            disabledForegroundColor = COUITheme.colorScheme.labelOnColor.copy(alpha = .3f),
+            backgroundColor = COUITheme.colorScheme.labelOnColor.copy(alpha = .22f),
+            disabledBackgroundColor = COUITheme.colorScheme.labelOnColor.copy(alpha = .22f),
+            thumbColor = COUITheme.colorScheme.labelOnColor,
+            disabledThumbColor = COUITheme.colorScheme.labelOnColor.copy(alpha = .35f),
+        ),
     )
 }

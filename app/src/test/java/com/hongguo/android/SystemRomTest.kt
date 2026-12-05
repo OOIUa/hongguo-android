@@ -16,14 +16,10 @@ class SystemRomTest {
         assertFalse(SystemRom.isHyperOs { null })
     }
 
-    @Test fun navBarDefaultsToGlassOnlyOnHyperOs() {
-        assertEquals(NavBarStyle.GLASS, NavBarStyle.resolve(null, hyperOs = true))
-        assertEquals(NavBarStyle.CLASSIC, NavBarStyle.resolve(null, hyperOs = false))
-    }
-
-    @Test fun savedNavBarChoiceWinsOverDeviceDefault() {
-        assertEquals(NavBarStyle.CLASSIC, NavBarStyle.resolve("classic", hyperOs = true))
-        assertEquals(NavBarStyle.GLASS, NavBarStyle.resolve("glass", hyperOs = false))
-        assertEquals(NavBarStyle.CLASSIC, NavBarStyle.resolve("unknown", hyperOs = false))
+    @Test fun navBarDefaultsToClassicAndPreservesExplicitGlass() {
+        assertEquals(NavBarStyle.CLASSIC, NavBarStyle.resolve(null))
+        assertEquals(NavBarStyle.CLASSIC, NavBarStyle.resolve("unknown"))
+        assertEquals(NavBarStyle.CLASSIC, NavBarStyle.resolve("classic"))
+        assertEquals(NavBarStyle.GLASS, NavBarStyle.resolve("glass"))
     }
 }

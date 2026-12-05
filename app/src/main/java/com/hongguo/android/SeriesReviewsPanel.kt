@@ -22,14 +22,25 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
+import com.hongguo.android.comments.ReviewScoreTier
+import com.hongguo.android.comments.SeriesReview
+import com.hongguo.android.comments.SeriesReviewFormat
+import com.hongguo.android.comments.SeriesReviewPage
+import com.hongguo.android.danmaku.DanmakuEmoji
+import com.hongguo.android.ui.coui.panelBlur
+import io.github.suqi8.coui.kmp.basic.CircularProgressIndicator
+import io.github.suqi8.coui.kmp.basic.Icon
+import io.github.suqi8.coui.kmp.basic.IconButton
+import io.github.suqi8.coui.kmp.basic.ProgressIndicatorDefaults
+import io.github.suqi8.coui.kmp.basic.Surface
+import io.github.suqi8.coui.kmp.basic.Text
+import io.github.suqi8.coui.kmp.blur.MaterialBlurDefaults
+import io.github.suqi8.coui.kmp.icon.COUIIcons
+import io.github.suqi8.coui.kmp.icon.extended.ChevronForward
+import io.github.suqi8.coui.kmp.icon.extended.Close
+import io.github.suqi8.coui.kmp.icon.extended.Favorites
+import io.github.suqi8.coui.kmp.overlay.OverlayBottomSheet
+import io.github.suqi8.coui.kmp.theme.COUITheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -50,11 +61,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.hongguo.android.comments.ReviewScoreTier
-import com.hongguo.android.comments.SeriesReview
-import com.hongguo.android.comments.SeriesReviewFormat
-import com.hongguo.android.comments.SeriesReviewPage
-import com.hongguo.android.danmaku.DanmakuEmoji
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -67,7 +73,7 @@ internal fun SeriesReviewStats(
     onReviews: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val palette = LocalHongguoPalette.current
+    val colors = COUITheme.colorScheme
     val heat = detail.hotScore
     val heatValue = when {
         heat > 0L -> SeriesReviewFormat.compactWan(heat)
@@ -80,9 +86,8 @@ internal fun SeriesReviewStats(
     val favorites = detail.favorites
     val favoriteValue = if (favorites > 0L) SeriesReviewFormat.compactWan(favorites) else ""
     val reviewLabel = reviewCount?.let { "$it 条剧评" } ?: "剧评"
-    val statCardColor = if (palette.isDark) CardSurface.copy(alpha = 0.78f) else CardSurface.copy(alpha = 0.88f)
-    val statCardBorder = if (palette.isDark) Color.White.copy(alpha = 0.11f) else Line
-    val starTint = if (palette.isDark) Color(0xFFF5B841) else Color(0xFFD68910)
+    val statCardColor = colors.cardBackground.copy(alpha = if (colors.isDark) 0.78f else 0.88f)
+    val statCardBorder = colors.divider
 
     Column(
         modifier = modifier.fillMaxWidth().testTag("detail_reviews_stats"),
@@ -96,7 +101,7 @@ internal fun SeriesReviewStats(
                 if (heatValue.isNotBlank()) {
                     DetailMetricCard(
                         icon = AppIcons.Fire,
-                        iconTint = AccentInk,
+                        iconTint = colors.primaryText,
                         label = "热度",
                         value = heatValue,
                         containerColor = statCardColor,
@@ -106,8 +111,8 @@ internal fun SeriesReviewStats(
                 }
                 if (favoriteValue.isNotBlank()) {
                     DetailMetricCard(
-                        icon = AppIcons.Star,
-                        iconTint = starTint,
+                        icon = COUIIcons.Favorites,
+                        iconTint = colors.primaryText,
                         label = "收藏",
                         value = favoriteValue,
                         containerColor = statCardColor,
@@ -120,8 +125,8 @@ internal fun SeriesReviewStats(
         Surface(
             onClick = onReviews,
             shape = RoundedCornerShape(12.dp),
-            color = SoftOrange,
-            border = BorderStroke(1.dp, AccentBorder),
+            color = colors.containerRed,
+            border = BorderStroke(1.dp, colors.divider),
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 36.dp)
@@ -139,11 +144,11 @@ internal fun SeriesReviewStats(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Icon(AppIcons.Comment, contentDescription = null, tint = AccentInk, modifier = Modifier.size(14.dp))
+                    Icon(AppIcons.Comment, contentDescription = null, tint = colors.primaryText, modifier = Modifier.size(14.dp))
                     Text(
                         text = reviewLabel,
-                        color = AccentInk,
-                        fontSize = 12.sp,
+                        color = colors.primaryText,
+                        style = COUITheme.textStyles.bodyXS,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -153,8 +158,8 @@ internal fun SeriesReviewStats(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(1.dp),
                 ) {
-                    Text("查看", color = AccentInk, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                    Icon(AppIcons.ChevronRight, contentDescription = null, tint = AccentInk, modifier = Modifier.size(14.dp))
+                    Text("查看", color = colors.primaryText, style = COUITheme.textStyles.tag, fontWeight = FontWeight.SemiBold)
+                    Icon(COUIIcons.ChevronForward, contentDescription = null, tint = colors.primaryText, modifier = Modifier.size(14.dp))
                 }
             }
         }
@@ -186,12 +191,12 @@ private fun DetailMetricCard(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(12.dp))
-                Text(label, color = Muted, fontSize = 10.sp, maxLines = 1)
+                Text(label, color = COUITheme.colorScheme.labelSecondary, style = COUITheme.textStyles.tag, maxLines = 1)
             }
             Text(
                 text = value,
-                color = Ink,
-                fontSize = 14.sp,
+                color = COUITheme.colorScheme.labelPrimary,
+                style = COUITheme.textStyles.bodyS,
                 fontWeight = FontWeight.ExtraBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -236,7 +241,6 @@ private class ReviewListState {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SeriesReviewsOverlay(
     seriesId: String,
@@ -260,17 +264,26 @@ internal fun SeriesReviewsOverlay(
             }
         }
         if (landscape) {
-            PlayerSidePanel(visible, onDismiss, tag = "detail_reviews_panel", containerColor = Canvas, contentColor = Ink) {
+            PlayerSidePanel(visible, onDismiss, tag = "detail_reviews_panel", containerColor = COUITheme.colorScheme.backgroundWithCard, contentColor = COUITheme.colorScheme.labelPrimary) {
                 content(Modifier.weight(1f).statusBarsPadding())
             }
         } else if (visible) {
             val sheetHeight = (LocalConfiguration.current.screenHeightDp * .86f).dp
-            ModalBottomSheet(
-                onDismissRequest = onDismiss, containerColor = Canvas, contentColor = Ink,
-                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            // OverlayBottomSheet：详情页在根 COUI Scaffold 的 content 里，弹窗
+            // 画在根 Scaffold 的弹窗层里；模糊接 panelBlur。原 ModalBottomSheet
+            // 自带拖动手柄，showDragHandle = true 保留它。
+            val sheetBlur = panelBlur(MaterialBlurDefaults::bottomSheet)
+            OverlayBottomSheet(
+                show = true,
+                onDismissRequest = onDismiss,
+                backgroundModifier = sheetBlur?.backgroundModifier ?: Modifier,
+                backgroundColor = sheetBlur?.backgroundColor ?: COUITheme.colorScheme.backgroundWithCard,
+                materialStroke = sheetBlur != null,
+                showDragHandle = true,
+                modifier = Modifier.testTag("detail_reviews_sheet"),
             ) {
                 content(Modifier.fillMaxWidth().height(sheetHeight).navigationBarsPadding()
-                    .padding(horizontal = 20.dp).testTag("detail_reviews_sheet"))
+                    .padding(horizontal = 20.dp))
             }
         }
     }
@@ -300,13 +313,21 @@ private fun SeriesReviewsContent(
     Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(heading, color = Ink, fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.Bold,
-                    modifier = Modifier.testTag("reviews_title"))
-                Text(page?.bookName.orEmpty().ifBlank { seriesTitle }, color = Muted, fontSize = 12.sp,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("reviews_subtitle"))
+                Text(heading,
+                    style = COUITheme.textStyles.headlineM.copy(fontWeight = FontWeight.Bold, lineHeight = 26.sp),
+                    color = COUITheme.colorScheme.labelPrimary,
+                    modifier = Modifier.testTag("reviews_title")
+                )
+                Text(page?.bookName.orEmpty().ifBlank { seriesTitle },
+                    style = COUITheme.textStyles.bodyXS,
+                    color = COUITheme.colorScheme.labelSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("reviews_subtitle")
+                )
             }
             IconButton(onClick = onDismiss, modifier = Modifier.testTag("reviews_close")) {
-                Icon(AppIcons.Close, contentDescription = "关闭剧评", tint = Muted)
+                Icon(COUIIcons.Close, contentDescription = "关闭剧评", tint = COUITheme.colorScheme.labelSecondary)
             }
         }
         if (items.isEmpty()) {
@@ -314,16 +335,26 @@ private fun SeriesReviewsContent(
             Box(Modifier.fillMaxWidth().weight(1f).testTag(if (loading) "reviews_loading" else "reviews_empty"),
                 contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (loading) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp, color = AccentInk)
+                    if (loading) CircularProgressIndicator(
+                        size = 22.dp,
+                        strokeWidth = 2.dp,
+                        colors = ProgressIndicatorDefaults.loadingViewColors(foregroundColor = COUITheme.colorScheme.primaryText),
+                    )
                     Text(when {
                         loading -> "正在读取剧评…"
                         reviews.failed -> "剧评加载失败，请稍后重试"
                         else -> "这部剧还没有剧评"
-                    }, color = Muted, fontSize = 13.sp)
+                    },
+                        style = COUITheme.textStyles.bodyS,
+                        color = COUITheme.colorScheme.labelSecondary
+                    )
                     if (reviews.failed) {
-                        Text("点击重试", color = AccentInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                        Text("点击重试",
+                            style = COUITheme.textStyles.bodyS.copy(fontWeight = FontWeight.SemiBold),
+                            color = COUITheme.colorScheme.primaryText,
                             modifier = Modifier.clip(RoundedCornerShape(8.dp)).testTag("reviews_retry")
-                                .clickable(role = Role.Button, onClick = onLoad).padding(horizontal = 12.dp, vertical = 10.dp))
+                                .clickable(role = Role.Button, onClick = onLoad).padding(horizontal = 12.dp, vertical = 10.dp)
+                        )
                     }
                 }
             }
@@ -349,42 +380,54 @@ private fun ReviewsFooter(loading: Boolean, failed: Boolean, hasMore: Boolean, o
         when {
             loading -> Row(verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = AccentInk)
-                Text("正在加载更多…", color = Muted, fontSize = 12.sp)
+                CircularProgressIndicator(
+                    size = 16.dp,
+                    strokeWidth = 2.dp,
+                    colors = ProgressIndicatorDefaults.loadingViewColors(foregroundColor = COUITheme.colorScheme.primaryText),
+                )
+                Text("正在加载更多…",
+                    style = COUITheme.textStyles.bodyXS,
+                    color = COUITheme.colorScheme.labelSecondary
+                )
             }
-            failed -> Text(
-                "加载失败，点击重试",
-                color = AccentInk,
-                fontSize = 12.sp,
+            failed -> Text("加载失败，点击重试",
+                style = COUITheme.textStyles.bodyXS,
+                color = COUITheme.colorScheme.primaryText,
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
                     .clickable(onClick = onLoad)
                     .padding(horizontal = 10.dp, vertical = 6.dp)
-                    .testTag("reviews_retry"),
+                    .testTag("reviews_retry")
             )
-            hasMore -> Text(
-                "加载更多",
-                color = AccentInk,
-                fontSize = 12.sp,
+            hasMore -> Text("加载更多",
+                style = COUITheme.textStyles.bodyXS,
+                color = COUITheme.colorScheme.primaryText,
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
                     .clickable(onClick = onLoad)
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
             )
-            else -> Text("没有更多剧评了", color = Muted, fontSize = 12.sp)
+            else -> Text("没有更多剧评了",
+                style = COUITheme.textStyles.bodyXS,
+                color = COUITheme.colorScheme.labelSecondary
+            )
         }
     }
 }
 
-/** Solid score badge colors; the top tier follows the current theme accent. */
+/**
+ * Score badge colors from COUI hue containers: the tier keeps its hue (grey / yellow / orange /
+ * red) while the fill and the text both come from theme slots, so the badge follows light/dark.
+ * The top tier follows the current theme accent.
+ */
 private data class ScoreBadge(val background: Color, val text: Color)
 
 @Composable
 private fun scoreBadge(score: Double): ScoreBadge = when (SeriesReviewFormat.scoreTier(score)) {
-    ReviewScoreTier.GRAY -> ScoreBadge(Color(0xFFB0B5BC), Color.Black)
-    ReviewScoreTier.YELLOW -> ScoreBadge(Color(0xFFFFC01F), Color(0xFF221A14))
-    ReviewScoreTier.ORANGE -> ScoreBadge(Color(0xFFF5821F), Color(0xFF221A14))
-    ReviewScoreTier.RED -> ScoreBadge(Orange, OnOrange)
+    ReviewScoreTier.GRAY -> ScoreBadge(COUITheme.colorScheme.containerSolid, COUITheme.colorScheme.labelSecondary)
+    ReviewScoreTier.YELLOW -> ScoreBadge(COUITheme.colorScheme.containerYellow, COUITheme.colorScheme.labelPrimary)
+    ReviewScoreTier.ORANGE -> ScoreBadge(COUITheme.colorScheme.containerOrange, COUITheme.colorScheme.labelPrimary)
+    ReviewScoreTier.RED -> ScoreBadge(COUITheme.colorScheme.primary, COUITheme.colorScheme.onPrimary)
 }
 
 @Composable
@@ -402,12 +445,10 @@ private fun SeriesReviewRow(review: SeriesReview) {
                 Modifier.size(36.dp).clip(CircleShape).background(badge.background),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(
-                    score.ifEmpty { "—" },
+                Text(score.ifEmpty { "—" },
+                    style = COUITheme.textStyles.bodyS.copy(fontWeight = FontWeight.Bold),
                     color = badge.text,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
+                    maxLines = 1
                 )
             }
             Column(
@@ -415,33 +456,33 @@ private fun SeriesReviewRow(review: SeriesReview) {
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        SeriesReviewFormat.displayName(review.author),
-                        color = Ink,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
+                    Text(SeriesReviewFormat.displayName(review.author),
+                        style = COUITheme.textStyles.bodyS.copy(fontWeight = FontWeight.SemiBold),
+                        color = COUITheme.colorScheme.labelPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f)
                     )
                     val meta = listOfNotNull(
                         SeriesReviewFormat.time(review.createdAt).takeIf { it.isNotBlank() },
                         if (review.likes > 0) "${review.likes} 赞" else null,
                     ).joinToString(" · ")
                     if (meta.isNotBlank()) {
-                        Text(meta, color = Muted, fontSize = 11.sp, maxLines = 1,
-                            modifier = Modifier.padding(start = 8.dp))
+                        Text(meta,
+                            style = COUITheme.textStyles.bodyXS.copy(fontSize = 11.sp),
+                            color = COUITheme.colorScheme.labelSecondary,
+                            maxLines = 1,
+                            modifier = Modifier.padding(start = 8.dp)
+                        )
                     }
                 }
-                Text(
-                    DanmakuEmoji.display(review.text),
-                    color = Ink.copy(alpha = .9f),
-                    fontSize = 14.sp,
-                    lineHeight = 21.sp,
-                    modifier = Modifier.padding(top = 2.dp),
+                Text(DanmakuEmoji.display(review.text),
+                    style = COUITheme.textStyles.bodyM.copy(lineHeight = 21.sp),
+                    color = COUITheme.colorScheme.labelPrimary.copy(alpha = .9f),
+                    modifier = Modifier.padding(top = 2.dp)
                 )
             }
         }
-        Box(Modifier.fillMaxWidth().height(1.dp).background(Line.copy(alpha = .6f)))
+        Box(Modifier.fillMaxWidth().height(1.dp).background(COUITheme.colorScheme.divider.copy(alpha = .6f)))
     }
 }

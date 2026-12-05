@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -24,22 +25,39 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LocalTextStyle
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
-import androidx.compose.material3.Text
+import io.github.suqi8.coui.kmp.basic.BasicComponent
+import io.github.suqi8.coui.kmp.basic.Button
+import io.github.suqi8.coui.kmp.basic.ButtonDefaults
+import io.github.suqi8.coui.kmp.basic.Card
+import io.github.suqi8.coui.kmp.basic.CardListGroup
+import io.github.suqi8.coui.kmp.basic.CircularProgressIndicator
+import io.github.suqi8.coui.kmp.basic.Icon
+import io.github.suqi8.coui.kmp.basic.ProgressIndicatorDefaults
+import io.github.suqi8.coui.kmp.basic.Surface
+import io.github.suqi8.coui.kmp.basic.Text
+import io.github.suqi8.coui.kmp.icon.COUIIcons
+import io.github.suqi8.coui.kmp.icon.extended.ChevronForward
+import io.github.suqi8.coui.kmp.icon.extended.Contacts
+import io.github.suqi8.coui.kmp.icon.extended.Delete
+import io.github.suqi8.coui.kmp.icon.extended.Favorites
+import io.github.suqi8.coui.kmp.icon.extended.Folder
+import io.github.suqi8.coui.kmp.icon.extended.Info
+import io.github.suqi8.coui.kmp.icon.extended.Ok
+import io.github.suqi8.coui.kmp.icon.extended.Play
+import io.github.suqi8.coui.kmp.icon.extended.Recent
+import io.github.suqi8.coui.kmp.icon.extended.Settings
+import io.github.suqi8.coui.kmp.icon.extended.Theme
+import io.github.suqi8.coui.kmp.icon.extended.Update
+import io.github.suqi8.coui.kmp.preference.ArrowPreference
+import io.github.suqi8.coui.kmp.preference.OverlayDropdownPreference
+import io.github.suqi8.coui.kmp.preference.PreferenceCategory
+import io.github.suqi8.coui.kmp.preference.SwitchPreference
+import io.github.suqi8.coui.kmp.theme.COUITheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -74,6 +92,10 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.hongguo.account.AccountSection
 import com.hongguo.account.AccountState
+import com.hongguo.android.ui.coui.CouiPage
+import com.hongguo.android.ui.coui.CouiPageScaffold
+import com.hongguo.android.ui.coui.CouiTopBarStyle
+import com.hongguo.android.ui.coui.isWideWindow
 import com.hongguo.tv.DisplayMode
 import com.hongguo.tv.TvMode
 import com.hongguo.tv.findActivity
@@ -120,7 +142,6 @@ internal fun MyScreen(
     }
     val menu: @Composable (Modifier) -> Unit = { menuModifier ->
         MyMainMenuCard(
-            themeLabel = state.themeStyle.label,
             updateState = updateState,
             onSettings = openSettings,
             onAbout = openAbout,
@@ -129,48 +150,62 @@ internal fun MyScreen(
         )
     }
 
-    // 横屏：账号卡与快捷数据在左，设置菜单在右；竖屏仍是原来的一整列。
-    if (isWideLayout()) {
-        val density = LocalDensity.current
-        // 右栏只有一张菜单卡，跟左栏的账号卡保持同高。
-        var accountCardHeight by remember { mutableStateOf(0.dp) }
-        Box(Modifier.fillMaxSize().testTag("my_screen")) {
-        WarmTwoPane(
-            left = {
-                Column(
-                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    Box(Modifier.onSizeChanged { accountCardHeight = with(density) { it.height.toDp() } }) {
-                        accountCard()
-                    }
-                    bento()
-                }
-            },
-            rightScroll = true,
-            right = {
-                Column(
-                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp + navClearance),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    menu(if (accountCardHeight > 0.dp) Modifier.heightIn(min = accountCardHeight) else Modifier)
-                }
-            },
-        )
+    // ColorOS 设置首页：CouiPageScaffold 大标题（SettingsHome 样式，示例 APP
+    // CatalogHomePage 的做法），内容仍是原来的账号卡 + 追剧区 + 设置菜单；
+    // 横屏左右分栏不变。卡片自带左右 16dp 边距，外层不再另加横向边距。
+    CouiPageScaffold(
+        title = "我的",
+        topBarStyle = CouiTopBarStyle.SettingsHome,
+        wide = isWideWindow(),
+        modifier = Modifier.testTag("my_screen"),
+    ) { scope ->
+        // 横屏：账号卡与快捷数据在左，设置菜单在右；竖屏仍是原来的一整列。
+        if (isWideLayout()) {
+            val density = LocalDensity.current
+            // 右栏只有一张菜单卡，跟左栏的账号卡保持同高。
+            var accountCardHeight by remember { mutableStateOf(0.dp) }
+            Box(Modifier.fillMaxSize().padding(scope.contentPadding)) {
+                WarmTwoPane(
+                    left = {
+                        Column(
+                            modifier = Modifier.padding(bottom = 24.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            Box(Modifier.onSizeChanged { accountCardHeight = with(density) { it.height.toDp() } }) {
+                                accountCard()
+                            }
+                            PreferenceCategory(title = "继续观看")
+                            bento()
+                        }
+                    },
+                    rightScroll = true,
+                    right = {
+                        Column(
+                            modifier = Modifier.padding(bottom = 24.dp + navClearance),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            PreferenceCategory(title = "设置与关于")
+                            menu(if (accountCardHeight > 0.dp) Modifier.heightIn(min = accountCardHeight) else Modifier)
+                        }
+                    },
+                )
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(scope.contentPadding)
+                    .verticalScroll(rememberScrollState())
+                    .padding(bottom = 24.dp + navClearance),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                accountCard()
+                PreferenceCategory(title = "继续观看")
+                bento()
+                PreferenceCategory(title = "设置与关于")
+                menu(Modifier)
+            }
         }
-    } else {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .testTag("my_screen")
-            .verticalScroll(rememberScrollState())
-            .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp + navClearance),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        accountCard()
-        bento()
-        menu(Modifier)
-    }
     }
 }
 
@@ -184,17 +219,20 @@ private fun RefinedAccountCard(
     onOpenAccountSection: (AccountSection) -> Unit,
 ) {
     val shape = RoundedCornerShape(22.dp)
+    // 品牌渐变卡：渐变两端只走 COUI 槽位（cardBackground → container4），光晕是
+    // primary 的低透明度，没有写死 hex；COUI Card 没有渐变背景槽位，所以这里
+    // 保留自定义 Box 而不用 Card，描边已去掉、只留卡片本身的圆角。
     Box(
         modifier = Modifier
             .fillMaxWidth()
+            .padding(horizontal = 16.dp)
             .clip(shape)
-            .background(Brush.linearGradient(listOf(AccountCardStart, AccountCardEnd)))
-            .border(1.dp, AccountCardBorder, shape),
+            .background(Brush.linearGradient(listOf(COUITheme.colorScheme.cardBackground, COUITheme.colorScheme.container4))),
     ) {
         Box(Modifier.matchParentSize(), contentAlignment = Alignment.TopEnd) {
             Box(
                 Modifier.offset(x = 28.dp, y = (-32).dp).size(136.dp)
-                    .background(Brush.radialGradient(listOf(AccountCardGlow, Color.Transparent))),
+                    .background(Brush.radialGradient(listOf(COUITheme.colorScheme.primary.copy(alpha = 0.10f), Color.Transparent))),
             )
             Image(
                 painter = painterResource(R.drawable.ic_logo),
@@ -217,15 +255,14 @@ private fun RefinedAccountCard(
                     modifier = Modifier
                         .size(48.dp)
                         .clip(CircleShape)
-                        .background(if (signedIn) SoftOrange else Cream)
-                        .border(if (signedIn) 1.5.dp else 1.dp, if (signedIn) AccentBorder else Line, CircleShape),
+                        .background(if (signedIn) COUITheme.colorScheme.containerRed else COUITheme.colorScheme.container4),
                     contentAlignment = Alignment.Center,
                 ) {
                     if (signedIn) {
                         val initial = accountName?.trim()?.firstOrNull()?.toString() ?: "果"
-                        Text(initial, color = AccentInk, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                        Text(initial, color = COUITheme.colorScheme.primaryText, style = COUITheme.textStyles.headlineS, fontWeight = FontWeight.Bold)
                     } else {
-                        Icon(AppIcons.Person, null, Modifier.size(24.dp), tint = Muted)
+                        Icon(AppIcons.Person, null, Modifier.size(24.dp), tint = COUITheme.colorScheme.labelSecondary)
                     }
                     AccountAvatarImage(accountAvatar)
                 }
@@ -233,8 +270,8 @@ private fun RefinedAccountCard(
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     Text(
                         text = accountName ?: "登录红果账号",
-                        color = Ink,
-                        fontSize = 17.sp,
+                        color = COUITheme.colorScheme.labelPrimary,
+                        style = COUITheme.textStyles.headlineXS,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -244,12 +281,12 @@ private fun RefinedAccountCard(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         if (signedIn) {
-                            Box(Modifier.size(7.dp).clip(CircleShape).background(StatusOk))
+                            Box(Modifier.size(7.dp).clip(CircleShape).background(COUITheme.colorScheme.success))
                         }
                         Text(
                             text = accountStatus,
-                            color = Muted,
-                            fontSize = 12.sp,
+                            color = COUITheme.colorScheme.labelSecondary,
+                            style = COUITheme.textStyles.bodyXS,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -258,12 +295,12 @@ private fun RefinedAccountCard(
 
                 Surface(
                     shape = CircleShape,
-                    color = if (signedIn) Cream else SoftOrange,
+                    color = if (signedIn) COUITheme.colorScheme.container4 else COUITheme.colorScheme.containerRed,
                 ) {
                     Text(
                         text = if (signedIn) "我的账号" else "去登录",
-                        color = if (signedIn) Ink else AccentInk,
-                        fontSize = 12.sp,
+                        color = if (signedIn) COUITheme.colorScheme.labelPrimary else COUITheme.colorScheme.primaryText,
+                        style = COUITheme.textStyles.bodyXS,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                     )
@@ -271,7 +308,8 @@ private fun RefinedAccountCard(
             }
 
             if (signedIn) {
-                HorizontalDivider(color = Line, modifier = Modifier.padding(horizontal = 16.dp))
+                // 品牌渐变卡内的分隔线不是设置行分隔线，用 1dp Box 保留原视觉。
+                Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(1.dp).background(COUITheme.colorScheme.divider))
                 AccountShortcut("我的预约", Modifier.fillMaxWidth().padding(horizontal = 4.dp).testTag("my_reservations")) {
                     onOpenAccountSection(AccountSection.RESERVATIONS)
                 }
@@ -288,8 +326,8 @@ private fun AccountShortcut(label: String, modifier: Modifier, onClick: () -> Un
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Text(label, modifier = Modifier.weight(1f), color = Ink, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-        Icon(AppIcons.ChevronRight, null, modifier = Modifier.size(16.dp), tint = Muted)
+        Text(label, modifier = Modifier.weight(1f), color = COUITheme.colorScheme.labelPrimary, style = COUITheme.textStyles.bodyM, fontWeight = FontWeight.Medium)
+        Icon(COUIIcons.ChevronForward, null, modifier = Modifier.size(16.dp), tint = COUITheme.colorScheme.labelSecondary)
     }
 }
 
@@ -298,7 +336,7 @@ internal fun AccountQuickStat(
     value: String,
     label: String,
     modifier: Modifier = Modifier,
-    valueColor: Color = Ink,
+    valueColor: Color = COUITheme.colorScheme.labelPrimary,
     onClick: () -> Unit,
 ) {
     Column(
@@ -309,8 +347,8 @@ internal fun AccountQuickStat(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
-        Text(value, color = valueColor, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-        Text(label, color = Muted, fontSize = 11.sp)
+        Text(value, color = valueColor, style = COUITheme.textStyles.bodyXL, fontWeight = FontWeight.Bold)
+        Text(label, color = COUITheme.colorScheme.labelSecondary, style = COUITheme.textStyles.bodyXS)
     }
 }
 
@@ -323,7 +361,7 @@ private fun MyBentoSection(
     onFavorites: () -> Unit,
     onHistory: () -> Unit,
 ) {
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
         val posterWidth = minOf((maxWidth - 10.dp) * 7f / 12f, 168.dp)
         val titleLines = if (posterWidth < 132.dp * LocalDensity.current.fontScale) 3 else 2
         Row(Modifier.fillMaxWidth().height(posterWidth / DramaPosterRatio), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -335,16 +373,16 @@ private fun MyBentoSection(
                 BentoStatTile(
                     label = "我的收藏",
                     count = favoriteCount,
-                    icon = AppIcons.Star,
-                    iconTint = AccentInk,
+                    icon = COUIIcons.Favorites,
+                    iconTint = COUITheme.colorScheme.primaryText,
                     modifier = Modifier.weight(1f).fillMaxWidth().testTag("my_favorites"),
                     onClick = onFavorites,
                 )
                 BentoStatTile(
                     label = "观看历史",
                     count = historyCount,
-                    icon = AppIcons.History,
-                    iconTint = StatusBlue,
+                    icon = COUIIcons.Recent,
+                    iconTint = COUITheme.colorScheme.tips,
                     modifier = Modifier.weight(1f).fillMaxWidth().testTag("my_history"),
                     onClick = onHistory,
                 )
@@ -366,18 +404,19 @@ private fun ContinueWatchingCard(latest: LibraryEntry?, titleLines: Int, modifie
         latest.positionMs > 0 -> "看到 ${libraryPositionLabel(latest.positionMs)}"
         else -> "查看剧集"
     }
+    // 海报卡：封面图之上的黑色渐变是图片压暗（scrim），文字用白色才能压在照片上，
+    // 与主题无关，所以这里的 Color.White / Color.Black 不是写死 UI 配色。
     Box(
         modifier.fillMaxHeight().clip(shape)
-            .background(CardSurface)
-            .border(1.dp, Line, shape)
+            .background(COUITheme.colorScheme.cardBackground)
             .testTag("my_continue_watching")
             .clickable(role = Role.Button, onClickLabel = if (latest == null) "前往首页" else "打开剧集详情", onClick = onClick),
     ) {
         if (latest != null) {
             Cover(latest.card.cover, latest.card.title, Modifier.matchParentSize().testTag("my_continue_poster"))
         } else {
-            Box(Modifier.matchParentSize().background(SoftOrange).padding(bottom = 48.dp), contentAlignment = Alignment.Center) {
-                Icon(AppIcons.PlayCircle, null, modifier = Modifier.size(36.dp), tint = AccentInk)
+            Box(Modifier.matchParentSize().background(COUITheme.colorScheme.containerRed).padding(bottom = 48.dp), contentAlignment = Alignment.Center) {
+                Icon(COUIIcons.Play, null, modifier = Modifier.size(36.dp), tint = COUITheme.colorScheme.primaryText)
             }
         }
         Column(
@@ -390,14 +429,14 @@ private fun ContinueWatchingCard(latest: LibraryEntry?, titleLines: Int, modifie
                 .padding(start = 11.dp, end = 11.dp, top = 32.dp, bottom = 10.dp),
             verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
-            PosterCaption("继续观看", 10.sp, 12.sp, Color(0xFFFFCEB6), FontWeight.SemiBold)
+            PosterCaption("继续追剧", 10.sp, 12.sp, Color.White, FontWeight.SemiBold)
             PosterCaption(
                 latest?.card?.title ?: "还没有观看记录", 13.sp, 20.sp, Color.White, FontWeight.Bold,
                 maxLines = titleLines, modifier = Modifier.weight(1f, fill = false),
             )
             PosterCaption(progress, 10.sp, 12.sp, Color.White.copy(alpha = .9f))
             if (latest != null) WatchProgress(latest, Modifier.padding(top = 3.dp),
-                track = Color.White.copy(alpha = .32f), fill = Color(0xFFFF896D))
+                track = Color.White.copy(alpha = .32f), fill = COUITheme.colorScheme.primary)
         }
     }
 }
@@ -409,7 +448,7 @@ private fun PosterCaption(
 ) {
     BasicText(
         text, modifier,
-        style = LocalTextStyle.current.copy(color = color, fontWeight = weight, lineHeight = 1.18.em, letterSpacing = 0.sp),
+        style = COUITheme.textStyles.bodyM.copy(color = color, fontWeight = weight, lineHeight = 1.18.em, letterSpacing = 0.sp),
         autoSize = TextAutoSize.StepBased(minSize, maxSize, 1.sp),
         maxLines = maxLines, overflow = TextOverflow.Ellipsis,
     )
@@ -425,13 +464,10 @@ private fun BentoStatTile(
     onClick: () -> Unit,
 ) {
     val shape = RoundedCornerShape(18.dp)
-    Surface(
-        modifier = modifier
-            .clip(shape)
-            .border(1.dp, Line, shape)
-            .clickable(role = Role.Button, onClick = onClick),
-        shape = shape,
-        color = CardSurface,
+    Card(
+        modifier = modifier,
+        cornerRadius = 18.dp,
+        onClick = onClick,
     ) {
         Column(
             modifier = Modifier
@@ -441,184 +477,96 @@ private fun BentoStatTile(
         ) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Icon(icon, null, Modifier.size(20.dp), tint = iconTint)
-                Icon(AppIcons.ChevronRight, null, Modifier.size(16.dp), tint = Muted)
+                Icon(COUIIcons.ChevronForward, null, Modifier.size(16.dp), tint = COUITheme.colorScheme.labelSecondary)
             }
             Spacer(Modifier.height(6.dp))
-            Text(label, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("$count 部", color = Muted, fontSize = 12.sp, maxLines = 1)
+            Text(label, color = COUITheme.colorScheme.labelPrimary, style = COUITheme.textStyles.bodyXL, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("$count 部", color = COUITheme.colorScheme.labelSecondary, style = COUITheme.textStyles.bodyXS, maxLines = 1)
         }
     }
 }
 
-/** Only two entries on 我的: 软件设置 and 关于软件. */
+/** Only two entries on 我的: 软件设置 and 关于软件. 分组卡片 + ArrowPreference，行间分隔线由 CardListGroup 画。 */
 @Composable
 private fun MyMainMenuCard(
-    themeLabel: String,
     updateState: UpdateUiState,
     onSettings: () -> Unit,
     onAbout: () -> Unit,
     onQuickUpdate: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val shape = RoundedCornerShape(22.dp)
     val update = updateState.update
-    Surface(
-        shape = shape,
-        color = CardSurface,
+    Card(
         modifier = modifier
             .fillMaxWidth()
-            .border(1.dp, Line, shape),
+            .padding(horizontal = 16.dp)
+            .padding(bottom = 16.dp),
     ) {
-        Column {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("my_settings")
-                    .clickable(onClick = onSettings)
-                    .padding(horizontal = 16.dp, vertical = 15.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Cream),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(AppIcons.Settings, null, Modifier.size(19.dp), tint = Ink)
-                }
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text("软件设置", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                    Text("外观 · 播放 · 账号 · 存储", color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                Text(themeLabel, color = Muted, fontSize = 12.sp, maxLines = 1)
-                Icon(AppIcons.ChevronRight, null, Modifier.size(18.dp), tint = Muted)
+        CardListGroup {
+            item {
+                ArrowPreference(
+                    title = "软件设置",
+                    summary = "外观 · 播放 · 账号 · 存储",
+                    modifier = Modifier.testTag("my_settings"),
+                    startAction = {
+                        Icon(COUIIcons.Settings, null, Modifier.size(24.dp), tint = COUITheme.colorScheme.primary)
+                    },
+                    onClick = onSettings,
+                )
             }
-
-            HorizontalDivider(
-                color = Line.copy(alpha = 0.55f),
-                modifier = Modifier.padding(start = 64.dp, end = 16.dp),
-            )
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("my_about")
-                    .clickable(onClick = onAbout)
-                    .padding(horizontal = 16.dp, vertical = 15.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Box(modifier = Modifier.size(36.dp), contentAlignment = Alignment.Center) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Cream),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(AppIcons.Info, null, Modifier.size(19.dp), tint = Ink)
-                    }
-                    if (update != null) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .offset(x = 2.dp, y = (-2).dp)
-                                .size(9.dp)
-                                .clip(CircleShape)
-                                .background(Orange)
-                                .border(1.5.dp, CardSurface, CircleShape),
-                        )
-                    }
-                }
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text("关于软件", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                    val pct = updateState.downloadProgress?.let { (it.coerceIn(0f, 1f) * 100).toInt() }
-                    Text(
-                        text = when {
-                            updateState.downloading -> if (pct != null) "后台下载更新中 $pct%" else "后台下载更新中…"
-                            updateState.downloadedFile != null && update != null -> "v${update.versionName} 已下载就绪 · 点此安装"
-                            update != null -> "发现新版本 v${update.versionName} · 版本与许可"
-                            else -> "红果独立版 v${BuildConfig.VERSION_NAME} · 检查更新"
-                        },
-                        color = Muted,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                if (updateState.downloading) {
-                    val pct = updateState.downloadProgress?.let { (it.coerceIn(0f, 1f) * 100).toInt() }
-                    Surface(
-                        shape = CircleShape,
-                        color = SoftOrange,
-                        modifier = Modifier
-                            .testTag("my_update_badge")
-                            .clickable(onClick = onQuickUpdate),
-                    ) {
-                        Text(
-                            text = if (pct != null) "下载 $pct%" else "下载中",
-                            color = AccentInk,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                        )
-                    }
-                } else if (updateState.downloadedFile != null && update != null) {
-                    Surface(
-                        shape = CircleShape,
-                        color = StatusOkSoft,
-                        modifier = Modifier
-                            .testTag("my_update_badge")
-                            .clickable(onClick = onQuickUpdate),
-                    ) {
-                        Text(
-                            text = "待安装",
-                            color = StatusOk,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                        )
-                    }
-                } else if (update != null) {
-                    Surface(
-                        shape = CircleShape,
-                        color = SoftOrange,
-                        modifier = Modifier
-                            .testTag("my_update_badge")
-                            .clickable(onClick = onQuickUpdate),
-                    ) {
-                        Text(
-                            text = "新版 ${update.versionName}",
-                            color = AccentInk,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                        )
-                    }
-                } else {
-                    Text("v${BuildConfig.VERSION_NAME}", color = Muted, fontSize = 12.sp, maxLines = 1)
-                }
-                Icon(AppIcons.ChevronRight, null, Modifier.size(18.dp), tint = Muted)
+            item {
+                ArrowPreference(
+                    title = "关于软件",
+                    // 版本号已在右侧 endActions 单独显示，这里不再重复 “红果独立版 vX”：
+                    // 文案缩到一行内，summary 不再折行、也不再挤压右侧值。
+                    summary = when {
+                        updateState.downloading -> "正在后台下载"
+                        updateState.downloadedFile != null && update != null -> "更新已就绪"
+                        update != null -> "发现新版本"
+                        else -> "检查更新 · 版本与许可"
+                    },
+                    modifier = Modifier.testTag("my_about"),
+                    startAction = {
+                        Icon(COUIIcons.Info, null, Modifier.size(24.dp), tint = COUITheme.colorScheme.primary)
+                    },
+                    endActions = {
+                        val badge = updateStatusBadge(updateState)
+                        if (badge != null) {
+                            Surface(
+                                shape = CircleShape,
+                                color = COUITheme.colorScheme.containerRed,
+                                modifier = Modifier
+                                    .testTag("my_update_badge")
+                                    .clickable(onClick = onQuickUpdate),
+                            ) {
+                                Text(
+                                    text = badge,
+                                    color = COUITheme.colorScheme.primaryText,
+                                    style = COUITheme.textStyles.bodyXS,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                )
+                            }
+                        } else {
+                            Text("v${BuildConfig.VERSION_NAME}", style = COUITheme.textStyles.bodyM, color = COUITheme.colorScheme.labelTertiary,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    },
+                    startBadge = update != null || updateState.downloading,
+                    onClick = onAbout,
+                )
             }
         }
     }
 }
 
-@Composable
-internal fun PageHeader(title: String, backLabel: String, backTag: String, onBack: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 4.dp, bottom = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        IconButton(onClick = onBack, modifier = Modifier.testTag(backTag)) {
-            Icon(AppIcons.ArrowBack, backLabel, tint = Ink)
-        }
-        Text(title, color = Ink, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-    }
+private fun updateStatusBadge(state: UpdateUiState): String? = when {
+    state.downloading -> state.downloadProgress?.let { "${(it.coerceIn(0f, 1f) * 100).toInt()}%" } ?: "下载中"
+    state.downloadedFile != null && state.update != null -> "待安装"
+    state.update != null -> "新版 ${state.update.versionName}"
+    else -> null
 }
 
 /** 软件设置: 4 grouped destinations (外观设置 / 播放设置 / 账号设置 / 存储设置), no footer caption. */
@@ -636,77 +584,61 @@ internal fun SystemSettingsScreen(
     var cacheBytes by remember { mutableStateOf<Long?>(null) }
     LaunchedEffect(Unit) { cacheBytes = CacheStorage.measure(context).totalBytes }
 
-    val navClearance = LocalNavClearance.current
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .testTag("settings_screen")
-            .verticalScroll(rememberScrollState())
-            .padding(start = 16.dp, end = 16.dp, bottom = 28.dp + navClearance),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+    CouiPage(
+        title = "软件设置",
+        onBack = onBack,
+        wide = isWideWindow(),
+        modifier = Modifier.testTag("settings_screen"),
     ) {
-        PageHeader("软件设置", "返回我的", "settings_back", onBack)
-        val shape = RoundedCornerShape(22.dp)
-        Surface(
-            shape = shape,
-            color = CardSurface,
-            modifier = Modifier
-                .fillMaxWidth()
-                .border(1.dp, Line, shape),
-        ) {
-            Column {
-                SettingsHubRow(
-                    title = "外观设置",
-                    subtitle = "主题样式、外观模式、底栏与电视模式",
-                    pill = state.themeStyle.label,
-                    icon = AppIcons.Palette,
-                    iconBg = SoftOrange,
-                    iconTint = AccentInk,
-                    tag = "settings_theme",
-                    onClick = onAppearance,
-                )
-                HorizontalDivider(
-                    color = Line.copy(alpha = 0.55f),
-                    modifier = Modifier.padding(start = 68.dp, end = 16.dp),
-                )
-                SettingsHubRow(
-                    title = "播放设置",
-                    subtitle = "连播、画中画、画质、倍速、弹幕与手势",
-                    pill = playbackSpeedLabel(state.playbackSpeed),
-                    icon = AppIcons.PlayCircle,
-                    iconBg = StatusBlueSoft,
-                    iconTint = StatusBlue,
-                    tag = "settings_playback",
-                    onClick = onPlayback,
-                )
-                HorizontalDivider(
-                    color = Line.copy(alpha = 0.55f),
-                    modifier = Modifier.padding(start = 68.dp, end = 16.dp),
-                )
-                SettingsHubRow(
-                    title = "账号设置",
-                    subtitle = "登录状态、观看进度同步与云端管理",
-                    pill = accountSettingsStatusPill(accountState),
-                    icon = AppIcons.ManageAccounts,
-                    iconBg = StatusWarnSoft,
-                    iconTint = StatusWarn,
-                    tag = "settings_account",
-                    onClick = onAccount,
-                )
-                HorizontalDivider(
-                    color = Line.copy(alpha = 0.55f),
-                    modifier = Modifier.padding(start = 68.dp, end = 16.dp),
-                )
-                SettingsHubRow(
-                    title = "存储设置",
-                    subtitle = "查看缓存占用与清理缓存",
-                    pill = cacheBytes?.let(CacheStorage::formatBytes) ?: "计算中…",
-                    icon = AppIcons.Storage,
-                    iconBg = StatusOkSoft,
-                    iconTint = StatusOk,
-                    tag = "settings_storage",
-                    onClick = onStorage,
-                )
+        item(key = "destinations") {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 16.dp),
+            ) {
+                CardListGroup {
+                    item {
+                        SettingsHubRow(
+                            title = "外观设置",
+                            subtitle = "外观、底栏与电视模式",
+                            pill = state.themeMode.orDefaultFor(state.themeStyle).label,
+                            icon = COUIIcons.Theme,
+                            tag = "settings_theme",
+                            onClick = onAppearance,
+                        )
+                    }
+                    item {
+                        SettingsHubRow(
+                            title = "播放设置",
+                            subtitle = "画质、倍速与手势",
+                            pill = playbackSpeedLabel(state.playbackSpeed),
+                            icon = COUIIcons.Play,
+                            tag = "settings_playback",
+                            onClick = onPlayback,
+                        )
+                    }
+                    item {
+                        SettingsHubRow(
+                            title = "账号设置",
+                            subtitle = "登录、同步与云端管理",
+                            pill = accountSettingsStatusPill(accountState),
+                            icon = COUIIcons.Contacts,
+                            tag = "settings_account",
+                            onClick = onAccount,
+                        )
+                    }
+                    item {
+                        SettingsHubRow(
+                            title = "存储设置",
+                            subtitle = "查看缓存占用与清理缓存",
+                            pill = cacheBytes?.let(CacheStorage::formatBytes) ?: "计算中…",
+                            icon = COUIIcons.Folder,
+                            tag = "settings_storage",
+                            onClick = onStorage,
+                        )
+                    }
+                }
             }
         }
     }
@@ -718,507 +650,206 @@ private fun SettingsHubRow(
     subtitle: String,
     pill: String,
     icon: ImageVector,
-    iconBg: Color,
-    iconTint: Color,
     tag: String,
     onClick: () -> Unit,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag(tag)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Box(
-            modifier = Modifier
-                .size(40.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(iconBg),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(icon, null, Modifier.size(20.dp), tint = iconTint)
-        }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(title, color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-            Text(subtitle, color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        Surface(shape = CircleShape, color = Cream) {
+    ArrowPreference(
+        title = title,
+        summary = subtitle,
+        modifier = Modifier.testTag(tag),
+        startAction = {
+            // 行首图标不加边距、不套彩色底块：24dp 图标 + primary 着色，行距由库定。
+            Icon(icon, null, Modifier.size(24.dp), tint = COUITheme.colorScheme.primary)
+        },
+        endActions = {
             Text(
-                text = pill,
-                color = Ink,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Medium,
+                pill,
+                style = COUITheme.textStyles.bodyM,
+                color = COUITheme.colorScheme.labelTertiary,
                 maxLines = 1,
-                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                overflow = TextOverflow.Ellipsis,
             )
+        },
+        onClick = onClick,
+    )
+}
+
+@Composable
+internal fun ThemeStyleScreen(state: HongguoUiState, model: HongguoViewModel, onBack: () -> Unit) {
+    CouiPage(title = "外观设置", onBack = onBack, wide = isWideWindow(), modifier = Modifier.testTag("theme_screen")) {
+        item(key = "appearance") {
+            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+                CardListGroup {
+                    item {
+                        OverlayDropdownPreference(
+                            items = ThemeMode.entries.map { it.label },
+                            selectedIndex = state.themeMode.orDefaultFor(state.themeStyle).ordinal,
+                            title = "外观模式",
+                            modifier = Modifier.testTag("theme_mode"),
+                            onSelectedIndexChange = { model.setThemeMode(ThemeMode.entries[it]) },
+                        )
+                    }
+                    item {
+                        OverlayDropdownPreference(
+                            items = NavBarStyle.entries.map { it.label },
+                            selectedIndex = state.navBarStyle.ordinal,
+                            title = "底栏样式",
+                            modifier = Modifier.testTag("settings_navbar"),
+                            onSelectedIndexChange = { model.setNavBarStyle(NavBarStyle.entries[it]) },
+                        )
+                    }
+                    item { DisplayModeSetting() }
+                    item {
+                        OverlayDropdownPreference(
+                            items = AppThemeStyle.entries.map { it.label },
+                            selectedIndex = state.themeStyle.ordinal,
+                            title = "页面布局",
+                            modifier = Modifier.testTag("settings_theme_style"),
+                            onSelectedIndexChange = { model.setThemeStyle(AppThemeStyle.entries[it]) },
+                        )
+                    }
+                }
+            }
         }
-        Icon(AppIcons.ChevronRight, null, Modifier.size(18.dp), tint = Muted)
     }
 }
 
-/** 外观设置: 主题样式 + 外观模式 + 底栏样式. Preserves theme_screen / theme_option_* / theme_mode_* / settings_navbar_* tags. */
 @Composable
-internal fun ThemeStyleScreen(state: HongguoUiState, model: HongguoViewModel, onBack: () -> Unit) {
-    val cardShape = RoundedCornerShape(22.dp)
-    val navClearance = LocalNavClearance.current
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .testTag("theme_screen")
-            .verticalScroll(rememberScrollState())
-            .padding(start = 16.dp, end = 16.dp, bottom = 28.dp + navClearance),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        PageHeader("外观设置", "返回软件设置", "theme_back", onBack)
-        Surface(
-            shape = cardShape,
-            color = CardSurface,
-            modifier = Modifier
-                .fillMaxWidth()
-                .border(1.dp, Line, cardShape),
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text("主题样式", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                    Text(state.themeStyle.label, color = AccentInk, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .selectableGroup(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    AppThemeStyle.entries.forEach { style ->
-                        ThemeOption(
-                            style = style,
-                            selected = state.themeStyle == style,
-                            modifier = Modifier.weight(1f),
-                            previewDark = LocalHongguoPalette.current.isDark,
-                        ) {
-                            model.setThemeStyle(style)
-                        }
-                    }
-                }
-                Text(
-                    text = state.themeStyle.summary,
-                    color = Muted,
-                    fontSize = 12.sp,
-                    lineHeight = 19.sp,
-                )
+private fun DisplayModeSetting() {
+    val context = LocalContext.current
+    var mode by remember(context) { mutableStateOf(TvMode.read(context)) }
+    OverlayDropdownPreference(
+        items = DisplayMode.entries.map { it.label },
+        selectedIndex = mode.ordinal,
+        title = "界面模式",
+        modifier = Modifier.testTag("settings_display_mode"),
+        summary = "自动识别电视与机顶盒",
+        onSelectedIndexChange = { index ->
+            val option = DisplayMode.entries[index]
+            if (option != mode) {
+                mode = option
+                val activity = context.findActivity()
+                if (activity != null) TvMode.applySelectionFromPhone(activity, option)
+                else TvMode.write(context, option)
             }
-        }
-        Surface(
-            shape = cardShape,
-            color = CardSurface,
-            modifier = Modifier
-                .fillMaxWidth()
-                .border(1.dp, Line, cardShape),
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text("外观模式", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                val current = state.themeMode.orDefaultFor(state.themeStyle)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(Cream)
-                        .padding(4.dp)
-                        .selectableGroup(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    ThemeMode.entries.forEach { mode ->
-                        val selected = current == mode
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 40.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (selected) CardSurface else Color.Transparent)
-                                .selectable(selected = selected, role = Role.RadioButton) { model.setThemeMode(mode) }
-                                .testTag("theme_mode_${mode.key}"),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = mode.label,
-                                color = if (selected) AccentInk else Muted,
-                                fontSize = 13.sp,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                            )
-                        }
-                    }
-                }
-                Text(
-                    text = "三套主题均有浅色与深色；沉浸暗场的刷剧画面始终保持深色。",
-                    color = Muted,
-                    fontSize = 12.sp,
-                    lineHeight = 19.sp,
-                )
-            }
-        }
-        Surface(
-            shape = cardShape,
-            color = CardSurface,
-            modifier = Modifier
-                .fillMaxWidth()
-                .border(1.dp, Line, cardShape),
-        ) {
-            NavBarStyleSetting(state.navBarStyle, model::setNavBarStyle)
-        }
-        Surface(
-            shape = cardShape,
-            color = CardSurface,
-            modifier = Modifier
-                .fillMaxWidth()
-                .border(1.dp, Line, cardShape),
-        ) {
-            DisplayModeSetting()
-        }
-    }
+        },
+    )
 }
 
 @Composable
 internal fun PlaybackSettingsScreen(state: HongguoUiState, model: HongguoViewModel, onBack: () -> Unit) {
-    val cardShape = RoundedCornerShape(22.dp)
     val navClearance = LocalNavClearance.current
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .testTag("playback_screen")
-            .verticalScroll(rememberScrollState())
-            .padding(start = 16.dp, end = 16.dp, bottom = 28.dp + navClearance),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        PageHeader("播放设置", "返回软件设置", "playback_back", onBack)
-        Surface(
-            shape = cardShape,
-            color = CardSurface,
+    CouiPageScaffold(
+        title = "播放设置",
+        onBack = onBack,
+        wide = isWideWindow(),
+        modifier = Modifier.testTag("playback_screen"),
+    ) { scope ->
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .border(1.dp, Line, cardShape),
+                .fillMaxSize()
+                .padding(scope.contentPadding)
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = 28.dp + navClearance),
         ) {
-            Column {
-                SettingSwitch(
-                    title = "自动连播下一集",
-                    subtitle = "本集结束后自动切集，也可上下滑动切换",
-                    checked = state.autoPlayNext,
-                    tag = "settings_autoplay",
-                    onChange = model::setAutoPlayNext,
-                )
-                HorizontalDivider(
-                    color = Line.copy(alpha = 0.55f),
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                )
-                SettingSwitch(
-                    title = "下一集预加载",
-                    subtitle = "提前准备少量内容，关闭可节省流量",
-                    checked = state.preloadNext,
-                    tag = "settings_preload",
-                    onChange = model::setPreloadNext,
-                )
-                HorizontalDivider(
-                    color = Line.copy(alpha = 0.55f),
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                )
-                SettingSwitch(
-                    title = "返回桌面时自动进入画中画",
-                    subtitle = "播放时按主页键或用手势返回桌面，可在小窗中继续观看",
-                    checked = state.autoPictureInPicture,
-                    tag = "settings_auto_pip",
-                    onChange = model::setAutoPictureInPicture,
-                )
-            }
-        }
-        Surface(
-            shape = cardShape,
-            color = CardSurface,
-            modifier = Modifier
-                .fillMaxWidth()
-                .border(1.dp, Line, cardShape),
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Text("默认播放清晰度", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                        Text(
-                            text = "默认自动，本集无所选档位时自动匹配最接近画质",
-                            color = Muted,
-                            fontSize = 12.sp,
-                            lineHeight = 19.sp,
+            PreferenceCategory(title = "播放")
+            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+                CardListGroup {
+                    item {
+                        SettingSwitch(
+                            title = "自动连播下一集",
+                            subtitle = "本集结束后自动切集",
+                            checked = state.autoPlayNext,
+                            tag = "settings_autoplay",
+                            onChange = model::setAutoPlayNext,
                         )
                     }
-                    Text(
-                        text = playbackQualityLabel(state.playbackQuality),
-                        color = AccentInk,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .selectableGroup(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    PlaybackQualities.forEach { quality ->
-                        val selected = state.playbackQuality == quality
-                        val label = playbackQualityLabel(quality)
-                        val tagId = quality.ifEmpty { "auto" }
-                        val chipShape = RoundedCornerShape(12.dp)
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 40.dp)
-                                .clip(chipShape)
-                                .background(if (selected) SoftOrange else Canvas)
-                                .border(
-                                    width = 1.dp,
-                                    color = if (selected) Orange else Color.Transparent,
-                                    shape = chipShape,
-                                )
-                                .selectable(selected = selected, role = Role.RadioButton) {
-                                    model.setDefaultPlaybackQuality(quality)
-                                }
-                                .testTag("settings_quality_$tagId"),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = label,
-                                color = if (selected) AccentInk else Ink,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-        Surface(
-            shape = cardShape,
-            color = CardSurface,
-            modifier = Modifier
-                .fillMaxWidth()
-                .border(1.dp, Line, cardShape),
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text("默认播放倍速", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        text = playbackSpeedLabel(state.playbackSpeed),
-                        color = AccentInk,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PlaybackSpeeds.chunked(4).forEach { row ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .selectableGroup(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            row.forEach { speed ->
-                                val selected = state.playbackSpeed == speed
-                                val label = playbackSpeedLabel(speed)
-                                val chipShape = RoundedCornerShape(12.dp)
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .heightIn(min = 40.dp)
-                                        .clip(chipShape)
-                                        .background(if (selected) SoftOrange else Canvas)
-                                        .border(
-                                            width = 1.dp,
-                                            color = if (selected) Orange else Color.Transparent,
-                                            shape = chipShape,
-                                        )
-                                        .selectable(selected = selected, role = Role.RadioButton) {
-                                            model.setPlaybackSpeed(speed)
-                                        }
-                                        .testTag("settings_speed_$label"),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        text = label,
-                                        color = if (selected) AccentInk else Ink,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        Surface(
-            shape = cardShape,
-            color = CardSurface,
-            modifier = Modifier
-                .fillMaxWidth()
-                .border(1.dp, Line, cardShape),
-        ) {
-            SettingSwitch(
-                title = "默认开启官方弹幕",
-                subtitle = "播放页仍可随时微调显示区域、字号与透明度",
-                checked = state.danmaku.enabled,
-                tag = "settings_danmaku",
-                onChange = model::setDanmakuEnabled,
-            )
-        }
-        Surface(
-            shape = cardShape,
-            color = CardSurface,
-            modifier = Modifier
-                .fillMaxWidth()
-                .border(1.dp, Line, cardShape)
-                .testTag("settings_gestures_card"),
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("横屏手势设置", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        text = "仅横屏全屏播放时生效，竖屏仍保持上下滑切集",
-                        color = Muted,
-                        fontSize = 12.sp,
-                        lineHeight = 19.sp,
-                    )
-                }
-                PlaybackGestureOptionGroup(
-                    title = "左侧上下滑动",
-                    currentLabel = state.playerGestures.leftVertical.label,
-                    options = LandscapeVerticalGesture.entries,
-                    selected = state.playerGestures.leftVertical,
-                    labelOf = { it.label },
-                    tagOf = { "settings_gesture_left_${it.key}" },
-                    onSelect = model::setLandscapeLeftGesture,
-                )
-                HorizontalDivider(color = Line.copy(alpha = 0.55f))
-                PlaybackGestureOptionGroup(
-                    title = "右侧上下滑动",
-                    currentLabel = state.playerGestures.rightVertical.label,
-                    options = LandscapeVerticalGesture.entries,
-                    selected = state.playerGestures.rightVertical,
-                    labelOf = { it.label },
-                    tagOf = { "settings_gesture_right_${it.key}" },
-                    onSelect = model::setLandscapeRightGesture,
-                )
-                HorizontalDivider(color = Line.copy(alpha = 0.55f))
-                PlaybackGestureOptionGroup(
-                    title = "横向左右滑动",
-                    currentLabel = state.playerGestures.horizontal.label,
-                    options = LandscapeHorizontalGesture.entries,
-                    selected = state.playerGestures.horizontal,
-                    labelOf = { it.label },
-                    tagOf = { "settings_gesture_horizontal_${it.key}" },
-                    onSelect = model::setLandscapeHorizontalGesture,
-                )
-                Text(
-                    text = "长按画面可临时加速，松手恢复。",
-                    color = Muted,
-                    fontSize = 12.sp,
-                    lineHeight = 19.sp,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun <T> PlaybackGestureOptionGroup(
-    title: String,
-    currentLabel: String,
-    options: List<T>,
-    selected: T,
-    labelOf: (T) -> String,
-    tagOf: (T) -> String,
-    onSelect: (T) -> Unit,
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(title, color = Ink, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-            Text(currentLabel, color = AccentInk, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-        }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .selectableGroup(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            options.forEach { option ->
-                val isSelected = option == selected
-                val chipShape = RoundedCornerShape(12.dp)
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 38.dp)
-                        .clip(chipShape)
-                        .background(if (isSelected) SoftOrange else Canvas)
-                        .border(
-                            width = 1.dp,
-                            color = if (isSelected) Orange else Color.Transparent,
-                            shape = chipShape,
+                    item {
+                        SettingSwitch(
+                            title = "下一集预加载",
+                            subtitle = "关闭可节省流量",
+                            checked = state.preloadNext,
+                            tag = "settings_preload",
+                            onChange = model::setPreloadNext,
                         )
-                        .selectable(selected = isSelected, role = Role.RadioButton) {
-                            onSelect(option)
-                        }
-                        .testTag(tagOf(option)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = labelOf(option),
-                        color = if (isSelected) AccentInk else Ink,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                    )
+                    }
+                    item {
+                        SettingSwitch(
+                            title = "自动进入画中画",
+                            subtitle = "返回桌面时继续播放",
+                            checked = state.autoPictureInPicture,
+                            tag = "settings_auto_pip",
+                            onChange = model::setAutoPictureInPicture,
+                        )
+                    }
+                    item {
+                        OverlayDropdownPreference(
+                            items = PlaybackQualities.map(::playbackQualityLabel),
+                            selectedIndex = PlaybackQualities.indexOf(state.playbackQuality).coerceAtLeast(0),
+                            title = "默认播放清晰度",
+                            modifier = Modifier.testTag("settings_quality"),
+                            summary = "所选档位不可用时自动匹配",
+                            onSelectedIndexChange = { model.setDefaultPlaybackQuality(PlaybackQualities[it]) },
+                        )
+                    }
+                    item {
+                        OverlayDropdownPreference(
+                            items = PlaybackSpeeds.map(::playbackSpeedLabel),
+                            selectedIndex = PlaybackSpeeds.indexOf(state.playbackSpeed).coerceAtLeast(0),
+                            title = "默认播放倍速",
+                            modifier = Modifier.testTag("settings_speed"),
+                            onSelectedIndexChange = { model.setPlaybackSpeed(PlaybackSpeeds[it]) },
+                        )
+                    }
+                }
+            }
+            PreferenceCategory(title = "弹幕")
+            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+                CardListGroup {
+                    item {
+                        SettingSwitch(
+                            title = "默认开启官方弹幕",
+                            subtitle = "显示样式可在播放页调整",
+                            checked = state.danmaku.enabled,
+                            tag = "settings_danmaku",
+                            onChange = model::setDanmakuEnabled,
+                        )
+                    }
+                }
+            }
+            PreferenceCategory(title = "横屏手势")
+            Card(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)
+                    .testTag("settings_gestures_card"),
+            ) {
+                CardListGroup {
+                    item {
+                        OverlayDropdownPreference(
+                            items = LandscapeVerticalGesture.entries.map { it.label },
+                            selectedIndex = state.playerGestures.leftVertical.ordinal,
+                            title = "左侧上下滑动",
+                            modifier = Modifier.testTag("settings_gesture_left"),
+                            onSelectedIndexChange = { model.setLandscapeLeftGesture(LandscapeVerticalGesture.entries[it]) },
+                        )
+                    }
+                    item {
+                        OverlayDropdownPreference(
+                            items = LandscapeVerticalGesture.entries.map { it.label },
+                            selectedIndex = state.playerGestures.rightVertical.ordinal,
+                            title = "右侧上下滑动",
+                            modifier = Modifier.testTag("settings_gesture_right"),
+                            onSelectedIndexChange = { model.setLandscapeRightGesture(LandscapeVerticalGesture.entries[it]) },
+                        )
+                    }
+                    item {
+                        OverlayDropdownPreference(
+                            items = LandscapeHorizontalGesture.entries.map { it.label },
+                            selectedIndex = state.playerGestures.horizontal.ordinal,
+                            title = "左右滑动",
+                            modifier = Modifier.testTag("settings_gesture_horizontal"),
+                            onSelectedIndexChange = { model.setLandscapeHorizontalGesture(LandscapeHorizontalGesture.entries[it]) },
+                        )
+                    }
                 }
             }
         }
@@ -1282,23 +913,27 @@ internal fun StorageSettingsScreen(
         }
     }
 
-    val cardShape = RoundedCornerShape(22.dp)
     val navClearance = LocalNavClearance.current
+    CouiPageScaffold(
+        title = "存储设置",
+        onBack = onBack,
+        wide = isWideWindow(),
+        modifier = Modifier.testTag("storage_screen"),
+    ) { scope ->
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .testTag("storage_screen")
+            .padding(scope.contentPadding)
             .verticalScroll(rememberScrollState())
-            .padding(start = 16.dp, end = 16.dp, bottom = 28.dp + navClearance),
+            .padding(bottom = 28.dp + navClearance),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        PageHeader("存储设置", "返回软件设置", "storage_back", onBack)
-        Surface(
-            shape = cardShape,
-            color = CardSurface,
+        PreferenceCategory(title = "缓存占用")
+        Card(
             modifier = Modifier
                 .fillMaxWidth()
-                .border(1.dp, Line, cardShape),
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 16.dp),
         ) {
             Column(
                 modifier = Modifier
@@ -1312,19 +947,19 @@ internal fun StorageSettingsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("当前缓存占用", color = Muted, fontSize = 12.sp)
+                        Text("当前缓存占用", color = COUITheme.colorScheme.labelSecondary, style = COUITheme.textStyles.bodyXS)
                         Text(
                             text = if (loading) "计算中…" else CacheStorage.formatBytes(snapshot.totalBytes),
-                            color = Ink,
-                            fontSize = 28.sp,
+                            color = COUITheme.colorScheme.labelPrimary,
+                            style = COUITheme.textStyles.headlineL,
                             fontWeight = FontWeight.ExtraBold,
                         )
                     }
-                    Surface(shape = CircleShape, color = Cream) {
+                    Surface(shape = CircleShape, color = COUITheme.colorScheme.container4) {
                         Text(
                             text = if (snapshot.totalBytes > 0L) "均可安全清理" else "空间整洁",
-                            color = Muted,
-                            fontSize = 11.sp,
+                            color = COUITheme.colorScheme.labelSecondary,
+                            style = COUITheme.textStyles.bodyXS,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                         )
                     }
@@ -1337,7 +972,7 @@ internal fun StorageSettingsScreen(
                         .fillMaxWidth()
                         .height(8.dp)
                         .clip(CircleShape)
-                        .background(Cream),
+                        .background(COUITheme.colorScheme.container4),
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     if (snapshot.mediaBytes > 0L) {
@@ -1345,7 +980,7 @@ internal fun StorageSettingsScreen(
                             Modifier
                                 .weight((snapshot.mediaBytes / total).coerceAtLeast(0.03f))
                                 .fillMaxHeight()
-                                .background(Orange),
+                                .background(COUITheme.colorScheme.primary),
                         )
                     }
                     if (snapshot.imageBytes > 0L) {
@@ -1353,7 +988,7 @@ internal fun StorageSettingsScreen(
                             Modifier
                                 .weight((snapshot.imageBytes / total).coerceAtLeast(0.03f))
                                 .fillMaxHeight()
-                                .background(StatusBlue),
+                                .background(COUITheme.colorScheme.tips),
                         )
                     }
                     if (snapshot.updatesBytes > 0L) {
@@ -1361,7 +996,7 @@ internal fun StorageSettingsScreen(
                             Modifier
                                 .weight((snapshot.updatesBytes / total).coerceAtLeast(0.03f))
                                 .fillMaxHeight()
-                                .background(StatusOk),
+                                .background(COUITheme.colorScheme.success),
                         )
                     }
                 }
@@ -1371,56 +1006,52 @@ internal fun StorageSettingsScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    CacheLegendDot("视频", CacheStorage.formatBytes(snapshot.mediaBytes), Orange)
-                    CacheLegendDot("图片", CacheStorage.formatBytes(snapshot.imageBytes), StatusBlue)
-                    CacheLegendDot("安装包", CacheStorage.formatBytes(snapshot.updatesBytes), StatusOk)
+                    CacheLegendDot("视频", CacheStorage.formatBytes(snapshot.mediaBytes), COUITheme.colorScheme.primary)
+                    CacheLegendDot("图片", CacheStorage.formatBytes(snapshot.imageBytes), COUITheme.colorScheme.tips)
+                    CacheLegendDot("安装包", CacheStorage.formatBytes(snapshot.updatesBytes), COUITheme.colorScheme.success)
                 }
 
                 val canClearAll = !loading && !clearing && snapshot.totalBytes > 0L
-                Surface(
-                    shape = CircleShape,
-                    color = if (canClearAll) Orange else Cream,
+                Button(
+                    onClick = ::clearAll,
+                    enabled = canClearAll,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 44.dp)
-                        .clip(CircleShape)
-                        .testTag("storage_clear_all")
-                        .clickable(enabled = canClearAll, onClick = ::clearAll),
+                        .testTag("storage_clear_all"),
+                    minHeight = 44.dp,
+                    colors = ButtonDefaults.buttonColorsPrimary(color = COUITheme.colorScheme.primary, contentColor = COUITheme.colorScheme.onPrimary),
+                    insideMargin = PaddingValues(horizontal = 16.dp, vertical = 11.dp),
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 11.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-                    ) {
-                        if (clearing) {
-                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = Muted)
-                        } else {
-                            Icon(
-                                AppIcons.Delete,
-                                null,
-                                Modifier.size(17.dp),
-                                tint = if (canClearAll) OnOrange else Muted,
-                            )
-                        }
-                        Text(
-                            text = when {
-                                clearing -> "正在清理缓存…"
-                                canClearAll -> "一键清理全部缓存（${CacheStorage.formatBytes(snapshot.totalBytes)}）"
-                                else -> "缓存已清空"
-                            },
-                            color = if (canClearAll) OnOrange else Muted,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
+                    if (clearing) {
+                        CircularProgressIndicator(
+                            Modifier.size(16.dp), strokeWidth = 2.dp,
+                            colors = ProgressIndicatorDefaults.loadingViewColors(foregroundColor = COUITheme.colorScheme.labelSecondary),
+                        )
+                    } else {
+                        Icon(
+                            COUIIcons.Delete,
+                            null,
+                            Modifier.size(17.dp),
+                            tint = if (canClearAll) COUITheme.colorScheme.onPrimary else COUITheme.colorScheme.labelSecondary,
                         )
                     }
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = when {
+                            clearing -> "正在清理缓存…"
+                            canClearAll -> "一键清理全部缓存（${CacheStorage.formatBytes(snapshot.totalBytes)}）"
+                            else -> "缓存已清空"
+                        },
+                        color = if (canClearAll) COUITheme.colorScheme.onPrimary else COUITheme.colorScheme.labelSecondary,
+                        style = COUITheme.textStyles.bodyM,
+                        fontWeight = FontWeight.SemiBold,
+                    )
                 }
 
                 feedback?.let { message ->
                     Surface(
                         shape = RoundedCornerShape(14.dp),
-                        color = StatusOkSoft,
+                        color = COUITheme.colorScheme.success.copy(alpha = 0.12f),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Row(
@@ -1428,64 +1059,62 @@ internal fun StorageSettingsScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Icon(AppIcons.VerifiedUser, null, Modifier.size(16.dp), tint = StatusOk)
-                            Text(message, color = StatusOk, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                            Icon(COUIIcons.Ok, null, Modifier.size(16.dp), tint = COUITheme.colorScheme.success)
+                            Text(message, color = COUITheme.colorScheme.success, style = COUITheme.textStyles.bodyXS, fontWeight = FontWeight.Medium)
                         }
                     }
                 }
             }
         }
-        Surface(
-            shape = cardShape,
-            color = CardSurface,
+        PreferenceCategory(title = "分项清理")
+        Card(
             modifier = Modifier
                 .fillMaxWidth()
-                .border(1.dp, Line, cardShape),
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 16.dp),
         ) {
-            Column {
-                CacheItemRow(
-                    title = "视频播放缓存",
-                    subtitle = "剧集分段缓冲与预加载文件",
-                    bytes = snapshot.mediaBytes,
-                    dotColor = Orange,
-                    enabled = !loading && !clearing && snapshot.mediaBytes > 0L,
-                    tag = "storage_clear_media",
-                    onClear = { clearSingle(CacheCategory.MEDIA, "视频播放缓存") },
-                )
-                HorizontalDivider(
-                    color = Line.copy(alpha = 0.55f),
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                )
-                CacheItemRow(
-                    title = "封面图片缓存",
-                    subtitle = "首页、榜单与收藏剧集封面",
-                    bytes = snapshot.imageBytes,
-                    dotColor = StatusBlue,
-                    enabled = !loading && !clearing && snapshot.imageBytes > 0L,
-                    tag = "storage_clear_image",
-                    onClear = { clearSingle(CacheCategory.IMAGE, "封面图片缓存") },
-                )
-                HorizontalDivider(
-                    color = Line.copy(alpha = 0.55f),
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                )
-                CacheItemRow(
-                    title = "更新安装包",
-                    subtitle = if (updateState.downloading) "正在下载更新包，暂不可清理" else "已下载待安装或残留的 APK",
-                    bytes = snapshot.updatesBytes,
-                    dotColor = StatusOk,
-                    enabled = !loading && !clearing && !updateState.downloading && snapshot.updatesBytes > 0L,
-                    tag = "storage_clear_updates",
-                    onClear = { clearSingle(CacheCategory.UPDATES, "更新安装包") },
-                )
+            CardListGroup {
+                item {
+                    CacheItemRow(
+                        title = "视频播放缓存",
+                        subtitle = "剧集分段缓冲与预加载文件",
+                        bytes = snapshot.mediaBytes,
+                        dotColor = COUITheme.colorScheme.primary,
+                        enabled = !loading && !clearing && snapshot.mediaBytes > 0L,
+                        tag = "storage_clear_media",
+                        onClear = { clearSingle(CacheCategory.MEDIA, "视频播放缓存") },
+                    )
+                }
+                item {
+                    CacheItemRow(
+                        title = "封面图片缓存",
+                        subtitle = "首页、榜单与收藏剧集封面",
+                        bytes = snapshot.imageBytes,
+                        dotColor = COUITheme.colorScheme.tips,
+                        enabled = !loading && !clearing && snapshot.imageBytes > 0L,
+                        tag = "storage_clear_image",
+                        onClear = { clearSingle(CacheCategory.IMAGE, "封面图片缓存") },
+                    )
+                }
+                item {
+                    CacheItemRow(
+                        title = "更新安装包",
+                        subtitle = if (updateState.downloading) "正在下载更新包，暂不可清理" else "已下载待安装或残留的 APK",
+                        bytes = snapshot.updatesBytes,
+                        dotColor = COUITheme.colorScheme.success,
+                        enabled = !loading && !clearing && !updateState.downloading && snapshot.updatesBytes > 0L,
+                        tag = "storage_clear_updates",
+                        onClear = { clearSingle(CacheCategory.UPDATES, "更新安装包") },
+                    )
+                }
             }
         }
-        Surface(
-            shape = RoundedCornerShape(18.dp),
-            color = CardSurface,
+        Card(
             modifier = Modifier
                 .fillMaxWidth()
-                .border(1.dp, Line, RoundedCornerShape(18.dp)),
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 16.dp),
+            cornerRadius = 18.dp,
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
@@ -1493,19 +1122,19 @@ internal fun StorageSettingsScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Icon(
-                    AppIcons.VerifiedUser,
+                    COUIIcons.Ok,
                     null,
                     Modifier.padding(top = 1.dp).size(16.dp),
-                    tint = StatusOk,
+                    tint = COUITheme.colorScheme.success,
                 )
                 Text(
                     text = "清理缓存仅删除临时播放与图片文件，不会移除登录状态、收藏与观看记录。",
-                    color = Muted,
-                    fontSize = 12.sp,
-                    lineHeight = 19.sp,
+                    color = COUITheme.colorScheme.labelSecondary,
+                    style = COUITheme.textStyles.bodyXS,
                 )
             }
         }
+    }
     }
 }
 
@@ -1513,7 +1142,7 @@ internal fun StorageSettingsScreen(
 private fun CacheLegendDot(label: String, size: String, color: Color) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
         Box(Modifier.size(7.dp).clip(CircleShape).background(color))
-        Text("$label $size", color = Muted, fontSize = 11.sp)
+        Text("$label $size", color = COUITheme.colorScheme.labelSecondary, style = COUITheme.textStyles.bodyXS)
     }
 }
 
@@ -1527,41 +1156,33 @@ private fun CacheItemRow(
     tag: String,
     onClear: () -> Unit,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Box(Modifier.size(8.dp).clip(CircleShape).background(dotColor))
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+    BasicComponent(
+        title = title,
+        summary = subtitle,
+        startAction = {
+            Box(Modifier.size(8.dp).clip(CircleShape).background(dotColor))
+        },
+        endActions = {
+            Text(CacheStorage.formatBytes(bytes), color = COUITheme.colorScheme.labelSecondary, style = COUITheme.textStyles.bodyXS)
+            Spacer(Modifier.width(8.dp))
+            Button(
+                onClick = onClear,
+                enabled = enabled,
+                modifier = Modifier.testTag(tag),
+                minWidth = 0.dp,
+                minHeight = 28.dp,
+                cornerRadius = 14.dp,
+                colors = ButtonDefaults.buttonColors(color = COUITheme.colorScheme.container4, contentColor = COUITheme.colorScheme.labelPrimary),
+                insideMargin = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
             ) {
-                Text(title, color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                Text(CacheStorage.formatBytes(bytes), color = Muted, fontSize = 12.sp)
+                Text(
+                    text = if (bytes > 0L) "清理" else "已清",
+                    style = COUITheme.textStyles.bodyXS,
+                    fontWeight = FontWeight.SemiBold,
+                )
             }
-            Text(subtitle, color = Muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        Surface(
-            shape = CircleShape,
-            color = if (enabled) Cream else Color.Transparent,
-            modifier = Modifier
-                .clip(CircleShape)
-                .testTag(tag)
-                .clickable(enabled = enabled, onClick = onClear),
-        ) {
-            Text(
-                text = if (bytes > 0L) "清理" else "已清",
-                color = if (enabled) Ink else Muted.copy(alpha = 0.65f),
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-            )
-        }
-    }
+        },
+    )
 }
 
 /** 关于软件: 品牌版本卡 + 检查更新 / 启动查新 / 更新线路 + 开源许可. */
@@ -1572,25 +1193,28 @@ internal fun AboutSoftwareScreen(
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
-    val cardShape = RoundedCornerShape(22.dp)
     val navClearance = LocalNavClearance.current
     val update = updateState.update
 
+    CouiPageScaffold(
+        title = "关于软件",
+        onBack = onBack,
+        wide = isWideWindow(),
+        modifier = Modifier.testTag("about_screen"),
+    ) { scope ->
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .testTag("about_screen")
+            .padding(scope.contentPadding)
             .verticalScroll(rememberScrollState())
-            .padding(start = 16.dp, end = 16.dp, bottom = 28.dp + navClearance),
+            .padding(bottom = 28.dp + navClearance),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        PageHeader("关于软件", "返回我的", "about_back", onBack)
-        Surface(
-            shape = cardShape,
-            color = CardSurface,
+        Card(
             modifier = Modifier
                 .fillMaxWidth()
-                .border(1.dp, Line, cardShape),
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 16.dp),
         ) {
             Row(
                 modifier = Modifier
@@ -1603,434 +1227,122 @@ internal fun AboutSoftwareScreen(
                     modifier = Modifier
                         .size(54.dp)
                         .clip(RoundedCornerShape(16.dp))
-                        .background(Canvas)
-                        .border(1.dp, Line, RoundedCornerShape(16.dp)),
+                        .background(COUITheme.colorScheme.container4),
                     contentAlignment = Alignment.Center,
                 ) {
                     Image(painterResource(R.drawable.ic_logo), contentDescription = null, modifier = Modifier.size(34.dp))
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("红果独立版", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Text("红果独立版", color = COUITheme.colorScheme.labelPrimary, style = COUITheme.textStyles.headlineS, fontWeight = FontWeight.Bold)
                     Text(
                         text = "Android ${BuildConfig.VERSION_NAME}（Build ${BuildConfig.VERSION_CODE}）",
-                        color = Muted,
-                        fontSize = 12.sp,
+                        color = COUITheme.colorScheme.labelSecondary,
+                        style = COUITheme.textStyles.bodyXS,
                     )
                 }
             }
         }
-        Surface(
-            shape = cardShape,
-            color = CardSurface,
+        PreferenceCategory(title = "更新")
+        Card(
             modifier = Modifier
                 .fillMaxWidth()
-                .border(1.dp, Line, cardShape),
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 16.dp),
         ) {
-            Column {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("update_check")
-                        .clickable(onClick = updateModel::checkForUpdates)
-                        .padding(horizontal = 16.dp, vertical = 15.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(SoftOrange),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(AppIcons.SystemUpdate, null, Modifier.size(19.dp), tint = AccentInk)
-                    }
-                    val pct = updateState.downloadProgress?.let { (it.coerceIn(0f, 1f) * 100).toInt() }
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text("检查更新", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                        Text(
-                            text = when {
-                                updateState.downloading -> if (pct != null) "正在后台下载更新 $pct%，完成后自动安装" else "正在后台下载更新，完成后自动安装"
-                                updateState.downloadedFile != null && update != null -> "v${update.versionName} 已校验就绪，点此安装"
-                                updateState.checking -> "正在检查新版本…"
-                                update != null -> "发现新版 v${update.versionName}，点此下载"
-                                else -> "当前已是最新版本"
-                            },
-                            color = Muted,
-                            fontSize = 12.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    if (updateState.checking) {
-                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = AccentInk)
-                    } else if (updateState.downloading) {
-                        Surface(shape = CircleShape, color = SoftOrange) {
-                            Text(
-                                text = if (pct != null) "$pct%" else "下载中",
-                                color = AccentInk,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                            )
-                        }
-                    } else if (updateState.downloadedFile != null && update != null) {
-                        Surface(shape = CircleShape, color = StatusOk) {
-                            Text(
-                                text = "安装",
-                                color = Color.White,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                            )
-                        }
-                    } else if (update != null) {
-                        Surface(shape = CircleShape, color = Orange) {
-                            Text(
-                                text = "NEW",
-                                color = OnOrange,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                            )
-                        }
-                    }
-                    Icon(AppIcons.ChevronRight, null, Modifier.size(18.dp), tint = Muted)
+            CardListGroup {
+                item {
+                    ArrowPreference(
+                        title = "检查更新",
+                        summary = when {
+                            updateState.downloading -> "正在后台下载，完成后自动安装"
+                            updateState.downloadedFile != null && update != null -> "更新已校验，可安装"
+                            updateState.checking -> "正在检查新版本…"
+                            update != null -> "发现新版 v${update.versionName}"
+                            else -> "检查是否有新版本"
+                        },
+                        modifier = Modifier.testTag("update_check"),
+                        startAction = {
+                            Icon(COUIIcons.Update, null, Modifier.size(24.dp), tint = COUITheme.colorScheme.primary)
+                        },
+                        endActions = {
+                            val badge = updateStatusBadge(updateState)
+                            if (updateState.checking) {
+                                CircularProgressIndicator(
+                                    Modifier.size(18.dp), strokeWidth = 2.dp,
+                                    colors = ProgressIndicatorDefaults.loadingViewColors(foregroundColor = COUITheme.colorScheme.primaryText),
+                                )
+                            } else if (badge != null) {
+                                Surface(shape = CircleShape, color = COUITheme.colorScheme.containerRed) {
+                                    Text(
+                                        text = badge,
+                                        color = COUITheme.colorScheme.primaryText,
+                                        style = COUITheme.textStyles.caption,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                    )
+                                }
+                            }
+                        },
+                        onClick = updateModel::checkForUpdates,
+                    )
                 }
-
-                HorizontalDivider(
-                    color = Line.copy(alpha = 0.55f),
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                )
-
-                SettingSwitch(
-                    title = "启动时检查更新",
-                    subtitle = "后台静默检查，下载与安装仍需确认",
-                    checked = updateState.automaticChecksEnabled,
-                    tag = "settings_auto_update",
-                    onChange = updateModel::setAutomaticChecksEnabled,
-                )
-
-                HorizontalDivider(
-                    color = Line.copy(alpha = 0.55f),
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                )
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("about_update_source")
-                        .clickable(enabled = !updateState.downloading) {
-                            val entries = UpdateSource.entries
-                            val next = entries[(entries.indexOf(updateState.source) + 1) % entries.size]
-                            updateModel.selectSource(next)
-                        }
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text("更新线路", color = Ink, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Text(updateState.source.label, color = AccentInk, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                        Icon(AppIcons.ChevronRight, null, Modifier.size(16.dp), tint = Muted)
-                    }
+                item {
+                    SettingSwitch(
+                        title = "启动时检查更新",
+                        subtitle = "发现新版本时提醒",
+                        checked = updateState.automaticChecksEnabled,
+                        tag = "settings_auto_update",
+                        onChange = updateModel::setAutomaticChecksEnabled,
+                    )
+                }
+                item {
+                    OverlayDropdownPreference(
+                        items = UpdateSource.entries.map { it.label },
+                        selectedIndex = updateState.source.ordinal,
+                        title = "更新线路",
+                        modifier = Modifier.testTag("about_update_source"),
+                        enabled = !updateState.downloading,
+                        onSelectedIndexChange = { updateModel.selectSource(UpdateSource.entries[it]) },
+                    )
                 }
             }
         }
-        Surface(
-            shape = cardShape,
-            color = CardSurface,
+        PreferenceCategory(title = "开源")
+        Card(
             modifier = Modifier
                 .fillMaxWidth()
-                .border(1.dp, Line, cardShape),
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 16.dp),
         ) {
-            Column {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
+            CardListGroup {
+                item {
+                    BasicComponent(
+                        title = "开源项目与发布页",
+                        endActions = {
+                            Text(BuildConfig.UPDATE_REPOSITORY, color = COUITheme.colorScheme.labelSecondary, style = COUITheme.textStyles.bodyXS)
+                        },
+                        onClick = {
                             runCatching {
                                 context.startActivity(
                                     Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/${BuildConfig.UPDATE_REPOSITORY}")),
                                 )
                             }
-                        }
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text("开源项目与发布页", color = Ink, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                    Text(BuildConfig.UPDATE_REPOSITORY, color = Muted, fontSize = 12.sp)
+                        },
+                    )
                 }
-                HorizontalDivider(
-                    color = Line.copy(alpha = 0.55f),
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text("开源许可", color = Ink, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                    Text("GPL-3.0-only", color = Muted, fontSize = 12.sp)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-internal fun ThemeOption(
-    style: AppThemeStyle,
-    selected: Boolean,
-    modifier: Modifier,
-    previewDark: Boolean? = null,
-    onSelect: () -> Unit,
-) {
-    val ring = if (selected) Orange else Color.Transparent
-    Column(
-        modifier
-            .clip(RoundedCornerShape(16.dp))
-            .selectable(selected = selected, role = Role.RadioButton, onClick = onSelect)
-            .semantics { contentDescription = "${style.label}主题" }
-            .testTag("theme_option_${style.key}")
-            .border(2.dp, ring, RoundedCornerShape(16.dp))
-            .background(Canvas)
-            .padding(6.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        ThemePreview(style, previewDark)
-        Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
-        ) {
-            if (selected) Box(Modifier.size(18.dp).clip(CircleShape).background(Orange), Alignment.Center) {
-                Icon(AppIcons.Check, null, Modifier.size(13.dp), tint = OnOrange)
-            } else Box(Modifier.size(18.dp).padding(1.dp).border(2.dp, Muted, CircleShape))
-            Text(
-                text = style.label,
-                color = Ink,
-                fontSize = 13.sp,
-                lineHeight = 17.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 2,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.weight(1f, fill = false),
-            )
-        }
-    }
-}
-
-private val PreviewTones = listOf(
-    Color(0xFF7B3B2C), Color(0xFF8A4F62), Color(0xFF5B4636), Color(0xFF3E4A61),
-    Color(0xFF2F5D50), Color(0xFF7A5C2E), Color(0xFF4B3F6B),
-)
-
-/** A miniature of each theme's home screen, always drawn in that theme's own colors. */
-@Composable
-private fun ThemePreview(style: AppThemeStyle, dark: Boolean?) {
-    val p = if (dark == null) style.palette() else style.palette(dark)
-    Box(
-        Modifier
-            .widthIn(max = 116.dp)
-            .fillMaxWidth()
-            .aspectRatio(9f / 16f)
-            .clip(RoundedCornerShape(10.dp))
-            .background(p.canvas)
-            .border(1.dp, p.line, RoundedCornerShape(10.dp)),
-    ) {
-        when (style) {
-            AppThemeStyle.IMMERSIVE -> {
-                Box(Modifier.fillMaxSize().background(PreviewTones[0]))
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .background(Brush.verticalGradient(0.4f to Color.Transparent, 1f to Color.Black.copy(alpha = .85f))),
-                )
-                Column(Modifier.align(Alignment.CenterEnd).padding(end = 5.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    repeat(3) { Box(Modifier.size(8.dp).clip(CircleShape).background(Color.White.copy(alpha = .85f))) }
-                }
-                Column(
-                    Modifier.align(Alignment.BottomStart).padding(start = 6.dp, bottom = 18.dp),
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
-                ) {
-                    Box(Modifier.width(44.dp).height(5.dp).clip(CircleShape).background(Color.White))
-                    Box(Modifier.width(30.dp).height(3.dp).clip(CircleShape).background(Color.White.copy(alpha = .6f)))
-                }
-                Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(12.dp).background(p.canvas))
-            }
-            AppThemeStyle.WARM -> Column(Modifier.fillMaxSize().padding(5.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Box(Modifier.fillMaxWidth().height(7.dp).clip(CircleShape).background(p.cream))
-                Box(Modifier.fillMaxWidth().height(26.dp).clip(RoundedCornerShape(4.dp)).background(PreviewTones[5]))
-                repeat(2) { row ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                        repeat(3) { col ->
-                            Box(
-                                Modifier
-                                    .weight(1f)
-                                    .aspectRatio(.75f)
-                                    .clip(RoundedCornerShape(2.dp))
-                                    .background(PreviewTones[(row * 3 + col) % PreviewTones.size]),
-                            )
-                        }
-                    }
-                }
-                Spacer(Modifier.weight(1f))
-                PreviewNav(p)
-            }
-            AppThemeStyle.CARDS -> Column(Modifier.fillMaxSize().padding(5.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Box(Modifier.fillMaxWidth().height(7.dp).clip(CircleShape).background(p.card))
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(p.card)
-                        .padding(3.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    Box(Modifier.fillMaxWidth(.7f).height(3.dp).background(p.accent))
-                    Box(Modifier.fillMaxWidth(.85f).height(3.dp).background(p.line))
-                    Box(Modifier.fillMaxWidth(.6f).height(3.dp).background(p.line))
-                }
-                Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Box(Modifier.fillMaxWidth().weight(1.4f).clip(RoundedCornerShape(3.dp)).background(PreviewTones[5]))
-                        Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(3.dp)).background(PreviewTones[2]))
-                    }
-                    Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(3.dp)).background(PreviewTones[1]))
-                        Box(Modifier.fillMaxWidth().weight(1.4f).clip(RoundedCornerShape(3.dp)).background(PreviewTones[6]))
-                    }
-                }
-                PreviewNav(p)
-            }
-        }
-    }
-}
-
-@Composable
-private fun PreviewNav(p: HongguoPalette) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .height(9.dp)
-            .clip(RoundedCornerShape(2.dp))
-            .background(p.card),
-        horizontalArrangement = Arrangement.SpaceEvenly,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        repeat(4) { i ->
-            Box(
-                Modifier
-                    .size(width = 6.dp, height = 3.dp)
-                    .clip(CircleShape)
-                    .background(if (i == 0) p.accent else p.line),
-            )
-        }
-    }
-}
-
-@Composable
-private fun DisplayModeSetting() {
-    val context = LocalContext.current
-    var mode by remember { mutableStateOf(TvMode.read(context)) }
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Text("界面模式", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(Cream)
-                .padding(4.dp)
-                .selectableGroup(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            DisplayMode.entries.forEach { option ->
-                val selected = mode == option
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 40.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(if (selected) CardSurface else Color.Transparent)
-                        .selectable(selected = selected, role = Role.RadioButton) {
-                            mode = option
-                            val activity = context.findActivity()
-                            if (activity != null) TvMode.applySelectionFromPhone(activity, option)
-                            else TvMode.write(context, option)
-                        }
-                        .testTag("settings_display_mode_${option.key}"),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = option.label,
-                        color = if (selected) AccentInk else Muted,
-                        fontSize = 13.sp,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                item {
+                    BasicComponent(
+                        title = "开源许可",
+                        endActions = {
+                            Text("GPL-3.0-only", color = COUITheme.colorScheme.labelSecondary, style = COUITheme.textStyles.bodyXS)
+                        },
                     )
                 }
             }
         }
-        Text(
-            text = "自动识别电视与机顶盒；选择「电视」可立即切换至遥控器大屏界面，在电视版「我的」中可随时切回。",
-            color = Muted,
-            fontSize = 12.sp,
-            lineHeight = 19.sp,
-        )
     }
-}
-
-/** 底栏样式: two-way choice, applied immediately so the bar below changes while the user watches. */
-@Composable
-private fun NavBarStyleSetting(selected: NavBarStyle, onSelect: (NavBarStyle) -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("底栏样式", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-            Text("液态玻璃：页面在半透明胶囊下滚动，Android 12 及以上有模糊与折射效果", color = Muted, fontSize = 12.sp, lineHeight = 19.sp)
-        }
-        val pill = rememberTabIndicator()
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(Cream)
-                .padding(3.dp)
-                .slidingPill(pill, selected, CardSurface, corner = 10.dp)
-                .selectableGroup(),
-        ) {
-            NavBarStyle.entries.forEach { style ->
-                val isSelected = style == selected
-                Box(
-                    Modifier
-                        .weight(1f)
-                        .tabAnchor(pill, style)
-                        .heightIn(min = 40.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .selectable(selected = isSelected, role = Role.RadioButton) { onSelect(style) }
-                        .testTag("settings_navbar_${style.key}"),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = style.label,
-                        color = if (isSelected) Ink else Muted,
-                        fontSize = 14.sp,
-                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                    )
-                }
-            }
-        }
     }
 }
 
@@ -2043,34 +1355,14 @@ internal fun SettingSwitch(
     enabled: Boolean = true,
     onChange: (Boolean) -> Unit,
 ) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            Text(
-                text = title,
-                color = if (enabled) Ink else Ink.copy(alpha = 0.55f),
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Text(subtitle, color = Muted, fontSize = 12.sp, lineHeight = 19.sp)
-        }
-        Switch(
-            checked = checked,
-            onCheckedChange = onChange,
-            enabled = enabled,
-            modifier = Modifier.testTag(tag),
-            colors = SwitchDefaults.colors(
-                uncheckedThumbColor = Muted,
-                uncheckedBorderColor = Muted,
-                uncheckedTrackColor = Cream,
-            ),
-        )
-    }
+    SwitchPreference(
+        checked = checked,
+        onCheckedChange = onChange,
+        title = title,
+        summary = subtitle,
+        modifier = Modifier.testTag(tag),
+        enabled = enabled,
+    )
 }
 
 /** Account avatar over its placeholder; the placeholder stays while loading, without an avatar, or when the image fails. */

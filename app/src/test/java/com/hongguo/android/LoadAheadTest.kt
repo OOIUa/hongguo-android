@@ -1,6 +1,5 @@
 package com.hongguo.android
 
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -12,13 +11,6 @@ class LoadAheadTest {
         assertTrue(shouldLoadAhead(ready, LoadAheadItems))
         assertTrue(shouldLoadAhead(ready, 0))
         assertFalse(shouldLoadAhead(ready, LoadAheadItems + 1))
-    }
-
-    @Test fun preloadsOnlyTheCoversBelowTheVisiblePosition() {
-        val items = (0 until 20).map { DramaCard("$it", "剧", if (it == 12) "" else "c$it", 1, "") }
-        assertEquals((10 until 19).map { "c$it" }.filter { it != "c12" }, upcomingCovers(items, 10))
-        assertTrue(upcomingCovers(items, 0).isEmpty())
-        assertEquals("c0", upcomingCovers(items, 500).first())
     }
 
     @Test fun doesNotRequestWhileBusyFinishedEmptyOrFailed() {
