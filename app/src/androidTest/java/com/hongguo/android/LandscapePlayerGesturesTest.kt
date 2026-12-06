@@ -242,13 +242,13 @@ class PlaybackGestureSettingsPersistenceTest {
                     PlaybackSettingsScreen(state, model, onBack = {})
                 }
             }
-            compose.onNodeWithTag("settings_gesture_left_switch_episode").performScrollTo().performClick()
+            compose.onNodeWithTag("settings_gesture_left_volume").performScrollTo().performClick()
             compose.onNodeWithTag("settings_gesture_right_brightness").performScrollTo().performClick()
             compose.onNodeWithTag("settings_gesture_horizontal_none").performScrollTo().performClick()
             compose.runOnIdle {
                 assertEquals(
                     PlayerGestureSettings(
-                        leftVertical = LandscapeVerticalGesture.SWITCH_EPISODE,
+                        leftVertical = LandscapeVerticalGesture.VOLUME,
                         rightVertical = LandscapeVerticalGesture.BRIGHTNESS,
                         horizontal = LandscapeHorizontalGesture.NONE,
                     ),
@@ -261,7 +261,7 @@ class PlaybackGestureSettingsPersistenceTest {
             try {
                 compose.runOnIdle {
                     val fresh = ViewModelProvider(store, ViewModelProvider.AndroidViewModelFactory(app))[HongguoViewModel::class.java]
-                    assertEquals(LandscapeVerticalGesture.SWITCH_EPISODE, fresh.state.value.playerGestures.leftVertical)
+                    assertEquals(LandscapeVerticalGesture.VOLUME, fresh.state.value.playerGestures.leftVertical)
                     assertEquals(LandscapeVerticalGesture.BRIGHTNESS, fresh.state.value.playerGestures.rightVertical)
                     assertEquals(LandscapeHorizontalGesture.NONE, fresh.state.value.playerGestures.horizontal)
                 }

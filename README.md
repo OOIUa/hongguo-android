@@ -16,15 +16,15 @@
 
 ## 下载与安装
 
-当前发布版本为 **v0.9.0**（versionCode 54），支持 Android **8.0 / API 26** 及以上（手机、平板与 Android TV / 电视盒子通用单包）。
+当前发布版本为 **v0.9.1**（versionCode 55），支持 Android **8.0 / API 26** 及以上（手机、平板与 Android TV / 电视盒子通用单包）。
 
 | 下载方式 | 链接 |
 | --- | --- |
-| GitHub 直连 | [下载 v0.9.0 APK](https://github.com/OOIUa/hongguo-android/releases/download/v0.9.0/hongguo-android-0.9.0.apk) |
-| 加速线路 1 | [通过 gh-proxy.com 下载](https://gh-proxy.com/https://github.com/OOIUa/hongguo-android/releases/download/v0.9.0/hongguo-android-0.9.0.apk) |
-| 加速线路 2 | [通过 ghfast.top 下载](https://ghfast.top/https://github.com/OOIUa/hongguo-android/releases/download/v0.9.0/hongguo-android-0.9.0.apk) |
-| 加速线路 3 | [通过 gh.monlor.com 下载](https://gh.monlor.com/https://github.com/OOIUa/hongguo-android/releases/download/v0.9.0/hongguo-android-0.9.0.apk) |
-| 发布说明与源码 | [全部版本](https://github.com/OOIUa/hongguo-android/releases) · [v0.9.0 完整源码](https://github.com/OOIUa/hongguo-android/releases/download/v0.9.0/hongguo-android-0.9.0-source.zip) · [SHA-256 校验文件](https://github.com/OOIUa/hongguo-android/releases/download/v0.9.0/SHA256SUMS-0.9.0.txt) |
+| GitHub 直连 | [下载 v0.9.1 APK](https://github.com/OOIUa/hongguo-android/releases/download/v0.9.1/hongguo-android-0.9.1.apk) |
+| 加速线路 1 | [通过 gh-proxy.com 下载](https://gh-proxy.com/https://github.com/OOIUa/hongguo-android/releases/download/v0.9.1/hongguo-android-0.9.1.apk) |
+| 加速线路 2 | [通过 ghfast.top 下载](https://ghfast.top/https://github.com/OOIUa/hongguo-android/releases/download/v0.9.1/hongguo-android-0.9.1.apk) |
+| 加速线路 3 | [通过 gh.monlor.com 下载](https://gh.monlor.com/https://github.com/OOIUa/hongguo-android/releases/download/v0.9.1/hongguo-android-0.9.1.apk) |
+| 发布说明与源码 | [全部版本](https://github.com/OOIUa/hongguo-android/releases) · [v0.9.1 完整源码](https://github.com/OOIUa/hongguo-android/releases/download/v0.9.1/hongguo-android-0.9.1-source.zip) · [SHA-256 校验文件](https://github.com/OOIUa/hongguo-android/releases/download/v0.9.1/SHA256SUMS-0.9.1.txt) |
 
 下载后打开 APK，按 Android 系统提示完成安装。GitHub 连接不畅时可尝试加速线路，公共代理的可用性取决于网络与服务状态。
 
@@ -75,11 +75,13 @@ iOS 客户端独立托管在 [OOIUa/hongguo-ios](https://github.com/OOIUa/honggu
 | --- | --- |
 | 首页与续看 | 本机最新观看记录一键续播；推荐（猜你喜欢，登录后按本人账号推荐）、热度、最新短剧和漫剧榜单，支持继续翻页；沉浸暗场上下滑动自动试看第 1 集 |
 | 发现与搜索 | 浏览短剧、漫剧、AI 剧，按上游提供的条件筛选；从首页或发现进入独立搜索页 |
+| 上新日历 | 查看真人短剧今日上新、漫剧和 AI 剧近 7 天上新，以及三个剧种近 14 天的新作；「即将上线」提供官网预约榜和我的预约 |
 | 演员榜 | 在「榜单 → 演员榜」切换剧星榜和星光榜，分别查看演员人气和星光值。点演员可搜索其作品 |
-| 竖屏播放 | 上划下一集、下划上一集，也可打开选集面板跳转；竖屏保留状态栏，横屏为全屏 |
+| 竖屏播放 | 上划下一集、下划上一集，也可打开选集面板跳转；可在播放设置中开启「竖屏默认隐藏状态栏」 |
 | 横屏全屏 | 轻点画面，顶栏显示剧名、集数、时间和电量，点击剧名从左侧展开详情；收藏、小窗、选集在顶栏右侧，选集从右侧半屏滑出；底部为时间、进度条与播放按钮，进度条上方不放其他内容，避免误触 |
 | 播放控制 | 轻点显示或隐藏控件，双击任意位置暂停 / 继续；竖屏左右滑动预览目标时间，松手跳转，横屏可在手势设置中开启或关闭此操作；也可拖动进度条，支持缓冲进度显示和播放失败重试 |
-| 横屏手势 | 默认左侧上下滑动调亮度，右侧调音量。在「我的 → 软件设置 → 播放设置 → 横屏手势设置」中，可将任一侧设为「切换剧集」（上滑下一集，下滑上一集），也可分别关闭两侧手势或横滑调进度 |
+| 横屏手势 | 默认在画面任一侧上滑切下一集、下滑切上一集。在「我的 → 软件设置 → 播放设置 → 横屏手势设置」中，可分别自定义两侧手势或关闭横滑调进度 |
+| 亮度与音量 | 横屏播放时，点击左侧亮度或右侧音量按钮，拖动滑条调节 |
 | 弹幕 | 支持官方表情与文字混排 |
 | 长按临时加速 | 播放中长按画面临时切换到 2 倍速，同时隐藏界面文字和按钮；长按生效后移动手指不会调节进度，松手、取消或离开页面后恢复原速度和界面 |
 | 清屏播放 | 播放中双指外拉只显示视频画面；轻点屏幕、双指内捏或返回键恢复 |

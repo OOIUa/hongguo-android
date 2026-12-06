@@ -20,18 +20,28 @@ enum class RankBoard(val label: String, val route: String) {
 data class RankEntry(val series: Series, val rank: Int, val heat: String, val episodeCount: Int)
 data class RankPage(val entries: List<RankEntry>, val page: Int, val totalPages: Int)
 
+internal data class UpcomingRankEntry(
+    val series: Series,
+    val rank: Int,
+    val expectedPublishText: String,
+    val subscribeText: String,
+)
+
+internal data class UpcomingRankPage(val entries: List<UpcomingRankEntry>, val page: Int, val totalPages: Int)
+
+private const val UPCOMING_ROUTE = "subscribe-drama"
+
 /** Public website data. Anonymous: no account cookie is ever sent here and redirects are not followed. */
 class WebsiteCatalogClient internal constructor(http: OkHttpClient, private val base: HttpUrl) {
     constructor(http: OkHttpClient) : this(http, WebLogin.BASE.toHttpUrl())
     private val transport = ProtocolTransport(http)
     private val webId = UUID.randomUUID().toString()
 
-    fun rank(board: RankBoard, page: Int): RankPage {
-        require(page in 1..100) { "榜单页码无效" }
-        // The site answers ?page=1 with a redirect to the bare address, and redirects are not followed here.
-        val url = base.resolve("/rank/${board.route}")!!.newBuilder().apply { if (page > 1) addQueryParameter("page", page.toString()) }.build()
-        return transport.execute(request(url, "text/html,*/*")) { WebsiteCatalog.parseRank(cloudResponse(it), board, page) }
-    }
+    fun rank(board: RankBoard, page: Int): RankPage =
+        transport.execute(rankRequest(board.route, page)) { WebsiteCatalog.parseRank(cloudResponse(it), board, page) }
+
+    internal fun upcomingRank(page: Int): UpcomingRankPage =
+        transport.execute(rankRequest(UPCOMING_ROUTE, page)) { WebsiteCatalog.parseUpcomingRank(cloudResponse(it), page) }
 
     fun suggestions(query: String): List<String> {
         val clean = query.trim()
@@ -43,6 +53,15 @@ class WebsiteCatalogClient internal constructor(http: OkHttpClient, private val 
 
     private fun request(url: HttpUrl, accept: String) = Request.Builder().url(url)
         .header("User-Agent", WebLogin.USER_AGENT).header("Accept", accept).build()
+
+    private fun rankRequest(route: String, page: Int): Request {
+        require(page in 1..100) { "榜单页码无效" }
+        // The site answers ?page=1 with a redirect to the bare address, and redirects are not followed here.
+        val url = base.resolve("/rank/$route")!!.newBuilder().apply {
+            if (page > 1) addQueryParameter("page", page.toString())
+        }.build()
+        return request(url, "text/html,*/*")
+    }
 }
 
 internal object WebsiteCatalog {
@@ -50,39 +69,8 @@ internal object WebsiteCatalog {
     private val ARGUMENTS = listOf(Regex("data-fn-args='([^']*)'"), Regex("data-fn-args=\"([^\"]*)\""))
 
     fun parseRank(html: String, board: RankBoard, page: Int): RankPage {
-        inlineRankContent(html, board)?.let { return rankPage(it, page) }
-        for (pattern in ARGUMENTS) for (match in pattern.findAll(html)) {
-            val args = try { JSONArray(decodeEntities(match.groupValues[1])) } catch (_: Exception) { continue }
-            if (args.optString(0) != board.loader || args.optString(1) != "content") continue
-            val payload = when (val raw = args.opt(2)) {
-                is JSONObject -> raw
-                is String -> try { JSONObject(raw) } catch (_: Exception) { continue }
-                else -> continue
-            }
-            return rankPage(payload, page)
-        }
-        throw AccountProtocolException("榜单格式已变化")
-    }
-
-    /** Since 2026-11-11 the site renders the whole loader result inline as `_ROUTER_DATA = {...}`
-     *  (loaderData["rank_<route>/page"].content); the streamed data-fn-args payload is gone. */
-    private fun inlineRankContent(html: String, board: RankBoard): JSONObject? {
-        var at = html.indexOf(ROUTER_DATA)
-        while (at >= 0) {
-            val root = try { JSONTokener(html.substring(at + ROUTER_DATA.length)).nextValue() as? JSONObject } catch (_: Exception) { null }
-            root?.optJSONObject("loaderData")?.optJSONObject(board.loader)?.optJSONObject("content")?.let { return it }
-            at = html.indexOf(ROUTER_DATA, at + ROUTER_DATA.length)
-        }
-        return null
-    }
-
-    private fun rankPage(payload: JSONObject, page: Int): RankPage {
-        if (!payload.optBoolean("isSuccess")) throw AccountProtocolException("榜单暂不可用")
-        val rows = payload.optJSONArray("rankList") ?: throw AccountProtocolException("榜单格式已变化")
-        val paging = payload.optJSONObject("pagination") ?: throw AccountProtocolException("榜单分页信息缺失")
-        val total = paging.optInt("totalPages", 0)
-        if (total < 1 || paging.optInt("pageNum", page) != page) throw AccountProtocolException("榜单分页信息异常")
-        val entries = rows.objects().mapNotNull { row ->
+        val (rows, total) = rankRows(rankContent(html, board.loader), page)
+        val entries = rows.mapNotNull { row ->
             val id = row.str("seriesId").ifEmpty { row.str("id") }
             val title = row.str("title")
             if (!id.matches(Regex("[0-9]{1,30}")) || title.isBlank()) return@mapNotNull null
@@ -90,7 +78,63 @@ internal object WebsiteCatalog {
             RankEntry(Series(id, title, cleanUrl(row.str("cover")), row.str("description"),
                 if (count > 0) "全 $count 集" else row.str("heatText")), row.optInt("rank").coerceAtLeast(0), row.str("heatText"), count)
         }.distinctBy { it.series.id }
-        return RankPage(entries, page, minOf(total, 100))
+        return RankPage(entries, page, total)
+    }
+
+    fun parseUpcomingRank(html: String, page: Int): UpcomingRankPage {
+        val (rows, total) = rankRows(rankContent(html, "rank_$UPCOMING_ROUTE/page"), page)
+        val entries = rows.mapNotNull { row ->
+            val id = row.str("seriesId").ifEmpty { row.str("id") }
+            val title = row.str("title")
+            if (!row.optBoolean("reservationOnly") || !validIdentifier(id) || title.isBlank()) return@mapNotNull null
+            val tags = row.optJSONArray("tags")?.let { source ->
+                (0 until source.length()).mapNotNull { (source.opt(it) as? String)?.trim()?.takeIf(String::isNotEmpty) }
+                    .take(3).joinToString(" · ")
+            }.orEmpty()
+            UpcomingRankEntry(
+                series = Series(id, title, cleanUrl(row.str("cover")), tags = tags),
+                rank = row.optInt("rank").coerceAtLeast(0),
+                expectedPublishText = row.str("expectedPublishText"),
+                subscribeText = row.str("subscribeText"),
+            )
+        }.distinctBy { it.series.id }
+        return UpcomingRankPage(entries, page, total)
+    }
+
+    private fun rankContent(html: String, loader: String): JSONObject {
+        inlineRankContent(html, loader)?.let { return it }
+        for (pattern in ARGUMENTS) for (match in pattern.findAll(html)) {
+            val args = try { JSONArray(decodeEntities(match.groupValues[1])) } catch (_: Exception) { continue }
+            if (args.optString(0) != loader || args.optString(1) != "content") continue
+            val payload = when (val raw = args.opt(2)) {
+                is JSONObject -> raw
+                is String -> try { JSONObject(raw) } catch (_: Exception) { continue }
+                else -> continue
+            }
+            return payload
+        }
+        throw AccountProtocolException("榜单格式已变化")
+    }
+
+    /** Since 2026-11-11 the site renders the whole loader result inline as `_ROUTER_DATA = {...}`
+     *  (loaderData["rank_<route>/page"].content); the streamed data-fn-args payload is gone. */
+    private fun inlineRankContent(html: String, loader: String): JSONObject? {
+        var at = html.indexOf(ROUTER_DATA)
+        while (at >= 0) {
+            val root = try { JSONTokener(html.substring(at + ROUTER_DATA.length)).nextValue() as? JSONObject } catch (_: Exception) { null }
+            root?.optJSONObject("loaderData")?.optJSONObject(loader)?.optJSONObject("content")?.let { return it }
+            at = html.indexOf(ROUTER_DATA, at + ROUTER_DATA.length)
+        }
+        return null
+    }
+
+    private fun rankRows(payload: JSONObject, page: Int): Pair<List<JSONObject>, Int> {
+        if (!payload.optBoolean("isSuccess")) throw AccountProtocolException("榜单暂不可用")
+        val rows = payload.optJSONArray("rankList") ?: throw AccountProtocolException("榜单格式已变化")
+        val paging = payload.optJSONObject("pagination") ?: throw AccountProtocolException("榜单分页信息缺失")
+        val total = paging.optInt("totalPages", 0)
+        if (total < 1 || paging.optInt("pageNum", page) != page) throw AccountProtocolException("榜单分页信息异常")
+        return rows.objects() to minOf(total, 100)
     }
 
     fun parseSuggestions(root: JSONObject): List<String> =

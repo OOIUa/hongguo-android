@@ -1139,7 +1139,7 @@ internal fun PlaybackSettingsScreen(state: HongguoUiState, model: HongguoViewMod
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("横屏手势设置", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                     Text(
-                        text = "左右两侧可分别设置。选择「切换剧集」后，在该侧上滑播放下一集，下滑播放上一集。竖屏仍可上下滑动切集。",
+                        text = "左右两侧默认上滑播放下一集、下滑播放上一集，可分别设置。横屏播放时可点按两侧图标调节亮度和音量。",
                         color = Muted,
                         fontSize = 12.sp,
                         lineHeight = 19.sp,

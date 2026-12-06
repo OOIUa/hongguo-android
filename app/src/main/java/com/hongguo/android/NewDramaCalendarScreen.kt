@@ -24,6 +24,8 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -34,10 +36,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -52,9 +54,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hongguo.account.AccountSessionStatus
 import com.hongguo.account.AccountViewModel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
 @Composable
@@ -77,29 +81,32 @@ internal fun NewDramaCalendarScreen(
 ) {
     BackHandler(enabled = LocalPageActive.current, onBack = model::closeNewDramaCalendar)
     var tab by rememberSaveable { mutableStateOf(CalendarTab.TODAY) }
+    var latestGenre by rememberSaveable { mutableStateOf("short_play") }
     var recentGenre by rememberSaveable { mutableStateOf("short_play") }
-    var feed by remember { mutableStateOf(FeedState()) }
-    val account by accountModel.state.collectAsStateWithLifecycle()
-    val scope = rememberCoroutineScope()
-    val gridState = rememberLazyGridState()
+    val genre = if (tab == CalendarTab.RECENT_14) recentGenre else latestGenre
+    val latestLabel = if (latestGenre == "short_play") CalendarTab.TODAY.label else "近 7 天上新"
+    var feed by remember(tab, genre) { mutableStateOf(FeedState(loading = true)) }
+    var loadJob by remember(tab, genre) { mutableStateOf<Job?>(null) }
+    val scope = key(tab, genre) { rememberCoroutineScope() }
+    val gridState = key(tab, genre) { rememberLazyGridState() }
 
     fun loadFeed(append: Boolean) {
         if (tab == CalendarTab.UPCOMING) return
         if (append && (feed.loading || feed.loadingMore || !feed.hasMore)) return
         val offset = if (append) feed.nextOffset else 0
         val seen = if (append) feed.items.map { it.id } else emptyList()
+        loadJob?.cancel()
         feed = if (append) feed.copy(loadingMore = true, error = null)
         else FeedState(loading = true)
         val currentTab = tab
-        val currentGenre = recentGenre
-        scope.launch {
+        loadJob = scope.launch {
             try {
                 val page = when (currentTab) {
-                    CalendarTab.TODAY -> model.loadCalendarToday(offset, seen)
-                    CalendarTab.RECENT_14 -> model.loadCalendarRecent14(currentGenre, offset, seen)
+                    CalendarTab.TODAY -> model.loadCalendarLatest(genre, offset, seen)
+                    CalendarTab.RECENT_14 -> model.loadCalendarRecent14(genre, offset, seen)
                     CalendarTab.UPCOMING -> return@launch
                 }
-                if (tab != currentTab || recentGenre != currentGenre) return@launch
+                ensureActive()
                 val merged = if (append) (feed.items + page.items).distinctBy { it.id } else page.items.distinctBy { it.id }
                 feed = FeedState(
                     items = merged,
@@ -109,21 +116,17 @@ internal fun NewDramaCalendarScreen(
                     nextOffset = page.nextOffset,
                     loaded = true,
                 )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (error: Exception) {
-                if (tab != currentTab || recentGenre != currentGenre) return@launch
+                ensureActive()
                 feed = feed.copy(loading = false, loadingMore = false, error = readableFailure(error, "加载新剧"))
             }
         }
     }
 
-    LaunchedEffect(tab, recentGenre) {
-        if (tab == CalendarTab.UPCOMING) {
-            if (account.sessionStatus == AccountSessionStatus.LOGGED_IN && !account.busy) {
-                accountModel.refresh()
-            }
-        } else {
-            loadFeed(append = false)
-        }
+    LaunchedEffect(tab, genre) {
+        loadFeed(append = false)
     }
 
     Column(Modifier.fillMaxSize().testTag("new_drama_calendar_screen")) {
@@ -143,15 +146,7 @@ internal fun NewDramaCalendarScreen(
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.weight(1f),
             )
-            if (tab == CalendarTab.UPCOMING && account.sessionStatus == AccountSessionStatus.LOGGED_IN) {
-                TextButton(
-                    onClick = accountModel::refresh,
-                    enabled = !account.busy,
-                    modifier = Modifier.testTag("calendar_sync_reservations"),
-                ) {
-                    Text(if (account.busy) "同步中…" else "同步预约", color = AccentInk, fontSize = 13.sp)
-                }
-            } else if (tab != CalendarTab.UPCOMING) {
+            if (tab != CalendarTab.UPCOMING) {
                 IconButton(onClick = { loadFeed(append = false) }, enabled = !feed.loading) {
                     Icon(AppIcons.Refresh, "刷新新剧", tint = Ink)
                 }
@@ -176,7 +171,7 @@ internal fun NewDramaCalendarScreen(
                         .testTag("calendar_tab_${item.name.lowercase()}"),
                 ) {
                     Text(
-                        text = item.label,
+                        text = if (item == CalendarTab.TODAY) latestLabel else item.label,
                         color = if (selected) AccentInk else Muted,
                         fontSize = 13.sp,
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
@@ -186,21 +181,24 @@ internal fun NewDramaCalendarScreen(
             }
         }
 
-        if (tab == CalendarTab.RECENT_14) {
+        if (tab != CalendarTab.UPCOMING) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .selectableGroup()
                     .padding(horizontal = 16.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 listOf("short_play" to "短剧", "comic_series" to "漫剧", "ai_series" to "AI 剧").forEach { (key, label) ->
-                    val selected = recentGenre == key
+                    val selected = genre == key
                     Surface(
                         shape = RoundedCornerShape(10.dp),
                         color = if (selected) SoftOrange else Cream,
                         modifier = Modifier
                             .clip(RoundedCornerShape(10.dp))
-                            .clickable(role = Role.Button) { recentGenre = key }
+                            .selectable(selected = selected, role = Role.Tab) {
+                                if (tab == CalendarTab.TODAY) latestGenre = key else recentGenre = key
+                            }
                             .testTag("calendar_genre_$key"),
                     ) {
                         Text(
@@ -216,11 +214,9 @@ internal fun NewDramaCalendarScreen(
         }
 
         if (tab == CalendarTab.UPCOMING) {
-            UpcomingScheduleList(
-                account = account,
-                onOpenDrama = model::openDrama,
-                onOpenAccount = { model.selectTab(AppTab.ACCOUNT) },
-                onRefresh = accountModel::refresh,
+            UpcomingCalendarContent(
+                model = model,
+                accountModel = accountModel,
                 modifier = Modifier.weight(1f),
             )
         } else {
@@ -255,8 +251,12 @@ internal fun NewDramaCalendarScreen(
                 if (!feed.loading && feed.error == null && feed.items.isEmpty() && feed.loaded) {
                     item(span = { GridItemSpan(maxLineSpan) }) {
                         EmptyPrompt(
-                            title = if (tab == CalendarTab.TODAY) "今日暂未发现新上架短剧" else "近 14 天暂无新剧数据",
-                            subtitle = "可以切换其他分类或稍后下拉刷新查看。",
+                            title = when {
+                                tab == CalendarTab.RECENT_14 -> "近 14 天暂无新剧数据"
+                                genre == "short_play" -> "今日暂未发现新上架短剧"
+                                else -> "近 7 天暂无上新"
+                            },
+                            subtitle = "可以切换其他分类，或点击右上角刷新。",
                         )
                     }
                 }
@@ -303,7 +303,7 @@ internal fun NewDramaCalendarScreen(
 }
 
 @Composable
-private fun UpcomingScheduleList(
+internal fun UpcomingScheduleList(
     account: com.hongguo.account.AccountState,
     onOpenDrama: (DramaCard) -> Unit,
     onOpenAccount: () -> Unit,

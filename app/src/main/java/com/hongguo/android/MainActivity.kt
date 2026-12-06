@@ -23,9 +23,10 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutLinearInEasing
-import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -52,6 +53,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
@@ -200,7 +202,7 @@ class MainActivity : ComponentActivity() {
                         Column(Modifier.fillMaxSize()
                             .then(if (floatingNav && !glassOverVideo) Modifier.glassBackdropSource(backdrop).background(screenCanvas) else Modifier)
                             .padding(pagePadding).semantics { testTagsAsResourceId = true }) {
-                        AnimatedContent(targetState = screenKey, label = "page_transition", modifier = Modifier.fillMaxSize(),
+                        AnimatedContent(targetState = screenKey, label = "page_transition", modifier = Modifier.fillMaxSize().clipToBounds(),
                             transitionSpec = { pageTransition(initialState, targetState) }) { key ->
                         val pageActive = !playerShown && transition.targetState == EnterExitState.Visible
                         CompositionLocalProvider(LocalPageActive provides pageActive) {
@@ -428,8 +430,8 @@ private fun BrandHeader() {
 
 private val SmoothEase = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 
-/** Pages opened on top (detail, 搜索, 账号, 设置, 主题样式) push smoothly with gentle parallax; switching tabs cross-fades cleanly. */
-private fun AnimatedContentTransitionScope<String>.pageTransition(from: String, to: String): ContentTransform {
+/** Deeper pages slide above their parent. Both layers stay opaque while the pages move. */
+internal fun AnimatedContentTransitionScope<String>.pageTransition(from: String, to: String): ContentTransform {
     fun depth(key: String) = when {
         key.startsWith("detail_") -> 3
         key == "tab_${AppTab.THEME_STYLE.name}" || key == "tab_${AppTab.PLAYBACK_SETTINGS.name}" ||
@@ -441,18 +443,16 @@ private fun AnimatedContentTransitionScope<String>.pageTransition(from: String, 
             key == "tab_${AppTab.PLAY_HISTORY.name}" || key == "tab_${AppTab.LOCAL_FAVORITES.name}" -> 1
         else -> 0
     }
-    val forward = depth(to) > depth(from)
-    val back = depth(to) < depth(from)
-    val forwardSlide = tween<IntOffset>(320, easing = SmoothEase)
-    val backSlide = tween<IntOffset>(280, easing = SmoothEase)
+    val fromDepth = depth(from)
+    val toDepth = depth(to)
+    val slide = tween<IntOffset>(if (toDepth > fromDepth) 260 else 220, easing = SmoothEase)
     return when {
-        forward -> (slideInHorizontally(forwardSlide) { (it * 0.28f).toInt() } + fadeIn(tween(220, easing = SmoothEase)))
-            .togetherWith(slideOutHorizontally(forwardSlide) { -(it * 0.08f).toInt() } + fadeOut(tween(240, easing = LinearOutSlowInEasing)))
-        back -> (slideInHorizontally(backSlide) { -(it * 0.08f).toInt() } + fadeIn(tween(240, easing = SmoothEase)))
-            .togetherWith(slideOutHorizontally(backSlide) { (it * 0.28f).toInt() } + fadeOut(tween(190, easing = FastOutLinearInEasing)))
-            .apply { targetContentZIndex = -1f }
-        else -> fadeIn(tween(200, easing = SmoothEase)).togetherWith(fadeOut(tween(150)))
-    }
+        toDepth > fromDepth -> slideInHorizontally(slide) { it }
+            .togetherWith(slideOutHorizontally(slide) { -it / 10 })
+        toDepth < fromDepth -> slideInHorizontally(slide) { -it / 10 }
+            .togetherWith(slideOutHorizontally(slide) { it })
+        else -> EnterTransition.None.togetherWith(ExitTransition.None)
+    }.using(null).apply { targetContentZIndex = toDepth.toFloat() }
 }
 
 /** Pages whose own picture or hero fills the area behind the status bar (they pad their top controls themselves). */

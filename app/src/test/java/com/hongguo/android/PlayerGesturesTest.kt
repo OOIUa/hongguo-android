@@ -12,8 +12,8 @@ import java.util.TimeZone
 class PlayerGesturesTest {
     @Test fun defaultsAndKeyParsingFallBackSafely() {
         val defaults = PlayerGestureSettings()
-        assertEquals(LandscapeVerticalGesture.BRIGHTNESS, defaults.leftVertical)
-        assertEquals(LandscapeVerticalGesture.VOLUME, defaults.rightVertical)
+        assertEquals(LandscapeVerticalGesture.SWITCH_EPISODE, defaults.leftVertical)
+        assertEquals(LandscapeVerticalGesture.SWITCH_EPISODE, defaults.rightVertical)
         assertEquals(LandscapeHorizontalGesture.SEEK, defaults.horizontal)
         assertTrue(defaults.hasAnyEnabled)
 
@@ -55,11 +55,11 @@ class PlayerGesturesTest {
     @Test fun landscapeGestureResolutionRespectsSideAndCustomization() {
         val defaults = PlayerGestureSettings()
         assertEquals(
-            LandscapeGestureKind.BRIGHTNESS,
+            LandscapeGestureKind.SWITCH_EPISODE,
             resolveLandscapeGestureKind(200f, 1000f, 10f, -60f, defaults),
         )
         assertEquals(
-            LandscapeGestureKind.VOLUME,
+            LandscapeGestureKind.SWITCH_EPISODE,
             resolveLandscapeGestureKind(800f, 1000f, 10f, -60f, defaults),
         )
         assertEquals(
@@ -85,7 +85,7 @@ class PlayerGesturesTest {
         val leftDisabled = defaults.copy(leftVertical = LandscapeVerticalGesture.NONE)
         assertNull(resolveLandscapeGestureKind(200f, 1000f, 4f, -50f, leftDisabled))
         assertEquals(
-            LandscapeGestureKind.VOLUME,
+            LandscapeGestureKind.SWITCH_EPISODE,
             resolveLandscapeGestureKind(800f, 1000f, 4f, -50f, leftDisabled),
         )
     }
@@ -93,8 +93,8 @@ class PlayerGesturesTest {
     @Test fun episodeSwipeIsConfigurablePerSideAndLeavesHorizontalSeekAlone() {
         val action = LandscapeVerticalGesture.fromKey("switch_episode", LandscapeVerticalGesture.NONE)
         assertEquals(LandscapeVerticalGesture.SWITCH_EPISODE, action)
-        val left = PlayerGestureSettings(leftVertical = action)
-        val right = PlayerGestureSettings(rightVertical = action)
+        val left = PlayerGestureSettings(leftVertical = action, rightVertical = LandscapeVerticalGesture.VOLUME)
+        val right = PlayerGestureSettings(leftVertical = LandscapeVerticalGesture.BRIGHTNESS, rightVertical = action)
         assertEquals(LandscapeGestureKind.SWITCH_EPISODE, resolveLandscapeGestureKind(250f, 1000f, 5f, -60f, left))
         assertEquals(LandscapeGestureKind.VOLUME, resolveLandscapeGestureKind(750f, 1000f, 5f, -60f, left))
         assertEquals(LandscapeGestureKind.SWITCH_EPISODE, resolveLandscapeGestureKind(750f, 1000f, 5f, 60f, right))

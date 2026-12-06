@@ -3,6 +3,7 @@ package com.hongguo.android
 import com.hongguo.account.protocol.RankBoard
 import com.hongguo.account.protocol.RankPage
 import com.hongguo.account.protocol.RelatedWork
+import com.hongguo.account.protocol.UpcomingRankPage
 import com.hongguo.account.protocol.WebsiteCatalogClient
 import com.hongguo.account.protocol.RelatedWorksClient
 import java.util.concurrent.TimeUnit
@@ -104,11 +105,12 @@ class DramaRepository {
             DiscoveryMapper.page(page.items, page.hasMore, page.nextSkip, start, seen)
         }
 
-    suspend fun calendarToday(offset: Int, seenIds: List<String>): DramaPage =
+    /** 真人短剧用官方今日标记，漫剧和 AI 剧沿用官网近 7 天上架范围。 */
+    suspend fun calendarLatest(genre: String, offset: Int, seenIds: List<String>): DramaPage =
         runInterruptible(Dispatchers.IO) {
             val start = offset.coerceAtLeast(0)
             val seen = DiscoveryMapper.seenTail(seenIds)
-            val page = Client.latestPage("short_play", true, DiscoveryMapper.PAGE_SIZE, start == 0, seen, start)
+            val page = Client.latestPage(genre, genre == "short_play", DiscoveryMapper.PAGE_SIZE, start == 0, seen, start)
             DiscoveryMapper.page(page.items, page.hasMore, page.nextSkip, start, seen)
         }
 
@@ -143,6 +145,9 @@ class DramaRepository {
     private val websiteClient by lazy { WebsiteCatalogClient(publicHttp) }
 
     suspend fun rank(board: RankBoard, page: Int): RankPage = runInterruptible(Dispatchers.IO) { websiteClient.rank(board, page) }
+
+    internal suspend fun calendarUpcoming(page: Int): UpcomingRankPage =
+        runInterruptible(Dispatchers.IO) { websiteClient.upcomingRank(page) }
 
     suspend fun actorRank(board: ActorRankBoard, cursor: ActorRankCursor?): ActorRankPage = runInterruptible(Dispatchers.IO) {
         ActorRankCatalog.page(board, cursor)

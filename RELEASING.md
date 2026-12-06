@@ -4,7 +4,7 @@
 
 - GitHub 仓库：[OOIUa/hongguo-android](https://github.com/OOIUa/hongguo-android)。
 - 首个支持在线更新的版本：`0.3.0`，`versionCode=3`，tag 为 `v0.3.0`。
-- 当前源码版本为 `0.9.0`，`versionCode=54`。本版新增分集评论、定时关闭、后台播放、竖屏双指沉浸与默认隐藏状态栏、弹幕屏蔽词、国际手机号区号登录、新剧上新日历与搜索历史，优化竖屏播放界面、页面切换动画与播放音质，修复收藏核对与显示异常。
+- 当前源码版本为 `0.9.1`，`versionCode=55`。本版新增横屏亮度和音量滑条及官网预约榜，扩充漫剧和 AI 剧上新日历，优化页面切换和列表封面，修复弹幕设置闪退及竖屏状态栏无法自动隐藏的问题。
 - 账号功能仍处于测试阶段。发行说明需简要说明官网验证、固定批次片单及可选进度上报的使用范围，实际登录与同步结果需用本人账号核对。
 - 应用 ID：`com.hongguo.android`；当前最低系统为 API 26。
 - 固定清单地址：`https://github.com/OOIUa/hongguo-android/releases/latest/download/update.json`。

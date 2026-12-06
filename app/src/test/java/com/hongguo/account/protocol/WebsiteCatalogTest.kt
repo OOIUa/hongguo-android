@@ -70,6 +70,30 @@ class WebsiteCatalogTest {
         assertEquals("第 1 页不带参数，否则官网会跳转", "/rank/hot-drama", server.takeRequest().path)
     }
 
+    @Test fun upcomingRankPaginatesAnonymouslyAndKeepsReleaseDetailsForUnreleasedTitles() {
+        server.enqueue(MockResponse().setBody("""<script>_ROUTER_DATA = {"loaderData":{
+            "rank_subscribe-drama/page":{"content":{"isSuccess":true,"rankList":[
+              {"seriesId":"7700000000000000001","title":"待播剧","rank":21,"cover":"https://p.example.invalid/a.jpg",
+               "reservationOnly":true,"tags":["漫剧","玄幻"],"subscribeText":"20万人预约","expectedPublishText":"预计12月20日上线"},
+              {"seriesId":"7700000000000000002","title":"待定剧","rank":22,"reservationOnly":true,"expectedPublishText":"即将上线"},
+              {"seriesId":"7700000000000000003","title":"已上线","reservationOnly":false}],
+             "pagination":{"pageNum":2,"totalPages":5}}}}};</script>"""))
+        val result = WebsiteCatalogClient(http, server.url("/")).upcomingRank(2)
+
+        assertEquals(5, result.totalPages)
+        assertEquals(listOf("7700000000000000001", "7700000000000000002"), result.entries.map { it.series.id })
+        val first = result.entries.first()
+        assertEquals(21, first.rank)
+        assertEquals("漫剧 · 玄幻", first.series.tags)
+        assertEquals("20万人预约", first.subscribeText)
+        assertEquals("预计12月20日上线", first.expectedPublishText)
+        assertEquals("即将上线", result.entries.last().expectedPublishText)
+        val request = server.takeRequest()
+        assertEquals("/rank/subscribe-drama?page=2", request.path)
+        assertNull(request.getHeader("Cookie"))
+        assertNull(request.getHeader("Authorization"))
+    }
+
     @Test fun suggestionsPreferNameAndStayBounded() {
         val rows = (1..12).joinToString(",") { """{"name":"剧$it"}""" }
         assertEquals(8, WebsiteCatalog.parseSuggestions(JSONObject("""{"suggest_list":[$rows]}""")).size)

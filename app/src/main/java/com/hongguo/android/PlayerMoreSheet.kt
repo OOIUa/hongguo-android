@@ -836,5 +836,5 @@ private fun MoreDanmakuView(
             modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onDismiss).padding(horizontal = 6.dp, vertical = 4.dp),
         )
     }
-    DanmakuSettingsPanel(settings, onChange)
+    DanmakuSettingsPanel(settings, onChange, scrollable = false)
 }

@@ -214,11 +214,11 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
         playerGestures = PlayerGestureSettings(
             leftVertical = LandscapeVerticalGesture.fromKey(
                 preferences.getString(PlayerGestureSettings.PREF_LEFT_VERTICAL, null),
-                LandscapeVerticalGesture.BRIGHTNESS,
+                LandscapeVerticalGesture.SWITCH_EPISODE,
             ),
             rightVertical = LandscapeVerticalGesture.fromKey(
                 preferences.getString(PlayerGestureSettings.PREF_RIGHT_VERTICAL, null),
-                LandscapeVerticalGesture.VOLUME,
+                LandscapeVerticalGesture.SWITCH_EPISODE,
             ),
             horizontal = LandscapeHorizontalGesture.fromKey(
                 preferences.getString(PlayerGestureSettings.PREF_HORIZONTAL, null),
@@ -299,8 +299,10 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
     fun openNewDramaCalendar() = selectTab(AppTab.NEW_DRAMA_CALENDAR)
     fun closeNewDramaCalendar() = navigate(calendarOrigin, rememberOrigin = false)
 
-    internal suspend fun loadCalendarToday(offset: Int, seenIds: List<String>): DramaPage =
-        repository.calendarToday(offset, seenIds)
+    internal suspend fun loadCalendarUpcoming(page: Int) = repository.calendarUpcoming(page)
+
+    internal suspend fun loadCalendarLatest(genre: String, offset: Int, seenIds: List<String>): DramaPage =
+        repository.calendarLatest(genre, offset, seenIds)
 
     internal suspend fun loadCalendarRecent14(genre: String, offset: Int, seenIds: List<String>): DramaPage =
         repository.calendarRecent14(genre, offset, seenIds)

@@ -75,6 +75,7 @@ internal fun createVideoPlayer(context: Context, loadControl: DefaultLoadControl
  * Prevents digital peak clipping ("微破损") on phone speakers without applying aggressive
  * compression that would pump dialogue volume up and down.
  */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 private class PlaybackAudioStabilizer {
     private var effect: DynamicsProcessing? = null
     private var boundSessionId: Int = C.AUDIO_SESSION_ID_UNSET

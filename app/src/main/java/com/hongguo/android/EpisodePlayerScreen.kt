@@ -19,6 +19,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -87,6 +88,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -118,6 +120,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
@@ -209,7 +212,7 @@ internal fun EpisodePlayerScreen(state: HongguoUiState, model: HongguoViewModel,
     }
 }
 
-/** Full screen (hidden status and navigation bars) only in landscape; portrait keeps the system bars. */
+/** Landscape full screen hides both the status bar and the navigation bar. */
 internal fun playerHidesSystemBars(orientation: Int): Boolean = orientation == Configuration.ORIENTATION_LANDSCAPE
 
 private data class PagerMovement(val scrolling: Boolean, val settled: Int, val synchronizing: Int?)
@@ -273,6 +276,9 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
     var dragSeekFrom by remember(state.video?.requestId) { mutableStateOf<Long?>(null) }
     val brightnessController = rememberPlayerBrightnessController(active)
     val volumeController = rememberPlayerVolumeController()
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    var levelControl by remember(detail.id, landscape) { mutableStateOf<PlayerLevelControl?>(null) }
+    var controlLevel by remember { mutableFloatStateOf(0f) }
     val gestureDensity = LocalDensity.current
     val maxVerticalGestureSpanPx = remember(gestureDensity) { with(gestureDensity) { 360.dp.toPx() } }
     var gestureHud by remember { mutableStateOf<Pair<LandscapeGestureKind, Float>?>(null) }
@@ -319,7 +325,8 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
     val selectedPageSettled = animatingSync == null && (state.lastTransitionAutomatic || pager.settledPage == selected)
     val activeVideo = state.video?.takeIf { selectedPageSettled && it.episodeId == selectedEpisodeId }
     // A temporary drag disables the owner without discarding this request's pause/resume intent.
-    val sheetOpen = showEpisodes || showSpeed || showQuality || showInfo || showDanmaku || showComments || showMore
+    val playerPanelOpen = showEpisodes || showSpeed || showQuality || showInfo || showDanmaku || showComments || showMore
+    val sheetOpen = playerPanelOpen || levelControl != null
     val temporaryDoubleSpeed = doubleSpeedHeld && activeVideo != null && !sheetOpen
     val holdSpeed = maxOf(2f, state.playbackSpeed)
     val playback = rememberVideoPlayback(
@@ -382,9 +389,6 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
     }
     val activity = LocalActivity.current
     val context = LocalContext.current
-    // Landscape is full-screen viewing, whether 全屏观看 turned the screen or the user did: a tap shows or hides
-    // the controls, and episodes change from the controls, the episode list or autoplay rather than by swiping.
-    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     var lockRequested by rememberSaveable(detail.id, landscape) { mutableStateOf(false) }
     val touchLocked = landscape && lockRequested
     val pip = rememberPlayerPictureInPicture(
@@ -452,6 +456,10 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
         FullScreenControlsMillis, containsIcons = true, containsText = true, containsControls = true,
     ) ?: FullScreenControlsMillis
     val chromeHidden = cleanScreen || temporaryDoubleSpeed || inPip || touchLocked || showComments
+    val levelControlsVisible = landscape && active && !chromeHidden && !playerPanelOpen && !seeking && !verticalGestureActive
+    LaunchedEffect(levelControlsVisible) {
+        if (!levelControlsVisible) levelControl = null
+    }
     BackHandler(enabled = cleanScreen || (!landscape && portraitImmersive && !state.portraitHideStatusBar)) {
         if (cleanScreen) {
             cleanScreen = false
@@ -473,6 +481,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
     }
     BackHandler(enabled = landscape && !touchLocked, onBack = onPlayerBack)
     BackHandler(enabled = active && showComments && !inPip) { showComments = false }
+    BackHandler(enabled = active && levelControl != null) { levelControl = null }
     LaunchedEffect(landscape) { cleanScreen = false }
     LaunchedEffect(landscape, touchLocked, sheetOpen, inPip) {
         if (!landscape || touchLocked || sheetOpen || inPip) {
@@ -534,9 +543,11 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
     }
     val view = LocalView.current
     // A sheet owns another window and can reveal system bars or change their icons without resuming the Activity.
-    val fullScreen = playerHidesSystemBars(LocalConfiguration.current.orientation)
-    LaunchedEffect(sheetOpen, activity, view, fullScreen, active) {
-        if (active && !sheetOpen) activity?.window?.let { applyPlayerSystemBars(WindowCompat.getInsetsController(it, view), fullScreen) }
+    val hideStatusBarOnly = !landscape && portraitImmersive
+    LaunchedEffect(sheetOpen, activity, view, landscape, hideStatusBarOnly, active) {
+        if (active && !sheetOpen) activity?.window?.let {
+            applyPlayerSystemBars(WindowCompat.getInsetsController(it, view), landscape, hideStatusBarOnly)
+        }
     }
     val visibleIndex = (if (state.lastTransitionAutomatic && !pager.isScrollInProgress) selected else pager.currentPage)
         .coerceIn(detail.episodes.indices)
@@ -1158,6 +1169,34 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                 PlayerLockButton(locked = false, modifier = Modifier.align(Alignment.CenterStart), onClick = { lockRequested = true })
             }
         }
+        if (levelControlsVisible) {
+            if (levelControl != null) {
+                Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { levelControl = null } })
+            }
+            PlayerLevelControls(
+                openControl = levelControl,
+                level = controlLevel,
+                onToggle = { control ->
+                    if (levelControl == control) {
+                        levelControl = null
+                    } else {
+                        controlLevel = when (control) {
+                            PlayerLevelControl.BRIGHTNESS -> brightnessController.readLevel()
+                            PlayerLevelControl.VOLUME -> volumeController.readLevel()
+                        }
+                        levelControl = control
+                    }
+                },
+                onLevelChange = { level ->
+                    controlLevel = when (levelControl) {
+                        PlayerLevelControl.BRIGHTNESS -> brightnessController.applyLevel(level)
+                        PlayerLevelControl.VOLUME -> volumeController.applyLevel(level)
+                        null -> controlLevel
+                    }
+                },
+                modifier = Modifier.align(Alignment.Center).offset(y = (-56).dp),
+            )
+        }
     }
 
     // Portrait keeps bottom sheets; full screen uses the side panels above.
@@ -1500,7 +1539,7 @@ private fun SeekDragBadge(targetMs: Long, durationMs: Long, deltaMs: Long, modif
 private fun applyPlayerSystemBars(
     controller: WindowInsetsControllerCompat,
     fullScreen: Boolean,
-    hideStatusBarOnly: Boolean = false,
+    hideStatusBarOnly: Boolean,
 ) {
     controller.isAppearanceLightStatusBars = false
     controller.isAppearanceLightNavigationBars = false

@@ -12,16 +12,29 @@ import android.view.WindowManager
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -40,6 +53,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -81,8 +95,8 @@ enum class LandscapeHorizontalGesture(val key: String, val label: String) {
 
 /** Persisted landscape full-screen gesture assignments; portrait keeps vertical episode paging untouched. */
 data class PlayerGestureSettings(
-    val leftVertical: LandscapeVerticalGesture = LandscapeVerticalGesture.BRIGHTNESS,
-    val rightVertical: LandscapeVerticalGesture = LandscapeVerticalGesture.VOLUME,
+    val leftVertical: LandscapeVerticalGesture = LandscapeVerticalGesture.SWITCH_EPISODE,
+    val rightVertical: LandscapeVerticalGesture = LandscapeVerticalGesture.SWITCH_EPISODE,
     val horizontal: LandscapeHorizontalGesture = LandscapeHorizontalGesture.SEEK,
 ) {
     val hasAnyEnabled: Boolean
@@ -301,6 +315,79 @@ internal class PlayerVolumeController(context: Context) {
 internal fun rememberPlayerVolumeController(): PlayerVolumeController {
     val context = LocalContext.current
     return remember(context) { PlayerVolumeController(context) }
+}
+
+internal enum class PlayerLevelControl(val label: String, val tag: String) {
+    BRIGHTNESS("亮度", "player_brightness"),
+    VOLUME("音量", "player_volume"),
+}
+
+@Composable
+internal fun PlayerLevelControls(
+    openControl: PlayerLevelControl?,
+    level: Float,
+    onToggle: (PlayerLevelControl) -> Unit,
+    onLevelChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier.fillMaxWidth()
+            .windowInsetsPadding(WindowInsets.displayCutout.union(WindowInsets.navigationBars).only(WindowInsetsSides.Horizontal))
+            .padding(horizontal = 12.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        PlayerLevelButton(PlayerLevelControl.BRIGHTNESS, openControl == PlayerLevelControl.BRIGHTNESS, onToggle)
+        if (openControl != null) {
+            Box(Modifier.weight(1f).padding(horizontal = 8.dp),
+                contentAlignment = if (openControl == PlayerLevelControl.BRIGHTNESS) Alignment.CenterStart else Alignment.CenterEnd) {
+                PlayerLevelSlider(openControl, level, onLevelChange)
+            }
+        }
+        PlayerLevelButton(PlayerLevelControl.VOLUME, openControl == PlayerLevelControl.VOLUME, onToggle)
+    }
+}
+
+@Composable
+private fun PlayerLevelButton(control: PlayerLevelControl, open: Boolean, onToggle: (PlayerLevelControl) -> Unit) {
+    IconButton(onClick = { onToggle(control) }, modifier = Modifier.testTag(control.tag)) {
+        Box(
+            modifier = Modifier.size(36.dp).background(Color.Black.copy(alpha = if (open) .8f else .56f), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = if (control == PlayerLevelControl.BRIGHTNESS) AppIcons.Brightness else AppIcons.VolumeUp,
+                contentDescription = "${if (open) "关闭" else "调节"}${control.label}",
+                tint = if (open) Orange else Color.White,
+                modifier = Modifier.size(22.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun PlayerLevelSlider(control: PlayerLevelControl, level: Float, onLevelChange: (Float) -> Unit) {
+    val percent = (level * 100f).roundToInt()
+    Column(
+        Modifier.width(154.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color(0xEB17171B))
+            .pointerInput(Unit) { detectTapGestures {} }
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(control.label, color = Color.White, fontSize = 13.sp)
+            Text("$percent%", color = Color.White, fontSize = 13.sp)
+        }
+        Slider(
+            value = level,
+            onValueChange = onLevelChange,
+            modifier = Modifier.fillMaxWidth().testTag("${control.tag}_slider")
+                .semantics { contentDescription = control.label },
+            colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Orange,
+                inactiveTrackColor = Color.White.copy(alpha = .24f)),
+        )
+    }
 }
 
 /** Center overlay shown while dragging brightness or volume in landscape playback. */

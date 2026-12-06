@@ -79,18 +79,20 @@ internal fun DanmakuControl(enabled: Boolean, onToggle: () -> Unit, onSettings: 
 }
 
 /**
- * 参数面板。开关独占最上一行，往下四行都是「左边名称、右边一整条分段按钮」，行与行之间只留
- * 一条窄缝，整个面板内容在一屏里放得下，不用滚动也不用滑杆。屏占比决定弹幕层的高度，行数由
- * 字号和这块高度自动换算，所以这里不再单独给行数选项。
+ * 弹幕参数和屏蔽词设置。放在已有纵向滚动的容器中时，传入 [scrollable] 为 false。
  */
 @Composable
 internal fun DanmakuSettingsPanel(
     settings: DanmakuSettings,
     onChange: (DanmakuSettings) -> Unit,
     modifier: Modifier = Modifier,
+    scrollable: Boolean = true,
 ) {
-    Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState()).testTag("player_danmaku_panel"),
-        verticalArrangement = Arrangement.spacedBy(9.dp)) {
+    val scrollModifier = if (scrollable) Modifier.verticalScroll(rememberScrollState()) else Modifier
+    Column(
+        modifier.fillMaxWidth().then(scrollModifier).testTag("player_danmaku_panel"),
+        verticalArrangement = Arrangement.spacedBy(9.dp),
+    ) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically) {
             Text("弹幕", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
