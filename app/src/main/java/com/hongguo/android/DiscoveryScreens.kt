@@ -162,7 +162,7 @@ private fun WarmContinueRail(entries: List<LibraryEntry>, onOpen: (LibraryEntry)
                     modifier = Modifier.width(250.dp).testTag(if (entry == entries.first()) "home_continue_play" else "home_continue_${entry.card.id}")) {
                     Row(Modifier.padding(8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically) {
-                        Cover(entry.card.cover, entry.card.title, Modifier.width(54.dp).height(72.dp))
+                        Cover(entry.card.cover, entry.card.title, Modifier.width(54.dp).aspectRatio(DramaPosterRatio))
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(entry.card.title, color = Ink, fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)

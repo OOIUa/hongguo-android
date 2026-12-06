@@ -11,9 +11,9 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -242,7 +242,7 @@ internal fun DramaResult(card: DramaCard, index: Int, tag: String = "result_$ind
     Card(onClick = onClick, modifier = Modifier.fillMaxWidth().testTag(tag),
         shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = Color.Transparent)) {
         Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            Cover(card.cover, card.title, Modifier.width(80.dp).height(108.dp))
+            Cover(card.cover, card.title, Modifier.width(80.dp).aspectRatio(DramaPosterRatio))
             Column(Modifier.weight(1f).heightIn(min = 108.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                 Text(card.title, color = Ink, fontSize = 16.sp, lineHeight = 23.sp, fontWeight = FontWeight.Bold,
                     maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -261,18 +261,18 @@ internal fun DramaResult(card: DramaCard, index: Int, tag: String = "result_$ind
 internal const val DramaPosterRatio = 7f / 10f
 
 @Composable
-internal fun PosterImage(url: String, modifier: Modifier) {
+internal fun PosterImage(url: String, modifier: Modifier, contentScale: ContentScale = ContentScale.Fit) {
     if (url.isNotBlank()) {
         AsyncImage(model = ImageRequest.Builder(LocalContext.current).data(url).crossfade(true).build(),
-            contentDescription = null, modifier = modifier, contentScale = ContentScale.Fit)
+            contentDescription = null, modifier = modifier, contentScale = contentScale)
     }
 }
 
 @Composable
-internal fun Cover(url: String, title: String, modifier: Modifier) {
+internal fun Cover(url: String, title: String, modifier: Modifier, contentScale: ContentScale = ContentScale.Crop) {
     Box(modifier.clip(RoundedCornerShape(12.dp)).background(Cream), Alignment.Center) {
         Icon(AppIcons.Movie, null, tint = Muted.copy(alpha = .45f), modifier = Modifier.size(28.dp))
-        PosterImage(url, Modifier.fillMaxSize())
+        PosterImage(url, Modifier.fillMaxSize(), contentScale)
     }
 }
 

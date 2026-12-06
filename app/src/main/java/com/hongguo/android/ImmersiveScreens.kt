@@ -738,7 +738,7 @@ private fun TheaterRanking(ranked: List<DramaCard>, model: HongguoViewModel, com
                     Text("${index + 1}", color = if (LocalHongguoPalette.current.isDark) listOf(AccentInk, Color(0xFFFFB35C), Gold)[index] else AccentInk,
                         fontSize = if (compact) 20.sp else 24.sp, fontWeight = FontWeight.Black, fontStyle = FontStyle.Italic,
                         modifier = Modifier.width(if (compact) 20.dp else 22.dp))
-                    Cover(card.cover, card.title, Modifier.width(if (compact) 40.dp else 48.dp).height(if (compact) 54.dp else 64.dp))
+                    Cover(card.cover, card.title, Modifier.width(if (compact) 40.dp else 48.dp).aspectRatio(DramaPosterRatio))
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 4.dp)) {
                         Text(card.title, color = Ink, fontSize = if (compact) 14.sp else 15.sp, fontWeight = FontWeight.SemiBold,
                             maxLines = if (compact) 2 else 1, overflow = TextOverflow.Ellipsis)
