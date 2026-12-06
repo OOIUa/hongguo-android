@@ -197,7 +197,7 @@ private fun CardsHomeRanking(state: HongguoUiState, ranked: List<DramaCard>, mod
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("${index + 1}", color = if (index < 3) AccentInk else Muted, fontSize = 18.sp,
                         fontWeight = FontWeight.Black, modifier = Modifier.width(20.dp))
-                    Cover(card.cover, card.title, Modifier.width(40.dp).height(52.dp))
+                    Cover(card.cover, card.title, Modifier.width(40.dp).aspectRatio(DramaPosterRatio))
                     Text(card.title, color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
                         overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                     if (card.episodeCount > 0) Text("${card.episodeCount} 集", color = Muted, fontSize = 12.sp)
@@ -257,7 +257,7 @@ internal fun CardsDiscover(state: HongguoUiState, model: HongguoViewModel) {
                 Surface(onClick = { model.openDrama(card) }, color = CardSurface, shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.animateItem().testTag("cards_discover_$index")) {
                     Row(Modifier.fillMaxWidth().padding(10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Cover(card.cover, card.title, Modifier.width(78.dp).height(104.dp))
+                        Cover(card.cover, card.title, Modifier.width(78.dp).aspectRatio(DramaPosterRatio))
                         Column(Modifier.weight(1f).heightIn(min = 104.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                             Text(card.title, color = Ink, fontSize = 15.sp, lineHeight = 21.sp, fontWeight = FontWeight.Bold,
                                 maxLines = 2, overflow = TextOverflow.Ellipsis)

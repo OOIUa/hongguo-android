@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -218,7 +219,7 @@ internal fun DramaResult(card: DramaCard, index: Int, tag: String = "result_$ind
     Card(onClick = onClick, modifier = Modifier.fillMaxWidth().testTag(tag),
         shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = Color.Transparent)) {
         Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            Cover(card.cover, card.title, Modifier.width(80.dp).height(108.dp))
+            Cover(card.cover, card.title, Modifier.width(80.dp).aspectRatio(DramaPosterRatio))
             Column(Modifier.weight(1f).heightIn(min = 108.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                 Text(card.title, color = Ink, fontSize = 16.sp, lineHeight = 23.sp, fontWeight = FontWeight.Bold,
                     maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -240,7 +241,7 @@ internal const val DramaPosterRatio = 7f / 10f
 internal fun PosterImage(url: String, modifier: Modifier) {
     if (url.isNotBlank()) {
         AsyncImage(model = ImageRequest.Builder(LocalContext.current).data(url).crossfade(true).build(),
-            contentDescription = null, modifier = modifier, contentScale = ContentScale.Fit)
+            contentDescription = null, modifier = modifier, contentScale = ContentScale.Crop)
     }
 }
 
