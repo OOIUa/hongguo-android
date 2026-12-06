@@ -43,6 +43,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.runtime.key
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -136,7 +140,7 @@ private fun CinemaDetailContent(
     val wideEpisodeList = rememberLazyListState()
     val infoList = if (wide) wideInfoList else portraitList
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    val posterTop = if (wide) 52.dp else statusTop + 52.dp
+    val posterTop = statusTop + 52.dp
     val posterHeight = posterWidth / posterRatio
     val backdropHeight = posterTop + posterHeight + 24.dp
     val episodeLabel = detail?.episodes?.getOrNull(state.episodePosition)?.index
@@ -385,7 +389,7 @@ private fun CinemaDetailContent(
                 onClick = model::closeDetail,
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .then(if (wide) Modifier else Modifier.statusBarsPadding())
+                    .statusBarsPadding()
                     .padding(horizontal = 10.dp, vertical = 6.dp)
                     .size(40.dp)
                     .clip(CircleShape)
@@ -396,18 +400,18 @@ private fun CinemaDetailContent(
             }
 
             // Keep light status-bar icons while the blurred backdrop is visibly behind the transparent bar
-            if (!wide) DetailStatusBar(infoList, backdropHeight - 48.dp)
+            DetailStatusBar(infoList, backdropHeight - 48.dp)
         }
     }
 
     if (wide) {
-        Row(Modifier.fillMaxSize().background(Canvas).testTag(rootTag).statusBarsPadding()) {
+        Row(Modifier.fillMaxSize().background(Canvas).testTag(rootTag)) {
             Box(Modifier.weight(1f).fillMaxHeight()) { infoPane() }
             Box(Modifier.width(1.dp).fillMaxHeight().background(Muted.copy(alpha = .16f)))
             LazyColumn(
                 modifier = Modifier.weight(1f).fillMaxHeight(),
                 state = wideEpisodeList,
-                contentPadding = PaddingValues(top = 10.dp, bottom = 24.dp),
+                contentPadding = PaddingValues(top = statusTop + 10.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 detailLoadState(state, model)
@@ -430,6 +434,7 @@ private fun CinemaDetailContent(
         DetailPosterLightbox(
             url = coverUrl,
             title = title,
+            wide = wide,
             onDismiss = { posterPreviewOpen = false },
         )
     }
@@ -680,57 +685,91 @@ private fun LazyListScope.detailEpisodes(
 }
 
 @Composable
-private fun DetailPosterLightbox(url: String, title: String, onDismiss: () -> Unit) {
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.92f))
-                .clickable(onClick = onDismiss)
-                .testTag("detail_poster_lightbox"),
-            contentAlignment = Alignment.Center,
+private fun DetailPosterLightbox(url: String, title: String, wide: Boolean, onDismiss: () -> Unit) {
+    // 旋转时按横竖屏重建 Dialog，否则 window 的 decorFitsSystemWindows 不会跟着变。
+    key(wide) {
+        Dialog(
+            onDismissRequest = onDismiss,
+            properties = DialogProperties(
+                usePlatformDefaultWidth = false,
+                // 横屏让遮罩铺到状态栏区域；竖屏保持原来的窗口内边距。
+                decorFitsSystemWindows = !wide,
+            ),
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 48.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                AsyncImage(
-                    model = ImageRequest.Builder(LocalContext.current).data(url).crossfade(true).build(),
-                    contentDescription = "$title 原图海报",
-                    contentScale = ContentScale.Fit,
+            if (wide) {
+                // 横屏：不透明原图铺满、0.36 透黑底和状态栏压图一致，点任意位置关闭。
+                val view = LocalView.current
+                LaunchedEffect(Unit) {
+                    (view.parent as? DialogWindowProvider)?.window?.setDimAmount(0f)
+                }
+                val reportUnderBar = LocalDetailPictureUnderBar.current
+                DisposableEffect(Unit) {
+                    reportUnderBar(true)
+                    onDispose { reportUnderBar(false) }
+                }
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f, fill = false)
-                        .clip(RoundedCornerShape(16.dp)),
-                )
-                Text(
-                    text = "完整海报 · 点击任意位置关闭",
-                    color = Color.White.copy(alpha = 0.72f),
-                    fontSize = 12.sp,
-                )
-            }
-            IconButton(
-                onClick = onDismiss,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .statusBarsPadding()
-                    .padding(16.dp)
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.14f)),
-            ) {
-                Icon(AppIcons.Close, contentDescription = "关闭原图", tint = Color.White)
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.36f))
+                        .clickable(onClick = onDismiss)
+                        .testTag("detail_poster_lightbox"),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    AsyncImage(
+                        model = ImageRequest.Builder(LocalContext.current).data(url).crossfade(true).build(),
+                        contentDescription = "$title 原图海报",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.92f))
+                        .clickable(onClick = onDismiss)
+                        .testTag("detail_poster_lightbox"),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp, vertical = 48.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        AsyncImage(
+                            model = ImageRequest.Builder(LocalContext.current).data(url).crossfade(true).build(),
+                            contentDescription = "$title 原图海报",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f, fill = false)
+                                .clip(RoundedCornerShape(16.dp)),
+                        )
+                        Text(
+                            text = "完整海报 · 点击任意位置关闭",
+                            color = Color.White.copy(alpha = 0.72f),
+                            fontSize = 12.sp,
+                        )
+                    }
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .statusBarsPadding()
+                            .padding(16.dp)
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.14f)),
+                    ) {
+                        Icon(AppIcons.Close, contentDescription = "关闭原图", tint = Color.White)
+                    }
+                }
             }
         }
     }
 }
-
 /** 演员表: 横向头像行，点击演员展开简介；上游未返回数据时隐藏。 */
 @Composable
 internal fun CastSection(cast: List<CastMember>) {
