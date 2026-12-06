@@ -145,7 +145,7 @@ internal fun AccountScreen(
     }
     val identityList = key(accountPageVisit, state.profile?.id) { rememberLazyListState() }
     val listState = if (wide) identityList else portraitList
-    val statusTop = if (wide) 0.dp else WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val heroCollapsePx = with(LocalDensity.current) { 116.dp.roundToPx() }
     val heroUnderBar by remember(listState, heroCollapsePx) {
         derivedStateOf {
@@ -466,7 +466,7 @@ internal fun AccountScreen(
         }
     }
 
-    Row(Modifier.fillMaxSize().background(Canvas).then(if (wide) Modifier.statusBarsPadding() else Modifier)) {
+    Row(Modifier.fillMaxSize().background(Canvas)) {
         if (wide) {
             LazyColumn(
                 state = identityList,
@@ -479,7 +479,7 @@ internal fun AccountScreen(
         LazyColumn(
             state = if (wide) rightList else portraitList,
             modifier = Modifier.weight(1f).fillMaxHeight().testTag("account_screen"),
-            contentPadding = PaddingValues(bottom = 28.dp),
+            contentPadding = PaddingValues(top = if (wide) statusTop else 0.dp, bottom = 28.dp),
         ) {
             if (!wide) identityItems()
             contentItems()
