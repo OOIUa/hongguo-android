@@ -223,11 +223,7 @@ internal fun TvUpdateDialog(state: UpdateUiState, model: UpdateViewModel, activi
                             TvButton("关闭", model::dismiss)
                         }
                         state.error != null -> {
-                            val fallback = if (state.source == UpdateSource.PROXY_PRIMARY) {
-                                UpdateSource.PROXY_BACKUP
-                            } else {
-                                UpdateSource.PROXY_PRIMARY
-                            }
+                            val fallback = UpdateSources.nextProxy(state.source)
                             TvButton(
                                 if (update != null) "重新下载" else "重试",
                                 { if (update != null) model.downloadUpdate() else model.checkForUpdates() },

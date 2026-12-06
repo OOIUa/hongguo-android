@@ -22,12 +22,12 @@ internal val LocalDetailPictureUnderBar = compositionLocalOf<(Boolean) -> Unit> 
  * status-bar icon contrast without drawing an opaque cover bar on scroll.
  */
 @Composable
-internal fun BoxScope.DetailStatusBar(list: LazyListState, pictureBottom: Dp) {
+internal fun BoxScope.DetailStatusBar(list: LazyListState, pictureBottom: Dp, forceUnderBar: Boolean = false) {
     val barHeight = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val limit = with(LocalDensity.current) { (pictureBottom - barHeight).roundToPx() }
     val underBar by remember(list, limit) { derivedStateOf { list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset < limit } }
     val report = LocalDetailPictureUnderBar.current
     // A page sliding out must not change the bar for the page replacing it.
     val active = LocalPageActive.current
-    LaunchedEffect(underBar, active) { if (active) report(underBar) }
+    LaunchedEffect(underBar, forceUnderBar, active) { if (active) report(forceUnderBar || underBar) }
 }

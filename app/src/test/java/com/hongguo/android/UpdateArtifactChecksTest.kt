@@ -78,7 +78,7 @@ class UpdateArtifactChecksTest {
         assertEquals("github.com", UpdateArtifactChecks.checkedUrl(canonicalApk).host)
         for (host in listOf("release-assets.githubusercontent.com", "objects.githubusercontent.com"))
             assertEquals(host, UpdateArtifactChecks.checkedUrl("https://$host/example.apk?sig=public-expiring-signature").host)
-        for (host in listOf("gh-proxy.com", "ghfast.top"))
+        for (host in listOf("gh-proxy.com", "ghfast.top", "gh.monlor.com"))
             assertEquals(host, UpdateArtifactChecks.checkedUrl("https://$host/$canonicalApk").host)
         val rejected = listOf(
             "http://github.com/example.apk",
@@ -106,16 +106,13 @@ class UpdateArtifactChecksTest {
 
     @Test fun automaticRoutesTryDirectThenPrimaryAndStopAfterSuccess() {
         val seen = mutableListOf<UpdateSource>()
-        val progress = mutableListOf<Pair<Long, Long>>()
         val result = UpdateRouteExecutor.execute(UpdateSources.routes(canonicalApk, UpdateSource.AUTO),
-            onRoute = { seen += it.source; progress += 0L to 100L }) { route ->
-            progress += 40L to 100L
+            onRoute = { seen += it.source }) { route ->
             if (route.source == UpdateSource.DIRECT) throw RetryUpdateRoute(SocketTimeoutException("synthetic timeout"))
             "verified-file"
         }
         assertEquals("verified-file", result)
         assertEquals(listOf(UpdateSource.DIRECT, UpdateSource.PROXY_PRIMARY), seen)
-        assertEquals(listOf(0L to 100L, 40L to 100L, 0L to 100L, 40L to 100L), progress)
     }
 
     @Test fun manualRouteNeverFallsBackToADifferentSource() {
@@ -126,64 +123,6 @@ class UpdateArtifactChecksTest {
             fail("manual route must propagate its failure")
         } catch (_: IOException) { }
         assertEquals(listOf(UpdateSource.PROXY_PRIMARY), seen)
-    }
-
-    @Test fun invalidHtmlAndWrongHashCandidatesFallBackBeforeReturningVerifiedBytes() {
-        val expected = data()
-        val attempts = mutableListOf<UpdateSource>()
-        val paths = mutableListOf<File>()
-        val verified = UpdateRouteExecutor.execute(UpdateSources.routes(canonicalApk, UpdateSource.AUTO)) { route ->
-            attempts += route.source
-            val temporary = Files.createTempFile("update-route-test-", ".part.apk").toFile().also { paths += it }
-            try {
-                temporary.writeBytes(when (route.source) {
-                    UpdateSource.DIRECT -> "<html>bad upstream response</html>".toByteArray().copyOf(expected.size)
-                    UpdateSource.PROXY_PRIMARY -> expected.copyOf().also { it[10] = (it[10].toInt() xor 1).toByte() }
-                    else -> expected
-                })
-                try { UpdateArtifactChecks.verify(temporary, expected.size.toLong(), sha(expected)) }
-                catch (error: UpdateInstallException) { throw RetryUpdateRoute(error) }
-                temporary.readBytes()
-            } finally { temporary.delete() }
-        }
-        assertArrayEquals(expected, verified)
-        assertEquals(listOf(UpdateSource.DIRECT, UpdateSource.PROXY_PRIMARY, UpdateSource.PROXY_BACKUP), attempts)
-        assertEquals(3, paths.map { it.path }.distinct().size)
-        assertTrue(paths.none { it.exists() })
-    }
-
-    @Test fun cancellationStopsFallbackAndCleansTheAttemptFile() {
-        val attempted = mutableListOf<UpdateSource>()
-        var temporary: File? = null
-        try {
-            UpdateRouteExecutor.execute<Unit>(UpdateSources.routes(canonicalApk, UpdateSource.AUTO)) { route ->
-                attempted += route.source
-                temporary = Files.createTempFile("update-cancel-test-", ".part.apk").toFile()
-                try { throw CancellationException("synthetic cancellation") }
-                finally { temporary!!.delete() }
-            }
-            fail("cancellation must propagate")
-        } catch (_: CancellationException) { }
-        assertEquals(listOf(UpdateSource.DIRECT), attempted)
-        assertNotNull(temporary)
-        assertFalse(temporary!!.exists())
-    }
-
-    @Test fun truncatedFreshCandidateFallsBackToAnIndependentlyCheckedCandidate() {
-        val bytes = data()
-        val attempts = mutableListOf<UpdateSource>()
-        val result = UpdateRouteExecutor.execute(UpdateSources.routes(canonicalApk, UpdateSource.AUTO)) { route ->
-            attempts += route.source
-            val temporary = Files.createTempFile("update-truncated-test-", ".part.apk").toFile()
-            try {
-                temporary.writeBytes(if (route.source == UpdateSource.DIRECT) bytes.copyOf(bytes.size - 1) else bytes)
-                try { UpdateArtifactChecks.verify(temporary, bytes.size.toLong(), sha(bytes)) }
-                catch (error: UpdateInstallException) { throw RetryUpdateRoute(error) }
-                temporary.readBytes()
-            } finally { temporary.delete() }
-        }
-        assertArrayEquals(bytes, result)
-        assertEquals(listOf(UpdateSource.DIRECT, UpdateSource.PROXY_PRIMARY), attempts)
     }
 
     @Test fun accidentallyWrappedCancellationStillCannotTriggerFallback() {

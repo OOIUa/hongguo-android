@@ -38,6 +38,18 @@ object PhoneLogin {
         require(number.matches(Regex("1[3-9][0-9]{9}"))) { "请输入有效手机号" }
         return format("86", number)
     }
+
+    fun mask(formatted: String): String {
+        val parts = formatted.trim().split(Regex("\\s+"), limit = 2)
+        val country = if (parts.size == 2 && parts[0].startsWith("+")) parts[0] else "+86"
+        val digits = parts.last()
+        val body = when {
+            digits.length >= 7 -> digits.take(3) + "****" + digits.takeLast(4)
+            digits.length >= 5 -> digits.take(2) + "****" + digits.takeLast(2)
+            else -> return "你的手机"
+        }
+        return if (country == "+86") body else "$country $body"
+    }
 }
 
 /**
@@ -62,7 +74,8 @@ internal class AppPhoneLogin(http: OkHttpClient, private val base: HttpUrl = PAS
 
     fun send(number: String): PhoneLogin.Sent {
         check(clock() >= nextSmsAt) { "请等待短信冷却后再试" }
-        mobile = PhoneLogin.parse(number).removePrefix("+86 ")
+        val formatted = PhoneLogin.parse(number)
+        mobile = formatted.removePrefix("+86 ")
         sent = false
         ticket = ""
         cookies.clear()
@@ -74,9 +87,7 @@ internal class AppPhoneLogin(http: OkHttpClient, private val base: HttpUrl = PAS
         val retry = data.optInt("retry_time", 60).coerceIn(1, 3600)
         nextSmsAt = clock() + retry * 1000L
         sent = true
-        val digits = mobile.substringAfter(' ')
-        val masked = if (digits.length >= 7) digits.take(3) + "****" + digits.takeLast(4) else "你的手机"
-        return PhoneLogin.Sent(masked, retry)
+        return PhoneLogin.Sent(PhoneLogin.mask(formatted), retry)
     }
 
     fun verify(code: String): AccountCredentials {

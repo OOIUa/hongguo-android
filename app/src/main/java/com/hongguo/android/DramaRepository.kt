@@ -104,6 +104,22 @@ class DramaRepository {
             DiscoveryMapper.page(page.items, page.hasMore, page.nextSkip, start, seen)
         }
 
+    suspend fun calendarToday(offset: Int, seenIds: List<String>): DramaPage =
+        runInterruptible(Dispatchers.IO) {
+            val start = offset.coerceAtLeast(0)
+            val seen = DiscoveryMapper.seenTail(seenIds)
+            val page = Client.latestPage("short_play", true, DiscoveryMapper.PAGE_SIZE, start == 0, seen, start)
+            DiscoveryMapper.page(page.items, page.hasMore, page.nextSkip, start, seen)
+        }
+
+    suspend fun calendarRecent14(genre: String, offset: Int, seenIds: List<String>): DramaPage =
+        runInterruptible(Dispatchers.IO) {
+            val start = offset.coerceAtLeast(0)
+            val seen = DiscoveryMapper.seenTail(seenIds)
+            val page = Client.browsePage(genre, mapOf("sort" to "online_time", "days" to "days_14", "limit" to DiscoveryMapper.PAGE_SIZE.toString()), seen, start)
+            DiscoveryMapper.page(page.items, page.hasMore, page.nextSkip, start, seen)
+        }
+
     suspend fun search(query: String, offset: Int): DramaPage = runInterruptible(Dispatchers.IO) {
         val page = Client.searchPage(query, 20, offset)
         val cards = page.items.mapNotNull { raw ->

@@ -82,6 +82,9 @@ internal fun CinemaChaseScreen(
     LaunchedEffect(owner) {
         if (owner != null && accountAction?.first != owner) accountAction = null
     }
+    LaunchedEffect(history, owner) {
+        if (!history) model.backfillPlaceholderFavoritesIfNeeded()
+    }
 
     val historyById = state.history.associateBy { it.card.id }
     val wide = isWideLayout()

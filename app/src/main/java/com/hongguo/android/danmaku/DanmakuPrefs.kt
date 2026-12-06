@@ -97,6 +97,58 @@ object DanmakuPrefs {
 
     /** 跨屏时长倍数；数字越大滚得越慢。 */
     fun speedScale(value: Int) = SPEED_SCALES[speed(value)]
+
+    const val MAX_BLOCKED_WORDS = 200
+    private const val MAX_WORD_LENGTH = 40
+    private val BLOCKED_SEPARATORS = Regex("[,，、;；\\r\\n]+")
+
+    /** 拆分输入文本（支持逗号、顿号、分号或换行一次添加多个屏蔽词）。 */
+    fun parseBlockedInput(raw: String): List<String> =
+        raw.split(BLOCKED_SEPARATORS).map { it.trim().take(MAX_WORD_LENGTH) }.filter { it.isNotEmpty() }
+
+    /** 清洗并去重（忽略大小写），保留输入顺序并限制上限 200 条。 */
+    fun normalizeBlockedWords(words: List<String>): List<String> {
+        if (words.isEmpty()) return emptyList()
+        val seen = LinkedHashSet<String>()
+        val result = ArrayList<String>(minOf(words.size, MAX_BLOCKED_WORDS))
+        for (raw in words) {
+            val clean = raw.trim().take(MAX_WORD_LENGTH)
+            if (clean.isEmpty()) continue
+            val key = clean.lowercase()
+            if (seen.add(key)) {
+                result.add(clean)
+                if (result.size >= MAX_BLOCKED_WORDS) break
+            }
+        }
+        return result
+    }
+
+    fun isBlocked(text: String, blockedWords: List<String>): Boolean {
+        if (blockedWords.isEmpty() || text.isEmpty()) return false
+        for (word in blockedWords) {
+            if (word.isNotEmpty() && text.contains(word, ignoreCase = true)) return true
+        }
+        return false
+    }
+
+    fun encodeBlockedWords(words: List<String>): String {
+        val array = org.json.JSONArray()
+        normalizeBlockedWords(words).forEach { array.put(it) }
+        return array.toString()
+    }
+
+    fun decodeBlockedWords(raw: String?): List<String> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val array = org.json.JSONArray(raw)
+            val list = ArrayList<String>(array.length())
+            for (i in 0 until array.length()) {
+                val item = array.optString(i, "")
+                if (item.isNotBlank()) list.add(item)
+            }
+            normalizeBlockedWords(list)
+        }.getOrDefault(emptyList())
+    }
 }
 
 /** 一次完整的弹幕参数快照，随 [com.hongguo.android.HongguoUiState] 在进程内流转。 */
@@ -108,6 +160,7 @@ data class DanmakuSettings(
     val effect: Int = DanmakuPrefs.EFFECT_DEFAULT,
     val speed: Int = DanmakuPrefs.SPEED_DEFAULT,
     val density: Int = DanmakuPrefs.DENSITY_DEFAULT,
+    val blockedWords: List<String> = emptyList(),
 ) {
     /** 把每一项夹回支持的档位；持久化里可能有旧版本写入的任意整数。 */
     fun normalized() = copy(
@@ -117,5 +170,6 @@ data class DanmakuSettings(
         effect = DanmakuPrefs.effect(effect),
         speed = DanmakuPrefs.speed(speed),
         density = DanmakuPrefs.density(density),
+        blockedWords = DanmakuPrefs.normalizeBlockedWords(blockedWords),
     )
 }

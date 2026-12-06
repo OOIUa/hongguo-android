@@ -1,5 +1,6 @@
 package com.hongguo.android
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -38,6 +39,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -81,11 +84,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
@@ -100,7 +105,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.hongguo.account.AccountSessionStatus
 import com.hongguo.account.AccountViewModel
+import kotlinx.coroutines.CancellationException
 
 /* ---------------------------------------------------------------------------------------------
  * B · 沉浸暗场: video-first, dark. Home is a vertical full-screen feed, 剧场 holds ranking and
@@ -113,12 +122,49 @@ private val WarmPeach = Color(0xFFFFD0B8)
 private val FeedTextShadow = Shadow(color = Color.Black.copy(alpha = 0.65f), offset = Offset(0f, 2f), blurRadius = 8f)
 
 @Composable
-internal fun ImmersiveHome(state: HongguoUiState, model: HongguoViewModel, railClearance: Dp = 0.dp,
-                           onVideoSurfaceVisible: ((Boolean) -> Unit)? = null) {
+internal fun ImmersiveHome(
+    state: HongguoUiState,
+    model: HongguoViewModel,
+    accountModel: AccountViewModel = viewModel(),
+    railClearance: Dp = 0.dp,
+    onVideoSurfaceVisible: ((Boolean) -> Unit)? = null,
+    onCommentsVisibilityChanged: (Boolean) -> Unit = {},
+    onCommentsLogin: () -> Unit = { model.selectTab(AppTab.ACCOUNT) },
+) {
     val items = state.home.items
     val wide = isWideLayout()
+    val previewEnabled = LocalPageActive.current && state.tab == AppTab.HOME && state.selectedCard == null && !state.playerOpen
+    var commentsCardId by rememberSaveable { mutableStateOf<String?>(null) }
+    var commentsRequested by rememberSaveable { mutableStateOf(false) }
+    val hasCommentsCard = previewEnabled && commentsCardId != null && items.any { it.id == commentsCardId }
+    val drawerFraction by animateFloatAsState(
+        targetValue = if (hasCommentsCard && commentsRequested) 1f else 0f,
+        animationSpec = tween(260),
+        label = "immersive_comments_reveal",
+        finishedListener = { if (it == 0f && !commentsRequested) commentsCardId = null },
+    )
+    val commentsVisible = hasCommentsCard && (commentsRequested || drawerFraction > 0f)
     var topHolding by remember { mutableStateOf(false) }
-    Box(Modifier.fillMaxSize().background(Color.Black).testTag("immersive_home")) {
+    val reportCommentsVisibility by rememberUpdatedState(onCommentsVisibilityChanged)
+    LaunchedEffect(previewEnabled) {
+        if (!previewEnabled) {
+            commentsRequested = false
+            commentsCardId = null
+        }
+    }
+    if (commentsVisible) {
+        DisposableEffect(Unit) {
+            reportCommentsVisibility(true)
+            onDispose { reportCommentsVisibility(false) }
+        }
+    }
+    BackHandler(enabled = commentsVisible) { commentsRequested = false }
+
+    BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)
+        .then(if (commentsVisible) Modifier.imePadding() else Modifier).clipToBounds().testTag("immersive_home")) {
+        val drawerHeight = episodeCommentsDrawerHeight(maxHeight)
+        val revealHeight = if (commentsVisible) drawerHeight * drawerFraction else 0.dp
+        val previewHeight = (maxHeight - revealHeight).coerceAtLeast(1.dp)
         when {
             items.isEmpty() && (state.home.loading || !state.home.loaded) -> Row(Modifier.align(Alignment.Center),
                 verticalAlignment = Alignment.CenterVertically) {
@@ -139,8 +185,15 @@ internal fun ImmersiveHome(state: HongguoUiState, model: HongguoViewModel, railC
                 }
                 CoverPreloadEffect(items, { pager.currentPage }, { items.size })
                 // Only the settled page of a visible, unobscured home plays; anything else releases the preview.
-                val previewEnabled = LocalPageActive.current && state.tab == AppTab.HOME && state.selectedCard == null && !state.playerOpen
-                val preview = rememberFeedPreview(items.getOrNull(pager.settledPage), previewEnabled, model)
+                val settledCard = items.getOrNull(pager.settledPage)
+                val preview = rememberFeedPreview(settledCard, previewEnabled, model)
+                val commentsCard = settledCard?.takeIf { commentsVisible && it.id == commentsCardId }
+                LaunchedEffect(settledCard?.id, commentsCardId) {
+                    if (commentsCardId != null && commentsCardId != settledCard?.id) {
+                        commentsRequested = false
+                        commentsCardId = null
+                    }
+                }
                 topHolding = preview.holding
                 if (onVideoSurfaceVisible != null && previewEnabled && preview.rendered && preview.player != null) {
                     DisposableEffect(onVideoSurfaceVisible) {
@@ -148,15 +201,27 @@ internal fun ImmersiveHome(state: HongguoUiState, model: HongguoViewModel, railC
                         onDispose { onVideoSurfaceVisible(false) }
                     }
                 }
-                VerticalPager(state = pager, modifier = Modifier.fillMaxSize().testTag("immersive_feed"),
+                VerticalPager(state = pager, modifier = Modifier.fillMaxSize().testTag("immersive_feed"), userScrollEnabled = !commentsVisible,
                     key = { items.getOrNull(it)?.id ?: it }, beyondViewportPageCount = 1) { page ->
                     val card = items.getOrNull(page) ?: return@VerticalPager
                     val watchedEpisode = state.history.firstOrNull { it.card.id == card.id }?.episodeIndex?.takeIf { it > 1 }
-                    ImmersiveFeedPage(card, page, state.chaseFavorites.any { it.entry.card.id == card.id }, watchedEpisode, model,
-                        preview.takeIf { it.cardId == card.id }, railClearance)
+                    val drawerOpen = commentsCard?.id == card.id
+                    // The pager retains its full page size; only the settled player's viewport is resized.
+                    Box(Modifier.fillMaxSize()) {
+                        ImmersiveFeedPage(card, page, state.chaseFavorites.any { it.entry.card.id == card.id }, watchedEpisode, model,
+                            preview.takeIf { it.cardId == card.id }, railClearance, drawerOpen,
+                            if (drawerOpen) Modifier.fillMaxWidth().height(previewHeight) else Modifier.fillMaxSize(),
+                            onOpenComments = {
+                                if (previewEnabled && pager.settledPage == page && !pager.isScrollInProgress) {
+                                    preview.hold(false)
+                                    commentsCardId = card.id
+                                    commentsRequested = true
+                                }
+                            })
+                    }
                 }
                 // On the last page, say why nothing follows instead of letting the swipe silently do nothing.
-                if (pager.currentPage >= items.lastIndex) {
+                if (!commentsVisible && pager.currentPage >= items.lastIndex) {
                     val home = state.home
                     val (message, action, onAction) = when {
                         home.error != null -> Triple(home.error, "重试", model::loadMoreHome)
@@ -175,8 +240,21 @@ internal fun ImmersiveHome(state: HongguoUiState, model: HongguoViewModel, railC
                         }
                     }
                 }
+                if (commentsCard != null) {
+                    ImmersiveEpisodeComments(
+                        card = commentsCard,
+                        previewDetail = preview.detail,
+                        model = model,
+                        accountModel = accountModel,
+                        onLogin = onCommentsLogin,
+                        onDismiss = { commentsRequested = false },
+                        modifier = Modifier.align(Alignment.BottomCenter).offset(y = drawerHeight - revealHeight)
+                            .fillMaxWidth().height(drawerHeight),
+                    )
+                }
             }
         }
+        if (commentsVisible) return@BoxWithConstraints
         val topBarAlpha by animateFloatAsState(if (topHolding) 0.14f else 1f, tween(200), label = "immersive_top_alpha")
         // Feed switcher and search float above the feed. On a landscape screen the status bar gap is kept tight:
         // no extra 6dp on top and no 8dp inside the tabs, so the row sits right under the bar instead of leaving a band.
@@ -211,12 +289,67 @@ internal fun ImmersiveHome(state: HongguoUiState, model: HongguoViewModel, railC
 }
 
 @Composable
+private fun ImmersiveEpisodeComments(
+    card: DramaCard,
+    previewDetail: DramaDetail?,
+    model: HongguoViewModel,
+    accountModel: AccountViewModel,
+    onLogin: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier,
+) {
+    val currentDetail = previewDetail?.takeIf { it.id == card.id && it.episodes.isNotEmpty() }
+    var fallbackDetail by remember(card.id) { mutableStateOf<DramaDetail?>(null) }
+    var failed by remember(card.id) { mutableStateOf(false) }
+    var attempt by remember(card.id) { mutableIntStateOf(0) }
+    LaunchedEffect(card.id, currentDetail?.id, attempt) {
+        if (currentDetail != null) return@LaunchedEffect
+        failed = false
+        try {
+            val detail = model.previewCommentsDetail(card)
+            fallbackDetail = detail.takeIf { it.id == card.id && it.episodes.isNotEmpty() }
+            failed = fallbackDetail == null
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            failed = true
+        }
+    }
+    val detail = currentDetail ?: fallbackDetail
+    val first = detail?.episodes?.firstOrNull()
+    if (detail == null || first == null) {
+        EpisodeCommentsDrawerPlaceholder(
+            message = if (failed) "未能读取试播分集" else "正在读取试播分集…",
+            loading = !failed,
+            onRetry = { failed = false; attempt++ },
+            onDismiss = onDismiss,
+            modifier = modifier,
+        )
+        return
+    }
+    val accountState by accountModel.state.collectAsStateWithLifecycle()
+    val owner = model.episodeCommentOwner.takeIf { accountState.sessionStatus == AccountSessionStatus.LOGGED_IN }
+    EpisodeCommentsDrawer(
+        seriesId = detail.id,
+        episodeId = first.id,
+        episodeNumber = first.index.coerceAtLeast(1),
+        accountKey = owner,
+        onLogin = onLogin,
+        onDismiss = onDismiss,
+        modifier = modifier,
+        loadPage = { cursor -> model.loadEpisodeComments(detail.id, first.id, cursor, expectedOwner = owner) },
+        sendComment = { text -> model.sendEpisodeComment(detail.id, first.id, text, expectedOwner = owner) },
+    )
+}
+
+@Composable
 private fun ImmersiveFeedPage(card: DramaCard, page: Int, favorite: Boolean, watchedEpisode: Int?,
-                              model: HongguoViewModel, preview: FeedPreviewUi?, railClearance: Dp) {
+                              model: HongguoViewModel, preview: FeedPreviewUi?, railClearance: Dp,
+                              commentsVisible: Boolean, modifier: Modifier, onOpenComments: () -> Unit) {
     val playing = preview?.player
     val wide = isWideLayout()
     val chromeAlpha by animateFloatAsState(if (preview?.holding == true) 0.14f else 1f, tween(200), label = "immersive_chrome_alpha")
-    BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black).testTag("immersive_page_$page")) {
+    BoxWithConstraints(modifier.clipToBounds().background(Color.Black).testTag("immersive_page_$page")) {
         val roomy = maxHeight >= 520.dp
         val topScrim = if (wide) minOf(108.dp, maxHeight * .28f) else 108.dp
         val bottomScrim = if (wide) minOf(220.dp, maxHeight * .46f) else if (roomy) 236.dp else 196.dp
@@ -250,13 +383,14 @@ private fun ImmersiveFeedPage(card: DramaCard, page: Int, favorite: Boolean, wat
                 Icon(AppIcons.Play, "已暂停", Modifier.size(36.dp), tint = Color.White.copy(alpha = .94f))
             }
         }
+        if (commentsVisible) return@BoxWithConstraints
         Box(Modifier.fillMaxWidth().height(topScrim).background(Brush.verticalGradient(
             listOf(Color.Black.copy(alpha = .52f), Color.Transparent))))
         Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(bottomScrim).background(Brush.verticalGradient(
             0f to Color.Transparent, 0.44f to Color.Black.copy(alpha = .18f), 1f to Color.Black.copy(alpha = .88f))))
 
         // Left column: status/heat badge + title + collapsible summary + play button with full-button progress sweep.
-        // Right column: bottom-aligned bare 收藏 & 选集 aligned flush with the play button.
+        // The action rail sits flush with the play button.
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -275,7 +409,7 @@ private fun ImmersiveFeedPage(card: DramaCard, page: Int, favorite: Boolean, wat
                     FeedTitle(card, page, roomy) { model.openDrama(card) }
                     FeedPlayButton(card, page, preview, roomy, model, Modifier.fillMaxWidth().padding(top = 2.dp))
                 }
-                FeedActionRail(card, page, favorite, model, spacing = if (roomy) 14.dp else 8.dp)
+                FeedActionRail(card, page, favorite, model, spacing = if (roomy) 14.dp else 8.dp, onOpenComments = onOpenComments)
             }
         }
     }
@@ -377,10 +511,12 @@ private fun FeedTitle(card: DramaCard, page: Int, roomy: Boolean, onOpenDetail: 
 }
 
 @Composable
-private fun FeedActionRail(card: DramaCard, page: Int, favorite: Boolean, model: HongguoViewModel, spacing: Dp) {
+private fun FeedActionRail(card: DramaCard, page: Int, favorite: Boolean, model: HongguoViewModel, spacing: Dp,
+                           onOpenComments: () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(spacing), horizontalAlignment = Alignment.CenterHorizontally) {
         RailAction(if (favorite) AppIcons.StarFilled else AppIcons.Star, if (favorite) "已收藏" else "收藏",
             tint = if (favorite) Gold else Color.White, tag = "immersive_favorite_$page") { model.toggleFavorite(card) }
+        RailAction(AppIcons.Comment, "评论", tag = "immersive_comments_$page", onClick = onOpenComments)
         RailAction(AppIcons.Grid, "选集", tag = "immersive_episodes_$page") { model.openDrama(card) }
     }
 }
@@ -406,10 +542,11 @@ private fun FeedPlayButton(card: DramaCard, page: Int, preview: FeedPreviewUi?, 
     Surface(
         onClick = {
             // 立即播放 continues the preview where it is instead of restarting episode 1.
-            val first = preview?.detail?.episodes?.firstOrNull()
+            val detail = preview?.detail
+            val first = detail?.episodes?.firstOrNull()
             when {
-                next != null -> model.playFromPreview(card, next, 0)
-                first != null && !preview.ended -> model.playFromPreview(card, first, preview.positionMs())
+                next != null -> model.playFromPreview(card, next, 0, preloadedDetail = detail)
+                first != null && !preview.ended -> model.playFromPreview(card, first, preview.positionMs(), preloadedDetail = detail)
                 else -> model.playDrama(card)
             }
         },
@@ -555,6 +692,7 @@ private fun TheaterTopBar(state: HongguoUiState, model: HongguoViewModel) {
                         .testTag("theater_genre_$genre"))
             }
         }
+        NewDramaCalendarEntryButton(model, "theater_calendar")
         RankEntryButton(model, "theater_rank")
         IconButton(onClick = { model.selectTab(AppTab.SEARCH) }, modifier = Modifier.testTag("theater_search")) {
             Icon(AppIcons.Search, "搜索", tint = Ink)

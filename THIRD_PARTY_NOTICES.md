@@ -186,3 +186,7 @@ Android 0.8.6 的分集请求格式和响应解析参考 [Amor5207/lvguo-core 1.
 ## 官网访客播放器
 
 官网访客分集校验和片源解析移植自 OOIUa/hongguo-ios 的 `PublicEpisodeSource.swift`（GPL-3.0-only），其公开片源流程参考 jackotom/hongguo-drama v8.0 的 `src/native/hongguo.js`（GPL-3.0）。Android 实现沿用分集开放范围和媒体域名检查，通过独立的匿名 HTTP 客户端读取网页数据。[iOS 源码](https://github.com/OOIUa/hongguo-ios/blob/665868b5275b7d7c02767a32f30a5670a5e71efa/Sources/Networking/PublicEpisodeSource.swift) · [桌面端源码](https://github.com/jackotom/hongguo-drama/blob/8d14d07b3aaf99ecbe6b3ecb8ba2d0308261845d/src/native/hongguo.js)
+
+## 本集评论
+
+评论的列表请求、文字发表及回执字段从 iOS 项目同步，参考 [Amor5207/lvguo-core `faa878c3`](https://github.com/Amor5207/lvguo-core/tree/faa878c3c781b830c0781114751e5bb0f8dbbcdc/core/src)（GPL-3.0）和 [tsukiyo-zero/hongguoTV `e510388`](https://github.com/tsukiyo-zero/hongguoTV/blob/e51038899efb559a8911f4ca7354a7b8767ecdf1/kotlin-tv/core/src/main/kotlin/com/hongguotv/core/AppCommentPages.kt)（GPL-3.0-only）。Android 端沿用本应用的账号会话、本机签名和弹幕表情组件，评论抽屉使用本项目的 Compose 界面。

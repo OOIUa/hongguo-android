@@ -313,6 +313,7 @@ internal fun CardsDiscover(state: HongguoUiState, model: HongguoViewModel) {
 private fun CardsDiscoverTitleBar(model: HongguoViewModel) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text("发现", color = Ink, fontSize = 24.sp, fontWeight = FontWeight.Black, modifier = Modifier.weight(1f).padding(start = 4.dp))
+        NewDramaCalendarEntryButton(model, "cards_discover_calendar")
         RankEntryButton(model, "cards_discover_rank")
         IconButton(onClick = { model.selectTab(AppTab.SEARCH) }, modifier = Modifier.testTag("cards_discover_search")) {
             Icon(AppIcons.Search, "搜索", tint = Ink)

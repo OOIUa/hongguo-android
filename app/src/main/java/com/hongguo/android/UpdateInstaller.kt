@@ -16,10 +16,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runInterruptible
 import java.io.File
 import java.io.FileInputStream
-import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InterruptedIOException
-import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
 import java.net.URI
 import java.net.UnknownHostException
@@ -92,11 +90,16 @@ class UpdateInstaller(context: Context) {
         catch (_: IllegalArgumentException) { throw UpdateInstallException("更新下载地址无效") }
         validateUpdateVersion(update)
         val directory = updatesDirectory()
-        // Downloads are process-wide serialized; a previous process can leave only these intermediates.
-        directory.listFiles()?.filter { it.name.startsWith("update-") && it.name.endsWith(".part.apk") }
-            ?.forEach { it.delete() }
         val final = File(directory, "update-${update.versionCode}-${update.sha256.lowercase(Locale.ROOT)}.apk")
-        if (final.canonicalFile.parentFile != directory) throw UpdateInstallException("更新缓存文件无效，请重新下载")
+        val partial = File(directory, "${final.nameWithoutExtension}.part.apk")
+        if (final.canonicalFile.parentFile != directory || partial.canonicalFile != partial ||
+            Files.isSymbolicLink(partial.toPath()) || (partial.exists() && !partial.isFile)
+        ) {
+            throw UpdateInstallException("更新缓存文件无效，请重新下载")
+        }
+        // Keep the current APK's bytes across retries, while removing older intermediates.
+        directory.listFiles()?.filter { it != partial && it.name.startsWith("update-") && it.name.endsWith(".part.apk") }
+            ?.forEach { it.delete() }
         VERIFIED.remove(final.canonicalPath)
         if (final.isFile) {
             onProgress(0, update.sizeBytes)
@@ -104,6 +107,7 @@ class UpdateInstaller(context: Context) {
                 UpdateArtifactChecks.verify(final, update.sizeBytes, update.sha256, checkCancelled)
                 validateArchive(final, update)
                 checkCancelled()
+                partial.delete()
                 VERIFIED[final.canonicalPath] = update
                 onProgress(update.sizeBytes, update.sizeBytes)
                 return final
@@ -116,111 +120,18 @@ class UpdateInstaller(context: Context) {
                 throw error
             }
         }
-        return UpdateRouteExecutor.execute(routes, checkCancelled, onRoute = { route ->
-            onSource(route.source)
-            onProgress(0, update.sizeBytes)
-        }) { route ->
-            val temporary = File.createTempFile("update-", ".part.apk", directory)
-            try {
-                try {
-                    transfer(route, temporary, update.sizeBytes, onProgress, checkCancelled)
-                    checkCancelled()
-                    UpdateArtifactChecks.verify(temporary, update.sizeBytes, update.sha256, checkCancelled)
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (error: Exception) {
-                    checkCancelled()
-                    // Some stream implementations clear the interrupt flag while reporting cancellation.
-                    // SocketTimeoutException is retryable, but a plain interrupted IO must never switch routes.
-                    if (error is InterruptedIOException && error !is SocketTimeoutException) {
-                        throw CancellationException("更新下载已取消")
-                    }
-                    // Changing the network source cannot fix storage permissions or insufficient disk.
-                    val message = error.message.orEmpty()
-                    if (message.contains(Regex("ENOSPC|no space|EACCES|permission denied|EROFS|read-only file system", RegexOption.IGNORE_CASE))) throw error
-                    throw RetryUpdateRoute(error)
-                }
-                // A matching digest with a different identity/signature means the release itself is bad.
-                // Such failures and local commit errors stop; they never fall back to an unchecked APK.
-                validateArchive(temporary, update)
-                checkCancelled()
-                Files.move(temporary.toPath(), final.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-                VERIFIED[final.canonicalPath] = update
-                onProgress(update.sizeBytes, update.sizeBytes)
-                final
-            } finally {
-                temporary.delete()
-            }
+        UpdateApkDownloader().download(routes, partial, update.sizeBytes, update.sha256, onSource, onProgress, checkCancelled)
+        try {
+            validateArchive(partial, update)
+        } catch (error: UpdateInstallException) {
+            partial.delete()
+            throw error
         }
-    }
-
-    private fun transfer(
-        route: UpdateRoute,
-        destination: File,
-        expectedSize: Long,
-        onProgress: (Long, Long) -> Unit,
-        checkCancelled: () -> Unit,
-    ) {
-        var current = UpdateArtifactChecks.checkedUrl(route.url)
-        for (redirects in 0..MAX_REDIRECTS) {
-            checkCancelled()
-            val connection = current.toURL().openConnection() as HttpURLConnection
-            connection.instanceFollowRedirects = false
-            connection.connectTimeout = if (route.source == UpdateSource.DIRECT) 5_000 else 8_000
-            connection.readTimeout = 5_000
-            connection.requestMethod = "GET"
-            // Fixed public-download headers only; API keys/cookies from the media core are never used.
-            connection.setRequestProperty("User-Agent", "Hongguo-Android-Updater")
-            connection.setRequestProperty("Accept", "application/octet-stream")
-            connection.setRequestProperty("Accept-Encoding", "identity")
-            try {
-                val status = connection.responseCode
-                checkCancelled()
-                if (status in REDIRECT_STATUSES) {
-                    if (redirects == MAX_REDIRECTS) throw UpdateInstallException("更新下载重定向次数过多，请稍后重试")
-                    val location = connection.getHeaderField("Location")
-                        ?: throw UpdateInstallException("更新下载地址暂不可用")
-                    current = try { UpdateSources.resolveRedirect(current, location) }
-                    catch (error: UpdateInstallException) { throw error }
-                    catch (_: Exception) { throw UpdateInstallException("更新下载地址无效") }
-                    continue
-                }
-                if (status != HttpURLConnection.HTTP_OK) throw UpdateInstallException("更新下载失败，请稍后重试（HTTP $status）")
-                val declared = connection.contentLengthLong
-                if (declared >= 0 && declared != expectedSize) throw UpdateInstallException("更新包大小与发布信息不一致，请稍后重新检查更新")
-                var received = 0L
-                var lastProgress = 0L
-                val stall = UpdateDownloadStallGuard()
-                connection.inputStream.use { input ->
-                    FileOutputStream(destination).use { output ->
-                        val buffer = ByteArray(64 * 1024)
-                        while (true) {
-                            checkCancelled()
-                            val count = input.read(buffer)
-                            if (count < 0) break
-                            checkCancelled()
-                            received += count
-                            stall.received(received)
-                            if (count == 0) continue
-                            if (received > expectedSize) throw UpdateInstallException("更新包大小与发布信息不一致，请重新检查更新")
-                            output.write(buffer, 0, count)
-                            val now = System.nanoTime()
-                            if (now - lastProgress > 100_000_000L) {
-                                onProgress(received, expectedSize)
-                                lastProgress = now
-                            }
-                        }
-                        output.fd.sync()
-                    }
-                }
-                checkCancelled()
-                if (received != expectedSize) throw UpdateInstallException("更新包下载不完整，请重试")
-                return
-            } finally {
-                connection.disconnect()
-            }
-        }
-        throw UpdateInstallException("更新下载地址暂不可用")
+        checkCancelled()
+        Files.move(partial.toPath(), final.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        VERIFIED[final.canonicalPath] = update
+        onProgress(update.sizeBytes, update.sizeBytes)
+        return final
     }
 
     /** Invoke only after hasInstallPermission is true and in response to the user's Install action. */
@@ -317,8 +228,6 @@ class UpdateInstaller(context: Context) {
     }
 
     companion object {
-        private const val MAX_REDIRECTS = 5
-        private val REDIRECT_STATUSES = setOf(301, 302, 303, 307, 308)
         private val FILE_LOCK = ReentrantLock(true)
         private val VERIFIED = ConcurrentHashMap<String, AppUpdate>()
     }

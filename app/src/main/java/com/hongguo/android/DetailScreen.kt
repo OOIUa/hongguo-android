@@ -46,7 +46,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.runtime.key
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -399,8 +398,8 @@ private fun CinemaDetailContent(
                 Icon(AppIcons.ArrowBack, contentDescription = "返回", tint = Color.White)
             }
 
-            // Keep light status-bar icons while the blurred backdrop is visibly behind the transparent bar
-            DetailStatusBar(infoList, backdropHeight - 48.dp)
+            // Keep light status-bar icons while the blurred backdrop or landscape poster lightbox is behind the bar.
+            DetailStatusBar(infoList, backdropHeight - 48.dp, forceUnderBar = wide && posterPreviewOpen)
         }
     }
 
@@ -701,11 +700,6 @@ private fun DetailPosterLightbox(url: String, title: String, wide: Boolean, onDi
                 val view = LocalView.current
                 LaunchedEffect(Unit) {
                     (view.parent as? DialogWindowProvider)?.window?.setDimAmount(0f)
-                }
-                val reportUnderBar = LocalDetailPictureUnderBar.current
-                DisposableEffect(Unit) {
-                    reportUnderBar(true)
-                    onDispose { reportUnderBar(false) }
                 }
                 Box(
                     modifier = Modifier

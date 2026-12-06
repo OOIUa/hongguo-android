@@ -109,6 +109,7 @@ private fun updateSourceShortLabel(source: UpdateSource): String = when (source)
     UpdateSource.DIRECT -> "直连"
     UpdateSource.PROXY_PRIMARY -> "加速1"
     UpdateSource.PROXY_BACKUP -> "加速2"
+    UpdateSource.PROXY_MONLOR -> "加速3"
 }
 
 /** Installation and download remain owned by the update model, including return from Settings. */
@@ -293,7 +294,7 @@ internal fun UpdateDialogs(state: UpdateUiState, model: UpdateViewModel, activit
                         )
                     }
 
-                    // Expandable 4-segment route picker
+                    // Expandable route picker
                     AnimatedVisibility(
                         visible = showRouteBar,
                         enter = expandVertically() + fadeIn(),
@@ -339,7 +340,7 @@ internal fun UpdateDialogs(state: UpdateUiState, model: UpdateViewModel, activit
                                 }
                             }
                             val routeHint = state.activeSource?.let { "当前命中：${it.label}" }
-                                ?: if (state.source == UpdateSource.AUTO) "直连失败时自动回退两条国内加速线路" else "已指定 ${state.source.label}"
+                                ?: if (state.source == UpdateSource.AUTO) "直连失败时依次尝试加速线路" else "已指定 ${state.source.label}"
                             Text(routeHint, color = Muted, fontSize = 11.sp)
                         }
                     }
@@ -480,11 +481,7 @@ internal fun UpdateDialogs(state: UpdateUiState, model: UpdateViewModel, activit
                         }
 
                         if (state.error != null) {
-                            val fallbackSource = if (state.source == UpdateSource.PROXY_PRIMARY) {
-                                UpdateSource.PROXY_BACKUP
-                            } else {
-                                UpdateSource.PROXY_PRIMARY
-                            }
+                            val fallbackSource = UpdateSources.nextProxy(state.source)
                             Surface(
                                 shape = RoundedCornerShape(16.dp),
                                 color = StatusWarnSoft,

@@ -125,6 +125,7 @@ class CloudAccountClient internal constructor(http: OkHttpClient, private val ap
         }
     }
     private fun json(credentials: AccountCredentials,path: String,params: Map<String,String> = emptyMap(),body: ByteArray? = null,gzip: Boolean=false,
+        responseLimit: Int = DEFAULT_RESPONSE_LIMIT,
         onGatewayLogin: ((String?) -> Unit)? = null): JSONObject {
         checkCookie(credentials.cookie)
         if (!validIdentifier(credentials.deviceId) || !validIdentifier(credentials.installId))
@@ -145,7 +146,7 @@ class CloudAccountClient internal constructor(http: OkHttpClient, private val ap
         return transport.execute(request.build()) { response ->
             val gatewayLogin = safeGatewayLogin(response.header("X-Tt-Agw-Login"))
             onGatewayLogin?.invoke(gatewayLogin)
-            val text = try { cloudResponse(response) } catch (error: AccountProtocolException) {
+            val text = try { cloudResponse(response, responseLimit) } catch (error: AccountProtocolException) {
                 if (!error.emptyResponse) throw error
                 // 空响应只报固定阶段与传输结果，不带请求地址、账号、Cookie 或设备身份（同步自 hongguoTV 3d319a6）。
                 val stage = when (path) {
@@ -224,7 +225,8 @@ class CloudAccountClient internal constructor(http: OkHttpClient, private val ap
             ?: throw IOException("云端历史数据格式已变化")
         val progress=parseProgress(rows)
         if(progress.isEmpty()) return emptyList()
-        val details=json(credentials,"/reading/bookapi/multi-detail/v1/",mapOf("book_id" to progress.map { it.series.id }.joinToString(","),"book_type" to "2"))
+        val details=json(credentials,"/reading/bookapi/multi-detail/v1/",mapOf("book_id" to progress.map { it.series.id }.joinToString(","),"book_type" to "2"),
+            responseLimit = DETAIL_RESPONSE_LIMIT)
             .optJSONArray("data") ?: throw IOException("云端剧集资料格式已变化")
         val series=details.objects().associate { row ->
             row.str("book_id") to Series(row.str("book_id"),row.str("book_name"),cleanUrl(row.str("thumb_url")),row.str("abstract"),episodeBadge(row))
@@ -253,13 +255,30 @@ class CloudAccountClient internal constructor(http: OkHttpClient, private val ap
         return likes.map { it.copy(series=detailedSeries(details[it.series.id],it.series)) }
     }
     /** List rows often carry a synopsis as the title or nothing at all, so names come from the detail batch.
-     *  Only an expired session stops the read: without details the list still shows. */
-    private fun detailRows(credentials: AccountCredentials,ids: List<String>): Map<String,JSONObject> {
-        if(ids.isEmpty()) return emptyMap()
+     *  Only an expired session stops the read: without details the list still shows.
+     *  If a batch fails (oversize/transient refusal/timeout), split once down to smaller chunks before giving up.
+     */
+    private fun detailRows(credentials: AccountCredentials, ids: List<String>, depth: Int = 0): Map<String, JSONObject> {
+        if (ids.isEmpty()) return emptyMap()
         return try {
-            json(credentials,"/reading/bookapi/multi-detail/v1/",mapOf("book_id" to ids.joinToString(","),"book_type" to "2"))
-                .optJSONArray("data")?.objects().orEmpty().associateBy { it.str("book_id") }
-        } catch (problem: AccountProtocolException) { if (problem.requiresLogin) throw problem; emptyMap() }
+            json(
+                credentials,
+                "/reading/bookapi/multi-detail/v1/",
+                mapOf("book_id" to ids.joinToString(","), "book_type" to "2"),
+                responseLimit = DETAIL_RESPONSE_LIMIT,
+            ).optJSONArray("data")?.objects().orEmpty()
+                .associateBy { it.str("book_id").ifBlank { it.str("series_id") } }
+                .filterKeys { it.isNotEmpty() }
+        } catch (problem: AccountProtocolException) {
+            if (problem.requiresLogin) throw problem
+            if (ids.size > 1 && depth < 2) {
+                val mid = ids.size / 2
+                detailRows(credentials, ids.subList(0, mid), depth + 1) +
+                    detailRows(credentials, ids.subList(mid, ids.size), depth + 1)
+            } else {
+                emptyMap()
+            }
+        }
     }
     private fun detailedSeries(row: JSONObject?,fallback: Series): Series {
         if(row==null) return fallback
@@ -280,22 +299,31 @@ class CloudAccountClient internal constructor(http: OkHttpClient, private val ap
      * from the detail batch. `video/info` (charlie901208/HGTV AccountParser.favorites) stays as the fallback
      * when the light list fails or is empty, for accounts still on the old logic.
      */
-    fun favorites(credentials: AccountCredentials): List<CloudFavorite> {
+    /** Lightweight shelf check: reads only the ID list (or legacy shelf fallback), without batching multi-detail. */
+    fun favoriteShelf(credentials: AccountCredentials): List<CloudFavorite> {
         val light = try { parseFavoriteList(json(credentials,"/reading/bookapi/bookshelf/video/list/v1/")) }
             catch (problem: AccountProtocolException) { if (problem.requiresLogin) throw problem; null }
             catch (cancelled: java.io.InterruptedIOException) { throw cancelled }
             catch (_: IOException) { null }
         if (light == null) return parseFavorites(json(credentials,"/reading/bookapi/bookshelf/video/info/v1/"))
         if (light.isEmpty()) {
-            // The light list already answered; the legacy shelf can only add rows, never turn that answer into an error.
             return try { parseFavorites(json(credentials,"/reading/bookapi/bookshelf/video/info/v1/")) }
                 catch (problem: AccountProtocolException) { if (problem.requiresLogin) throw problem; emptyList() }
                 catch (cancelled: java.io.InterruptedIOException) { throw cancelled }
                 catch (_: IOException) { emptyList() }
         }
-        val details = light.take(FAVORITE_DETAIL_LIMIT).map { it.series.id }.chunked(50)
+        return light
+    }
+
+    fun favorites(credentials: AccountCredentials): List<CloudFavorite> {
+        val shelf = favoriteShelf(credentials)
+        val missing = shelf.take(FAVORITE_DETAIL_LIMIT)
+            .filter { it.series.title.isBlank() || it.series.title == "剧集 ${it.series.id}" || it.series.cover.isBlank() }
+            .map { it.series.id }
+        if (missing.isEmpty()) return shelf
+        val details = missing.chunked(DETAIL_BATCH_SIZE)
             .fold(emptyMap<String,JSONObject>()) { all, ids -> all + detailRows(credentials, ids) }
-        return light.map { it.copy(series=detailedSeries(details[it.series.id],it.series)) }
+        return shelf.map { it.copy(series=detailedSeries(details[it.series.id],it.series)) }
     }
     /** Video shelf only (novel bookshelf/add can acknowledge without changing video favorites).
      * Protocol reference: HGTV videoShelf public request model.
@@ -313,20 +341,56 @@ class CloudAccountClient internal constructor(http: OkHttpClient, private val ap
     }
     /** Protocol reference: charlie901208/HGTV feat/phone-login, accountReserves.
      * Keep the two upstream categories separate; an unpublished series is never playable.
-     * The upstream pagination contract is unverified, so expose only this requested batch.
+     * Paginates up to 100 items and backfills missing upcoming release times from the official search card.
      */
     fun reservations(credentials: AccountCredentials,online: Boolean): List<CloudReservation> {
-        val raw=json(credentials,"/reading/user/subscribe/list/v0/",mapOf(
-            "offset" to "0","limit" to "20","is_online" to online.toString(),"tab_type" to "13",
-            "subscribe_order_type" to "0","swipe_type" to "0","need_calendar_schema" to "false","subscribe_offset" to "0"))
-        val rows=parseReservations(raw,online)
-        if(!online) return rows
+        val collected = ArrayList<CloudReservation>()
+        val seen = LinkedHashSet<String>()
+        val pageSize = 20
+        for (page in 0 until 5) {
+            val offset = page * pageSize
+            val raw = try {
+                json(credentials,"/reading/user/subscribe/list/v0/",mapOf(
+                    "offset" to offset.toString(),"limit" to pageSize.toString(),"is_online" to online.toString(),"tab_type" to "13",
+                    "subscribe_order_type" to "0","swipe_type" to "0","need_calendar_schema" to "false","subscribe_offset" to offset.toString()))
+            } catch (problem: AccountProtocolException) {
+                if (page == 0 || problem.requiresLogin) throw problem
+                break
+            } catch (error: IOException) {
+                if (page == 0) throw error
+                break
+            }
+            val pageRows = parseReservations(raw, online)
+            var added = 0
+            for (row in pageRows) {
+                if (seen.add(row.series.id)) {
+                    collected.add(row)
+                    added++
+                }
+            }
+            if (pageRows.size < pageSize || added == 0) break
+        }
+        val rows = collected.toList()
+        if (!online) {
+            var enriched = 0
+            return rows.map { row ->
+                if (row.publishAt > 0 || row.publishText.isNotBlank() || enriched >= 12) return@map row
+                val rawId = row.series.id.removePrefix("reservation:")
+                if (!rawId.matches(Regex("[0-9]{1,30}"))) return@map row
+                enriched++
+                val release = runCatching { com.hongguo.api.service.Client.upcomingRelease(rawId, row.series.title) }.getOrNull()
+                    ?: return@map row
+                val text = (release["text"] as? String).orEmpty().trim()
+                val stamp = (release["publish_at"] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
+                if (text.isEmpty() && stamp == 0L) row
+                else row.copy(publishAt = if (stamp > 0L) stamp else row.publishAt, publishText = text.ifEmpty { row.publishText })
+            }
+        }
         val missing=rows.filter { EpisodeSummary.total(it.series.badge)==0 }.map { it.series.id }
         if(missing.isEmpty()) return rows
         // Optional batch metadata: its failure must not hide a valid reservation list.
         val totals=runCatching {
-            json(credentials,"/reading/bookapi/multi-detail/v1/",mapOf("book_id" to missing.joinToString(","),"book_type" to "2"))
-                .optJSONArray("data")?.objects().orEmpty().associate { it.str("book_id") to episodeBadge(it) }
+            detailRows(credentials, missing).mapValues { (_, obj) -> episodeBadge(obj) }
         }.getOrDefault(emptyMap())
         return rows.map { row -> totals[row.series.id]?.takeIf { it.isNotBlank() }?.let { row.copy(series=row.series.copy(badge=it)) } ?: row }
     }
@@ -354,6 +418,9 @@ class CloudAccountClient internal constructor(http: OkHttpClient, private val ap
     }
     companion object {
         private const val FAVORITE_DETAIL_LIMIT = 200
+        private const val DETAIL_BATCH_SIZE = 20
+        private const val DEFAULT_RESPONSE_LIMIT = 2 * 1024 * 1024
+        private const val DETAIL_RESPONSE_LIMIT = 8 * 1024 * 1024
         /** `video/list` light rows: series_id, book_type, collect_time, last_operate_time, modify_time … no names. */
         fun parseFavoriteList(raw: JSONObject): List<CloudFavorite> {
             val data=raw.optJSONObject("data") ?: throw IOException("账户收藏数据格式已变化")
@@ -442,9 +509,21 @@ class CloudAccountClient internal constructor(http: OkHttpClient, private val ap
                 if(title.isBlank()) return@mapNotNull null
                 if(row.has("is_online") && row.optBoolean("is_online")!=online) return@mapNotNull null
                 val cover=row.str("series_cover_url").ifBlank { video.str("cover") }.ifBlank { video.str("cover_url") }.ifBlank { video.str("thumb_url") }
-                val stamp=row.optLong("schedule_publish_time").coerceAtLeast(0).let { if(it in 1..9999999999L) it*1000 else it }
+                val rawStamp = listOf(
+                    row.optLong("schedule_publish_time"), video.optLong("schedule_publish_time"),
+                    row.optLong("expected_publish_time"), video.optLong("expected_publish_time"),
+                    row.optLong("publish_time"), video.optLong("publish_time"),
+                    row.optLong("online_time"), video.optLong("online_time"),
+                ).firstOrNull { it > 0L } ?: 0L
+                val stamp = rawStamp.coerceAtLeast(0).let { if (it in 1..9999999999L) it * 1000 else it }
+                val publishText = listOf(
+                    row.str("expected_rec_text"), video.str("expected_rec_text"),
+                    row.str("sub_info"), video.str("sub_info"),
+                    row.str("release_time_text"), video.str("release_time_text"),
+                    row.str("online_time_text"), video.str("online_time_text"),
+                ).firstOrNull { it.isNotBlank() }.orEmpty()
                 val series=Series(id,title,cleanUrl(cover),video.str("video_desc").ifBlank { row.str("abstract") }.ifBlank { row.str("item_desc") },if(online) episodeBadge(video).ifBlank { episodeBadge(row) }.ifBlank { "已上线" } else "待上线",video.str("category"))
-                CloudReservation(series,online,stamp,row.str("expected_rec_text"))
+                CloudReservation(series,online,stamp,publishText)
             }.distinctBy { it.series.id }
             if(rows.length()>0 && result.isEmpty()) throw IOException("预约条目格式已变化，请稍后重试")
             return result

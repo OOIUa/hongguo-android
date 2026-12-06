@@ -10,6 +10,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -40,9 +41,13 @@ internal fun LocalFavoritesScreen(state: HongguoUiState, model: HongguoViewModel
     var confirmClear by rememberSaveable(state.historyOwnerId) { mutableStateOf(false) }
     val entries = state.chaseFavorites.map { it.entry }
     val canClear = state.historyOwnerId == null && state.favorites.isNotEmpty()
+    LaunchedEffect(state.historyOwnerId) {
+        model.backfillPlaceholderFavoritesIfNeeded()
+    }
     Column(Modifier.fillMaxSize().testTag("local_favorites_screen")) {
         LocalPageHeader("我的收藏", "local_favorites_back", model::closeMyLibrary, entries.isNotEmpty(), managing,
-            { managing = !managing }, { confirmClear = true }, "favorites", showClear = canClear)
+            { managing = !managing }, { confirmClear = true }, "favorites", showClear = canClear,
+            onRefresh = if (state.historyOwnerId != null) model::reloadLibrary else null)
         LocalLibraryList(entries, false, managing, model, Modifier.fillMaxWidth().weight(1f), state.libraryError ?: state.chaseFavoritesError)
     }
     if (confirmClear) LocalClearDialog(false, model) { confirmClear = false }
@@ -50,12 +55,18 @@ internal fun LocalFavoritesScreen(state: HongguoUiState, model: HongguoViewModel
 
 @Composable
 private fun LocalPageHeader(title: String, backTag: String, onBack: () -> Unit, hasEntries: Boolean, managing: Boolean,
-                            onManage: () -> Unit, onClear: () -> Unit, kind: String, showClear: Boolean = true) {
+                            onManage: () -> Unit, onClear: () -> Unit, kind: String, showClear: Boolean = true,
+                            onRefresh: (() -> Unit)? = null) {
     Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 12.dp, top = 2.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = onBack, modifier = Modifier.testTag(backTag)) {
             Icon(AppIcons.ArrowBack, "返回", tint = Ink)
         }
         Text(title, color = Ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+        if (onRefresh != null) {
+            IconButton(onClick = onRefresh, modifier = Modifier.testTag("refresh_$kind")) {
+                Icon(AppIcons.Refresh, "刷新收藏", tint = Muted)
+            }
+        }
         if (hasEntries) {
             if (managing && showClear) TextButton(onClick = onClear, modifier = Modifier.testTag("clear_$kind")) { Text("清空") }
             TextButton(onClick = onManage, modifier = Modifier.testTag("library_manage")) { Text(if (managing) "完成" else "管理", color = Muted) }

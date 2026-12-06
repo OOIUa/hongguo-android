@@ -7,6 +7,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -88,6 +90,14 @@ internal fun SearchScreen(state: HongguoUiState, model: HongguoViewModel, trendi
                             keyboard?.hide(); focus.clearFocus(); model.pickSuggestion(it)
                         }
                     }
+                    if (!state.searching && state.searchedQuery.isBlank() && state.searchHistory.isNotEmpty()) {
+                        SearchHistorySection(
+                            history = state.searchHistory,
+                            onPick = { keyboard?.hide(); focus.clearFocus(); model.pickSuggestion(it) },
+                            onRemove = model::removeSearchHistory,
+                            onClear = model::clearSearchHistory,
+                        )
+                    }
                     if (!state.searching && state.searchedQuery.isBlank() && trending.isNotEmpty()) {
                         TrendingList(trending, open)
                     }
@@ -122,7 +132,9 @@ internal fun SearchScreen(state: HongguoUiState, model: HongguoViewModel, trendi
         SearchStatus(state, model)
         LazyColumn(Modifier.fillMaxWidth().weight(1f).testTag("search_results"), state = list,
             contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            searchResultItems(state, model, trending, open)
+            searchResultItems(state, model, trending, open) {
+                keyboard?.hide(); focus.clearFocus(); model.pickSuggestion(it)
+            }
         }
     }
 }
@@ -190,11 +202,23 @@ private fun LazyListScope.searchResultItems(
     model: HongguoViewModel,
     trending: List<DramaCard>,
     onOpen: (DramaCard) -> Unit,
+    onPickHistory: ((String) -> Unit)? = null,
 ) {
+    if (!state.searching && state.searchedQuery.isBlank() && state.searchHistory.isNotEmpty() && onPickHistory != null) {
+        item(key = "search_history") {
+            SearchHistorySection(
+                history = state.searchHistory,
+                onPick = onPickHistory,
+                onRemove = model::removeSearchHistory,
+                onClear = model::clearSearchHistory,
+            )
+        }
+    }
     if (state.results.isEmpty() && !state.searching && state.searchError == null &&
         state.searchedQuery.isBlank() && trending.isNotEmpty()) {
         item { TrendingList(trending, onOpen) }
-    } else if (state.results.isEmpty() && !state.searching && state.searchError == null) {
+    } else if (state.results.isEmpty() && !state.searching && state.searchError == null &&
+        (state.searchedQuery.isNotBlank() || state.searchHistory.isEmpty())) {
         item {
             EmptyPrompt(if (state.searchedQuery.isBlank()) "搜索你想看的短剧" else "没有找到相关剧集",
                 if (state.searchedQuery.isBlank()) "输入剧名或关键词，查看完整选集。" else "试试缩短关键词，或换个剧名再搜索。")
@@ -259,6 +283,75 @@ internal fun FailurePanel(message: String, onRetry: () -> Unit, tag: String = "r
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(message, modifier = Modifier.weight(1f), color = NoticeText, fontSize = 14.sp, lineHeight = 22.sp)
             TextButton(onClick = onRetry, modifier = Modifier.testTag(tag)) { Text("重试", fontSize = 14.sp) }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SearchHistorySection(
+    history: List<String>,
+    onPick: (String) -> Unit,
+    onRemove: (String) -> Unit,
+    onClear: () -> Unit,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).testTag("search_history"),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("最近搜索", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            Text(
+                text = "清空",
+                color = Muted,
+                fontSize = 13.sp,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(role = Role.Button, onClickLabel = "清空搜索历史", onClick = onClear)
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                    .testTag("search_history_clear"),
+            )
+        }
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            history.forEach { term ->
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = Cream,
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .clickable(role = Role.Button, onClickLabel = "搜索 $term") { onPick(term) }
+                            .padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = term,
+                            color = Ink,
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable(role = Role.Button, onClickLabel = "删除搜索记录 $term") { onRemove(term) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(AppIcons.Close, null, tint = Muted, modifier = Modifier.size(13.dp))
+                        }
+                    }
+                }
+            }
         }
     }
 }

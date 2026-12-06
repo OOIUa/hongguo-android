@@ -162,6 +162,24 @@ class UpdateHttpTest {
         assertTrue(connections.all { it.closed })
     }
 
+    @Test fun autoFetchesManifestFromMonlorAfterEarlierRoutesFail() = runBlocking {
+        val seen = mutableListOf<URI>()
+        val sources = mutableListOf<UpdateSource>()
+        val monlor = "https://gh.monlor.com/$manifestUrl"
+        val update = UpdateRepository { uri ->
+            seen += uri
+            if (uri.toString() == monlor) FakeHttps(monlor, 200, manifest)
+            else FakeHttps(uri.toString(), 503)
+        }.check(manifestUrl, repository, UpdateSource.AUTO) { sources += it }
+
+        assertEquals(3L, update.versionCode)
+        assertEquals(listOf("github.com", "gh-proxy.com", "ghfast.top", "gh.monlor.com"), seen.map { it.host })
+        assertEquals(
+            listOf(UpdateSource.DIRECT, UpdateSource.PROXY_PRIMARY, UpdateSource.PROXY_BACKUP, UpdateSource.PROXY_MONLOR),
+            sources,
+        )
+    }
+
     @Test fun invalidMetadataIsAFailedRouteEvenWhenHttpWasSuccessful() = runBlocking {
         val badBodies = listOf(
             manifest.toString(Charsets.UTF_8).replace("a".repeat(64), "g".repeat(64)).toByteArray(),
@@ -179,19 +197,19 @@ class UpdateHttpTest {
         }
     }
 
-    @Test fun manualProxyDoesNotTryOtherRoutesAfterFailure() = runBlocking {
+    @Test fun manualMonlorDoesNotTryOtherRoutesAfterFailure() = runBlocking {
         var calls = 0
         val sources = mutableListOf<UpdateSource>()
         try {
             UpdateRepository { uri ->
                 calls++
-                assertEquals("gh-proxy.com", uri.host)
+                assertEquals("https://gh.monlor.com/$manifestUrl", uri.toString())
                 FakeHttps(uri.toString(), 502)
-            }.check(manifestUrl, repository, UpdateSource.PROXY_PRIMARY) { sources.add(it) }
+            }.check(manifestUrl, repository, UpdateSource.PROXY_MONLOR) { sources.add(it) }
             fail("A failed manual route must fail")
         } catch (error: IOException) { assertStableUpdateError(error, "UPDATE_CHECK_HTTP_502") }
         assertEquals(1, calls)
-        assertEquals(listOf(UpdateSource.PROXY_PRIMARY), sources)
+        assertEquals(listOf(UpdateSource.PROXY_MONLOR), sources)
     }
 
     @Test fun rejectsProxyRedirectToAnArbitraryNestedTargetBeforeNextConnection() = runBlocking {

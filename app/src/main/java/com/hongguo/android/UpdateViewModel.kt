@@ -237,7 +237,6 @@ class UpdateViewModel internal constructor(
                     if (version == downloadVersion) mutableState.update {
                         it.copy(
                             activeSource = active,
-                            downloadProgress = 0f,
                             status = "正在通过${active.label}下载更新…",
                         )
                     }

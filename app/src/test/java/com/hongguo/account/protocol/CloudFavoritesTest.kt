@@ -74,6 +74,37 @@ class CloudFavoritesTest {
         assertEquals(listOf(LIST), paths())
     }
 
+    @Test fun failedDetailBatchSplitsAndRecoversMetadata() {
+        replies[LIST] = """{"code":0,"data":{"video_shelf_info":[
+            {"series_id":"7700000000000000001","book_type":2,"collect_time":1762000001},
+            {"series_id":"7700000000000000002","book_type":2,"collect_time":1762000002},
+            {"series_id":"7700000000000000003","book_type":2,"collect_time":1762000003},
+            {"series_id":"7700000000000000004","book_type":2,"collect_time":1762000004}]}}"""
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (request.requestUrl!!.encodedPath == LIST) return MockResponse().setBody(replies[LIST]!!)
+                val ids = request.requestUrl!!.queryParameter("book_id").orEmpty().split(',').filter { it.isNotBlank() }
+                // Full 4-item batch fails with a server refusal; split 2-item batches succeed.
+                if (ids.size >= 4) return MockResponse().setBody("""{"code":4,"message":"too large"}""")
+                val items = ids.joinToString(",") { id ->
+                    """{"book_id":"$id","book_name":"短剧$id","thumb_url":"https://p.example.invalid/$id.jpg","episode_cnt":60}"""
+                }
+                return MockResponse().setBody("""{"code":0,"data":[$items]}""")
+            }
+        }
+        val rows = client().favorites(credentials)
+        assertEquals(4, rows.size)
+        assertTrue(rows.all { it.series.title.startsWith("短剧") && it.series.cover.startsWith("https://") })
+    }
+
+    @Test fun favoriteShelfSkipsMultiDetailRequests() {
+        replies[LIST] = """{"code":0,"data":{"video_shelf_info":[
+            {"series_id":"7700000000000000001","book_type":2,"collect_time":1762000001}]}}"""
+        val rows = client().favoriteShelf(credentials)
+        assertEquals(listOf("7700000000000000001"), rows.map { it.series.id })
+        assertEquals(listOf(LIST), paths())
+    }
+
     private companion object {
         const val LIST = "/reading/bookapi/bookshelf/video/list/v1/"
         const val INFO = "/reading/bookapi/bookshelf/video/info/v1/"

@@ -943,6 +943,24 @@ internal fun PlaybackSettingsScreen(state: HongguoUiState, model: HongguoViewMod
                     tag = "settings_auto_pip",
                     onChange = model::setAutoPictureInPicture,
                 )
+                HorizontalDivider(
+                    color = Line.copy(alpha = 0.55f),
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+                SettingSwitch(
+                    title = "后台播放（息屏听剧）",
+                    subtitle = "切出应用或锁屏时继续播放音频，并显示锁屏与通知栏播控",
+                    checked = state.backgroundPlayback,
+                    tag = "settings_background_playback",
+                    onChange = model::setBackgroundPlayback,
+                )
+                SettingSwitch(
+                    title = "竖屏默认隐藏状态栏",
+                    subtitle = "竖屏播放时自动隐藏顶部时间与电量栏；也可随时双指放大/捏合切换沉浸模式",
+                    checked = state.portraitHideStatusBar,
+                    tag = "settings_portrait_hide_status_bar",
+                    onChange = model::setPortraitHideStatusBar,
+                )
             }
         }
         Surface(

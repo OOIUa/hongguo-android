@@ -3,6 +3,7 @@ package com.hongguo.android
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,13 +13,17 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
@@ -68,11 +73,42 @@ private enum class LoginMethod(val label: String, val tag: String, val icon: Ima
 
 private val MainlandMobile = Regex("1[3-9][0-9]{9}")
 
+internal data class PhoneRegion(val code: String, val name: String)
+
+internal val PhoneRegions = listOf(
+    PhoneRegion("86", "中国大陆"),
+    PhoneRegion("852", "中国香港"),
+    PhoneRegion("853", "中国澳门"),
+    PhoneRegion("886", "中国台湾"),
+    PhoneRegion("1", "美国 / 加拿大"),
+    PhoneRegion("81", "日本"),
+    PhoneRegion("82", "韩国"),
+    PhoneRegion("65", "新加坡"),
+    PhoneRegion("60", "马来西亚"),
+    PhoneRegion("44", "英国"),
+    PhoneRegion("61", "澳大利亚"),
+    PhoneRegion("49", "德国"),
+)
+
 /** Digits of a typed or autofilled number; a pasted +86 prefix is dropped rather than truncating the number. */
 internal fun mainlandPhoneDigits(raw: String): String {
     val digits = raw.filter(Char::isDigit)
     return (if (digits.length > 11 && digits.startsWith("86")) digits.drop(2) else digits).take(11)
 }
+
+internal fun regionalPhoneDigits(raw: String, countryCode: String): String {
+    if (countryCode == "86") return mainlandPhoneDigits(raw)
+    val digits = raw.filter(Char::isDigit)
+    return (if (raw.trimStart().startsWith("+") && digits.length > countryCode.length && digits.startsWith(countryCode)) {
+        digits.drop(countryCode.length)
+    } else digits).take(15)
+}
+
+internal fun isValidRegionalPhone(digits: String, countryCode: String): Boolean =
+    if (countryCode == "86") MainlandMobile.matches(digits) else digits.length in 5..15 && digits.all(Char::isDigit)
+
+internal fun formattedPhoneForSend(digits: String, countryCode: String): String =
+    if (countryCode == "86") digits else "+$countryCode $digits"
 
 /** Shows `13800138000` as `138 0013 8000`; the field's value stays digits only. */
 internal object MainlandPhoneTransformation : VisualTransformation {
@@ -156,15 +192,18 @@ internal fun AccountLoginMethods(state: AccountState, model: AccountViewModel) {
 @Composable
 private fun ColumnScope.PhoneLoginForm(state: AccountState, model: AccountViewModel) {
     // Phone number and one-time code deliberately stay in memory, outside saved instance state.
+    var countryCode by rememberSaveable { mutableStateOf("86") }
+    var showRegionPicker by remember { mutableStateOf(false) }
     var phone by remember { mutableStateOf("") }
     var code by remember { mutableStateOf("") }
     // Keeps the code step on screen while a resend or verification is in flight.
     var resending by remember { mutableStateOf(false) }
     var submitted by remember { mutableStateOf(false) }
     LaunchedEffect(state.busy) { if (!state.busy) { resending = false; submitted = false } }
-    val valid = MainlandMobile.matches(phone)
+    val valid = isValidRegionalPhone(phone, countryCode)
     val codeStep = state.phoneStep == PhoneStep.CODE_SENT || (state.busy && (resending || submitted))
     val canSend = !state.busy && valid && state.phoneRemainingSeconds <= 0
+    val sendValue = { formattedPhoneForSend(phone, countryCode) }
     val verify = {
         if (!state.busy && code.length >= 4) { submitted = true; model.verifySms(code); code = "" }
     }
@@ -179,17 +218,35 @@ private fun ColumnScope.PhoneLoginForm(state: AccountState, model: AccountViewMo
     if (!codeStep) {
         OutlinedTextField(
             value = phone,
-            onValueChange = { phone = mainlandPhoneDigits(it) },
+            onValueChange = { phone = regionalPhoneDigits(it, countryCode) },
             label = { Text("手机号") },
-            prefix = { Text("+86  ", color = Muted, fontWeight = FontWeight.SemiBold) },
+            leadingIcon = {
+                Row(
+                    modifier = Modifier
+                        .padding(start = 10.dp, end = 4.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(enabled = !state.busy, onClickLabel = "选择国家或地区区号") { showRegionPicker = true }
+                        .padding(horizontal = 6.dp, vertical = 6.dp)
+                        .testTag("account_phone_region"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text("+$countryCode", color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Icon(AppIcons.ExpandMore, null, modifier = Modifier.size(16.dp), tint = Muted)
+                }
+            },
             singleLine = true,
             shape = RoundedCornerShape(14.dp),
             colors = fieldColors,
-            visualTransformation = MainlandPhoneTransformation,
+            visualTransformation = if (countryCode == "86") MainlandPhoneTransformation else VisualTransformation.None,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone, imeAction = ImeAction.Send),
-            keyboardActions = KeyboardActions(onSend = { if (canSend) model.sendSms(phone) }),
-            isError = phone.length == 11 && !valid,
-            supportingText = if (phone.length == 11 && !valid) ({ Text("请输入有效的中国大陆手机号") }) else null,
+            keyboardActions = KeyboardActions(onSend = { if (canSend) model.sendSms(sendValue()) }),
+            isError = (countryCode == "86" && phone.length == 11 && !valid) || (countryCode != "86" && phone.isNotEmpty() && phone.length < 5),
+            supportingText = if (countryCode == "86" && phone.length == 11 && !valid) ({
+                Text("请输入有效的中国大陆手机号")
+            }) else if (countryCode != "86" && phone.isNotEmpty() && phone.length < 5) ({
+                Text("请输入 5—15 位手机号")
+            }) else null,
             trailingIcon = if (phone.isEmpty() || state.busy) null else ({
                 IconButton(onClick = { phone = "" }, modifier = Modifier.testTag("account_phone_clear")) {
                     Icon(AppIcons.Close, "清空手机号", Modifier.size(18.dp), tint = Muted)
@@ -202,7 +259,7 @@ private fun ColumnScope.PhoneLoginForm(state: AccountState, model: AccountViewMo
                 .testTag("account_phone"),
         )
         Button(
-            onClick = { model.sendSms(phone) },
+            onClick = { model.sendSms(sendValue()) },
             enabled = canSend,
             shape = RoundedCornerShape(14.dp),
             colors = ButtonDefaults.buttonColors(
@@ -226,11 +283,27 @@ private fun ColumnScope.PhoneLoginForm(state: AccountState, model: AccountViewMo
                 fontWeight = FontWeight.Bold,
             )
         }
+        if (showRegionPicker) {
+            PhoneRegionPickerDialog(
+                selectedCode = countryCode,
+                onSelect = { next ->
+                    countryCode = next
+                    phone = regionalPhoneDigits(phone, next)
+                    showRegionPicker = false
+                },
+                onDismiss = { showRegionPicker = false },
+            )
+        }
     } else {
         val focus = remember { FocusRequester() }
         LaunchedEffect(Unit) { focus.requestFocus() }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            val masked = state.phoneMasked.ifEmpty { phone.take(3) + "****" + phone.takeLast(4) }
+            val fallbackMasked = if (countryCode == "86") {
+                phone.take(3) + "****" + phone.takeLast(4)
+            } else {
+                "+$countryCode ${phone.take(2)}****${phone.takeLast(2)}"
+            }
+            val masked = state.phoneMasked.ifEmpty { fallbackMasked }
             Text("验证码已发送至 $masked", Modifier.weight(1f), color = Muted, fontSize = 13.sp)
             TextButton(onClick = { model.cancelLogin(); code = "" }, modifier = Modifier.testTag("account_sms_cancel")) {
                 Text("更换手机号", color = AccentInk)
@@ -271,7 +344,7 @@ private fun ColumnScope.PhoneLoginForm(state: AccountState, model: AccountViewMo
             Text(if (submitted) "正在验证…" else "验证并登录", fontSize = 15.sp, fontWeight = FontWeight.Bold)
         }
         TextButton(
-            onClick = { resending = true; code = ""; model.sendSms(phone) },
+            onClick = { resending = true; code = ""; model.sendSms(sendValue()) },
             enabled = !state.busy && state.phoneRemainingSeconds <= 0,
             modifier = Modifier.align(Alignment.CenterHorizontally).testTag("account_sms_send"),
         ) {
@@ -349,4 +422,77 @@ private fun QrLoginForm(state: AccountState, model: AccountViewModel) {
             ) { Text("取消登录", color = Muted) }
         }
     }
+}
+
+@Composable
+private fun PhoneRegionPickerDialog(
+    selectedCode: String,
+    onSelect: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var custom by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("选择国家 / 地区区号", fontSize = 18.sp, fontWeight = FontWeight.Bold) },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedTextField(
+                        value = custom,
+                        onValueChange = { custom = it.filter(Char::isDigit).take(4) },
+                        label = { Text("自定义区号") },
+                        prefix = { Text("+") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { if (custom.isNotEmpty()) onSelect(custom) }),
+                        modifier = Modifier.weight(1f).testTag("account_phone_region_custom"),
+                    )
+                    Button(
+                        onClick = { if (custom.isNotEmpty()) onSelect(custom) },
+                        enabled = custom.isNotEmpty(),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.testTag("account_phone_region_custom_confirm"),
+                    ) { Text("使用") }
+                }
+                HorizontalDivider(color = Line, modifier = Modifier.padding(vertical = 4.dp))
+                PhoneRegions.forEach { region ->
+                    val selected = region.code == selectedCode
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (selected) SoftOrange else Color.Transparent)
+                            .clickable { onSelect(region.code) }
+                            .padding(horizontal = 10.dp, vertical = 10.dp)
+                            .testTag("account_phone_region_${region.code}"),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = region.name,
+                            color = if (selected) AccentInk else Ink,
+                            fontSize = 14.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                        )
+                        Text(
+                            text = "+${region.code}",
+                            color = if (selected) AccentInk else Muted,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("关闭") }
+        },
+    )
 }

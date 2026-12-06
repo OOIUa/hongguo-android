@@ -10,19 +10,33 @@ class UpdateSourcesTest {
 
     @Test fun automaticOrderAndManualSelectionRemainExplicit() {
         val routes = UpdateSources.routes(apk, UpdateSource.AUTO)
-        assertEquals(listOf(UpdateSource.DIRECT, UpdateSource.PROXY_PRIMARY, UpdateSource.PROXY_BACKUP), routes.map { it.source })
+        assertEquals(
+            listOf(UpdateSource.DIRECT, UpdateSource.PROXY_PRIMARY, UpdateSource.PROXY_BACKUP, UpdateSource.PROXY_MONLOR),
+            routes.map { it.source },
+        )
         assertEquals(apk, routes.first().url)
         assertEquals("https://gh-proxy.com/$apk", routes[1].url)
         assertEquals("https://ghfast.top/$apk", routes[2].url)
+        assertEquals("https://gh.monlor.com/$apk", routes[3].url)
+        assertEquals("https://gh.monlor.com/$manifest", UpdateSources.routes(manifest, UpdateSource.PROXY_MONLOR).single().url)
         for (source in UpdateSource.entries.filter { it != UpdateSource.AUTO }) {
             assertEquals(1, UpdateSources.routes(manifest, source).size)
             assertEquals(source, UpdateSources.routes(manifest, source).single().source)
         }
     }
 
+    @Test fun switchingProxyAfterAnErrorCyclesThroughEveryAccelerator() {
+        assertEquals(UpdateSource.PROXY_PRIMARY, UpdateSources.nextProxy(UpdateSource.AUTO))
+        assertEquals(UpdateSource.PROXY_PRIMARY, UpdateSources.nextProxy(UpdateSource.DIRECT))
+        assertEquals(UpdateSource.PROXY_BACKUP, UpdateSources.nextProxy(UpdateSource.PROXY_PRIMARY))
+        assertEquals(UpdateSource.PROXY_MONLOR, UpdateSources.nextProxy(UpdateSource.PROXY_BACKUP))
+        assertEquals(UpdateSource.PROXY_PRIMARY, UpdateSources.nextProxy(UpdateSource.PROXY_MONLOR))
+    }
+
     @Test fun canonicalAndProxyReleaseUrlsAndSignedGithubAssetsAreAccepted() {
         for (url in listOf(apk, manifest, "https://gh-proxy.com/$apk", "https://ghfast.top/$manifest",
-            "https://release-assets.githubusercontent.com/asset/file?sig=public-test", "https://objects.githubusercontent.com/asset?download=1")) {
+            "https://gh.monlor.com/$manifest", "https://release-assets.githubusercontent.com/asset/file?sig=public-test",
+            "https://objects.githubusercontent.com/asset?download=1")) {
             assertEquals(url, UpdateSources.checkedTransportUri(url).toString())
         }
     }
@@ -40,7 +54,9 @@ class UpdateSourcesTest {
             "https://gh-proxy.com/https://ghfast.top/$apk", "https://ghfast.top/$apk?query=fixture",
             "https://gh-proxy.com.attacker.example/$apk", "https://user:fixture@gh-proxy.com/$apk",
             "https://gh-proxy.com:444/$apk", "https://ghfast.top/https://github.com/O/R/releases/download/v1/a%252f.apk",
-            "https://gh-proxy.com/", "https://raw.githubusercontent.com/O/R/main/update.json", "http://release-assets.githubusercontent.com/a")) {
+            "https://gh.monlor.com/https://evil.example/file.apk", "https://gh.monlor.com.example/$apk",
+            "https://gh.monlor.com/https://gh-proxy.com/$apk", "https://gh-proxy.com/",
+            "https://raw.githubusercontent.com/O/R/main/update.json", "http://release-assets.githubusercontent.com/a")) {
             reject { UpdateSources.checkedTransportUri(url) }
         }
     }

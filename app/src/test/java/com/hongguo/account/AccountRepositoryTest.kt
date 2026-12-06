@@ -796,10 +796,44 @@ class AccountRepositoryTest {
     @Test fun favoriteCodeZeroWithoutShelfChangeRemainsUnconfirmed() = runTest {
         val store = signedStore(); val api = Gateway().apply { applyFavorite = false }
         val repo = repository(store, api); runCurrent()
-        repo.setFavorite(card, true, repo.ownerKey); runCurrent()
+        repo.setFavorite(card, true, repo.ownerKey); advanceTimeBy(700); runCurrent()
         assertTrue(repo.state.value.favorites.isEmpty())
         assertTrue(card.id in repo.state.value.favoriteUncertainIds)
         assertEquals(1, api.setFavoriteCalls)
+    }
+
+    @Test fun favoriteBusinessRefusalClearsUncertainGuardAndReportsCode() = runTest {
+        val store = signedStore()
+        val api = Gateway().apply {
+            writeError = AccountProtocolException("账号接口不可用（错误码 101144）", errorCode = 101144, businessRefusal = true)
+        }
+        val repo = repository(store, api); runCurrent()
+        repo.setFavorite(card, true, repo.ownerKey); runCurrent()
+        assertEquals(1, api.setFavoriteCalls)
+        assertFalse(card.id in repo.state.value.favoriteUncertainIds)
+        assertTrue(repo.state.value.message.orEmpty().contains("101144"))
+    }
+
+    @Test fun favoriteConfirmsAfterBriefPropagationDelayWithoutReplayingWrite() = runTest {
+        val store = signedStore()
+        var readsAfterWrite = 0
+        val api = Gateway().apply { applyFavorite = false }
+        val repo = repository(store, api); runCurrent()
+        api.beforeFavoriteWrite = {
+            api.beforeFavoriteReadReturn = {
+                readsAfterWrite++
+                if (readsAfterWrite == 1) {
+                    // First read-back returns empty snapshot; propagate before the 600ms recheck read.
+                    api.favoritesValue = listOf(CloudFavorite(Series(card.id, card.title, card.cover), 1700000000123))
+                }
+            }
+        }
+        repo.setFavorite(card, true, repo.ownerKey)
+        advanceTimeBy(700); runCurrent()
+        assertEquals(1, api.setFavoriteCalls)
+        assertTrue(repo.state.value.favorites.any { it.card.id == card.id })
+        assertFalse(card.id in repo.state.value.favoriteUncertainIds)
+        assertEquals("已收藏", repo.state.value.message)
     }
 
     @Test fun confirmedFavoriteWithPartialMetadataKeepsItsTitleAndPosterAfterRefresh() = runTest {
@@ -882,5 +916,13 @@ class AccountRepositoryTest {
         assertEquals(1, login.polls)
         advanceTimeBy(30000); runCurrent()
         assertEquals(1, login.polls)
+    }
+
+    @Test fun internationalPhoneNumberCanSendSms() = runTest {
+        val login = Login()
+        val repo = repository(MemoryStore(), Gateway(), login); runCurrent()
+        repo.sendSms("+852 91234567"); runCurrent()
+        assertEquals(1, login.sends)
+        assertEquals(PhoneStep.CODE_SENT, repo.state.value.phoneStep)
     }
 }

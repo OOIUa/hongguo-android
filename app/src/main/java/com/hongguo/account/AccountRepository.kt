@@ -26,13 +26,18 @@ import com.hongguo.android.DramaCard
 import com.hongguo.android.LibraryCodec
 import com.hongguo.android.LibraryEntry
 import com.hongguo.android.LibrarySnapshot
+import com.hongguo.android.comments.EpisodeComment
+import com.hongguo.android.comments.EpisodeCommentClient
+import com.hongguo.android.comments.EpisodeCommentPage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -49,6 +54,8 @@ internal interface AccountGateway {
     fun profile(credentials: AccountCredentials, onWebsite: (WebsiteProfile) -> Unit = {}): CloudProfile
     fun history(credentials: AccountCredentials): List<CloudProgress>
     fun favorites(credentials: AccountCredentials): List<CloudFavorite>
+    /** Lightweight shelf check used before/after favorite writes; defaults to [favorites] for test doubles. */
+    fun favoriteShelf(credentials: AccountCredentials): List<CloudFavorite> = favorites(credentials)
     fun reservations(credentials: AccountCredentials, online: Boolean): List<CloudReservation>
     fun readHistory(credentials: AccountCredentials): List<CloudProgress>
     fun likes(credentials: AccountCredentials): List<CloudLike>
@@ -79,6 +86,7 @@ private class LiveAccountGateway : AccountGateway {
     override fun profile(credentials: AccountCredentials, onWebsite: (WebsiteProfile) -> Unit) = client.profile(credentials, onWebsite)
     override fun history(credentials: AccountCredentials) = client.history(credentials)
     override fun favorites(credentials: AccountCredentials) = client.favorites(credentials)
+    override fun favoriteShelf(credentials: AccountCredentials) = client.favoriteShelf(credentials)
     override fun reservations(credentials: AccountCredentials, online: Boolean) = client.reservations(credentials, online)
     override fun readHistory(credentials: AccountCredentials) = client.readHistory(credentials)
     override fun likes(credentials: AccountCredentials) = client.likes(credentials)
@@ -110,6 +118,7 @@ class AccountRepository internal constructor(
     private val scope: CoroutineScope,
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val now: () -> Long = System::currentTimeMillis,
+    private val episodeComments: EpisodeCommentClient = EpisodeCommentClient(accountHttp()),
 ) {
     constructor(context: Context) : this(AccountStore(context), LiveAccountGateway(), { LiveAccountLogin() },
         CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate))
@@ -156,6 +165,42 @@ class AccountRepository internal constructor(
             else disk.credentials ?: throw AccountProtocolException("账号已退出，请刷新猜你喜欢")
         }
         return runInterruptible(io) { gateway.recommendations(credentials, cursor) }
+    }
+
+    internal suspend fun loadEpisodeComments(seriesId: String, episodeId: String, cursor: String?, expectedOwner: String?): EpisodeCommentPage =
+        withEpisodeCommentSession(expectedOwner, sending = false) { credentials, checkSession ->
+            episodeComments.page(seriesId, episodeId, cursor, credentials, checkSession)
+        }
+
+    internal suspend fun sendEpisodeComment(seriesId: String, episodeId: String, text: String, expectedOwner: String?): EpisodeComment? =
+        withEpisodeCommentSession(expectedOwner, sending = true) { credentials, checkSession ->
+            episodeComments.send(seriesId, episodeId, text, checkNotNull(credentials), checkSession)
+        }
+
+    private suspend fun <T> withEpisodeCommentSession(expectedOwner: String?, sending: Boolean,
+                                                       operation: (AccountCredentials?, () -> Unit) -> T): T {
+        val (ticket, credentials) = synchronized(lock) {
+            if (expectedOwner != ownerKey) throw CancellationException("评论账号已切换。")
+            val credentials = if (expectedOwner == null) null else
+                disk.credentials ?: throw CancellationException("评论账号已切换。")
+            if (sending && credentials == null) throw AccountProtocolException("请先登录红果账号再发表评论。")
+            generation to credentials
+        }
+        fun checkSession() = synchronized(lock) {
+            if (ticket != generation || expectedOwner != ownerKey) throw CancellationException("评论账号已切换。")
+        }
+
+        return try {
+            val result = runInterruptible(io) { checkSession(); operation(credentials, ::checkSession) }
+            currentCoroutineContext().ensureActive()
+            checkSession()
+            result
+        } catch (error: Exception) {
+            currentCoroutineContext().ensureActive()
+            checkSession()
+            if (credentials != null && requiresLogin(error)) invalidate(ticket)
+            throw error
+        }
     }
 
     /** UI confirmation fence only; it never grants cloud access like ownerKey. */
@@ -219,6 +264,7 @@ class AccountRepository internal constructor(
         favoriteJobs.values.forEach { it.cancel() }; favoriteJobs.clear()
         activeLogin?.cancel(); activeLogin = null
         gateway.cancelAll()
+        episodeComments.cancelAll()
         mutableState.value = mutableState.value.copy(busy = false, qrBytes = null, qrExpiresAt = 0, qrRemainingSeconds = 0,
             phoneStep = PhoneStep.IDLE, phoneMasked = "", favoriteBusyIds = emptySet(),
             reservationBusyIds = emptySet(), reservationResult = null)
@@ -266,9 +312,10 @@ class AccountRepository internal constructor(
     }
 
     fun sendSms(phone: String) {
-        val number = phone.trim()
-        if (!number.matches(Regex("(?:\\+86[ -]?)?1[3-9][0-9]{9}"))) {
-            state { it.copy(message = "请输入有效的中国大陆手机号") }; return
+        val number = try {
+            PhoneLogin.parse(phone)
+        } catch (error: IllegalArgumentException) {
+            state { it.copy(message = error.message ?: "请输入有效手机号") }; return
         }
         synchronized(lock) {
             if (mutableState.value.busy || now() < disk.smsRetryAt) {
@@ -541,8 +588,9 @@ class AccountRepository internal constructor(
         }
         favoriteJobs[card.id] = scope.launch(io) {
             var submitted = false
+            var acknowledged = false
             try {
-                val before = runInterruptible(io) { gateway.favorites(credentials) }.map(::favoriteEntry)
+                val before = runInterruptible(io) { gateway.favoriteShelf(credentials) }.map(::favoriteEntry)
                 if (!current(g)) return@launch
                 if (!cacheChange(g) { it.copy(favorites = normalizeFavorites(before, it.favorites, card)) }) return@launch
                 if (before.any { it.card.id == card.id } == add) {
@@ -552,21 +600,41 @@ class AccountRepository internal constructor(
                 if (!cacheChange(g) { it.copy(favoriteAttempts = it.favoriteAttempts + (card.id to FavoriteAttempt(add, now()))) }) return@launch
                 submitted = true
                 runInterruptible(io) { gateway.setFavorite(credentials, card.id, add) }
+                acknowledged = true
                 if (!current(g)) return@launch
-                val after = runInterruptible(io) { gateway.favorites(credentials) }.map(::favoriteEntry)
+                var after = runInterruptible(io) { gateway.favoriteShelf(credentials) }.map(::favoriteEntry)
                 if (!current(g)) return@launch
+                // Brief read-only recheck absorbs upstream shelf propagation lag without replaying the write.
+                if (after.any { it.card.id == card.id } != add) {
+                    delay(600L)
+                    if (!current(g)) return@launch
+                    after = runInterruptible(io) { gateway.favoriteShelf(credentials) }.map(::favoriteEntry)
+                    if (!current(g)) return@launch
+                }
                 if (after.any { it.card.id == card.id } == add) {
                     cacheChange(g) { it.copy(favorites = normalizeFavorites(after, it.favorites, card), favoriteAttempts = it.favoriteAttempts - card.id) }
                     state { it.copy(message = if (add) "已收藏" else "已取消收藏") }
                 } else {
                     cacheChange(g) { it.copy(favorites = normalizeFavorites(after, it.favorites, card)) }
-                    state { it.copy(message = "云端未确认本次收藏变化，请核对后再决定；不会自动重试") }
+                    state { it.copy(message = "云端未确认本次收藏变化，请点击「核对」刷新状态；不会自动重试") }
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (error: Exception) {
                 if (current(g)) {
-                    if (requiresLogin(error)) invalidate(g)
-                    else state { it.copy(message = if (submitted) "收藏请求结果不确定，请先核对云端状态；不会自动重试" else "无法读取云端收藏，本次未提交修改") }
+                    if (requiresLogin(error)) {
+                        invalidate(g)
+                    } else if (submitted && !acknowledged && error is AccountProtocolException && error.businessRefusal) {
+                        // A non-zero business code on the write itself means the server rejected it cleanly; never stick in 核对.
+                        cacheChange(g) { it.copy(favoriteAttempts = it.favoriteAttempts - card.id) }
+                        val code = error.errorCode
+                        state { it.copy(message = when (code) {
+                            SHARK_REJECTED -> "红果风控拒绝了本次收藏（错误码 $code），未写入账号；可稍后重试"
+                            null -> "红果拒绝了本次收藏，未写入账号"
+                            else -> "红果拒绝了本次收藏（错误码 $code），未写入账号"
+                        }) }
+                    } else {
+                        state { it.copy(message = if (submitted) "收藏请求结果不确定，请点击「核对」确认云端状态；不会自动重试" else "无法读取云端收藏，本次未提交修改") }
+                    }
                 }
             } finally {
                 synchronized(lock) {
@@ -646,11 +714,11 @@ class AccountRepository internal constructor(
         }
         favoriteJobs[seriesId] = scope.launch(io) {
             try {
-                val rows = runInterruptible(io) { gateway.favorites(pair.second) }.map(::favoriteEntry)
+                val rows = runInterruptible(io) { gateway.favoriteShelf(pair.second) }.map(::favoriteEntry)
                 if (!current(pair.first)) return@launch
                 val added = rows.any { it.card.id == seriesId }
                 cacheChange(pair.first) { it.copy(favorites = normalizeFavorites(rows, it.favorites), favoriteAttempts = it.favoriteAttempts - seriesId) }
-                state { it.copy(message = if (added) "已核对：云端当前已收藏" else "已核对：云端当前未收藏。需要修改时请重新确认") }
+                state { it.copy(message = if (added) "已核对：云端当前已收藏" else "已核对：云端当前未收藏，可重新点击收藏") }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (error: Exception) {
                 if (current(pair.first)) {

@@ -1,6 +1,8 @@
 package com.hongguo.android
 
 import android.content.Context
+import android.media.audiofx.DynamicsProcessing
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import androidx.compose.runtime.Composable
@@ -19,6 +21,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
@@ -27,6 +30,8 @@ import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.video.VideoFrameMetadataListener
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
@@ -35,12 +40,82 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.delay
 
-/** Keep the selected track when the device's first advertised decoder fails to initialize. */
+/**
+ * Keep the selected track when the device's first advertised decoder fails to initialize.
+ * Uses float PCM audio output and disables OEM spatializer pumping so stereo dialogue stays
+ * clean and steady without 16-bit clipping or dynamic-range fluctuations.
+ */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal fun createVideoPlayer(context: Context, loadControl: DefaultLoadControl): ExoPlayer {
     val app = context.applicationContext
-    val renderers = DefaultRenderersFactory(app).setEnableDecoderFallback(true)
-    return ExoPlayer.Builder(app, renderers).setLoadControl(loadControl).build()
+    val renderers = object : DefaultRenderersFactory(app) {
+        override fun buildAudioSink(
+            context: Context,
+            enableFloatOutput: Boolean,
+            enableAudioTrackPlaybackParams: Boolean,
+        ): AudioSink = DefaultAudioSink.Builder(context)
+            .setEnableFloatOutput(true)
+            .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+            .build()
+    }.setEnableDecoderFallback(true)
+    val audioAttributes = AudioAttributes.Builder()
+        .setUsage(C.USAGE_MEDIA)
+        .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+        .setSpatializationBehavior(C.SPATIALIZATION_BEHAVIOR_NEVER)
+        .build()
+    return ExoPlayer.Builder(app, renderers)
+        .setLoadControl(loadControl)
+        .setAudioAttributes(audioAttributes, true)
+        .setHandleAudioBecomingNoisy(true)
+        .build()
+}
+
+/**
+ * Soft peak limiter attached to the player's audio session on API 28+.
+ * Prevents digital peak clipping ("微破损") on phone speakers without applying aggressive
+ * compression that would pump dialogue volume up and down.
+ */
+private class PlaybackAudioStabilizer {
+    private var effect: DynamicsProcessing? = null
+    private var boundSessionId: Int = C.AUDIO_SESSION_ID_UNSET
+
+    fun attach(audioSessionId: Int) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
+        if (audioSessionId == C.AUDIO_SESSION_ID_UNSET || audioSessionId == 0) return
+        if (audioSessionId == boundSessionId && effect != null) return
+        release()
+        boundSessionId = audioSessionId
+        effect = runCatching {
+            val config = DynamicsProcessing.Config.Builder(
+                DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
+                /* channelCount = */ 2,
+                /* preEqInUse = */ false, 0,
+                /* mbcInUse = */ false, 0,
+                /* postEqInUse = */ false, 0,
+                /* limiterInUse = */ true,
+            ).build()
+            DynamicsProcessing(0, audioSessionId, config).apply {
+                val limiter = DynamicsProcessing.Limiter(
+                    /* inUse = */ true,
+                    /* enabled = */ true,
+                    /* linkGroup = */ 0,
+                    /* attackTime = */ 3f,
+                    /* releaseTime = */ 60f,
+                    /* ratio = */ 10f,
+                    /* threshold = */ -1.5f,
+                    /* postGain = */ 0f,
+                )
+                setLimiterAllChannelsTo(limiter)
+                enabled = true
+            }
+        }.getOrNull()
+    }
+
+    fun release() {
+        runCatching { effect?.release() }
+        effect = null
+        boundSessionId = C.AUDIO_SESSION_ID_UNSET
+    }
 }
 
 internal data class VideoPlaybackUi(
@@ -128,6 +203,7 @@ internal fun rememberVideoPlayback(
     initialPlayWhenReady: Boolean = true,
     queuedNextVideo: PreparedVideo? = null,
     autoPlayNext: Boolean = true,
+    keepAliveInBackground: Boolean = false,
 ): VideoPlaybackUi {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -140,6 +216,7 @@ internal fun rememberVideoPlayback(
     val updateWantedPlaying = rememberUpdatedState<(Boolean) -> Unit> { wantedPlaying = it }
     val latestSpeed = rememberUpdatedState(playbackSpeed)
     val latestEnabled = rememberUpdatedState(enabled)
+    val latestKeepAlive = rememberUpdatedState(keepAliveInBackground)
     val slots = remember { PlaybackSlots() }
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
 
@@ -159,7 +236,8 @@ internal fun rememberVideoPlayback(
     } }
 
     fun isCurrent(active: ExoPlayer): Boolean =
-        latestEnabled.value && player === active && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+        latestEnabled.value && player === active &&
+            (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) || latestKeepAlive.value)
 
     fun updateSnapshot(active: ExoPlayer) {
         if (!isCurrent(active)) return
@@ -215,10 +293,12 @@ internal fun rememberVideoPlayback(
 
     DisposableEffect(lifecycle, enabled) {
         var frameListener: VideoFrameMetadataListener? = null
+        val audioStabilizer = PlaybackAudioStabilizer()
 
         fun releasePlayer() {
             val active = player
             player = null // Invalidate callbacks before cancellation/release, including queued callbacks.
+            audioStabilizer.release()
             slots.frameArmed.set(false)
             slots.frameTargetRequestId.set(-1L)
             val oldCurrent = slots.current
@@ -376,6 +456,10 @@ internal fun rememberVideoPlayback(
                         if (isCurrent(active)) updateSnapshot(active)
                     }
 
+                    override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                        if (isCurrent(active)) audioStabilizer.attach(audioSessionId)
+                    }
+
                     override fun onRenderedFirstFrame() {
                         if (!isCurrent(active)) return
                         val slot = slots.current ?: return
@@ -383,6 +467,7 @@ internal fun rememberVideoPlayback(
                         model.onFirstFrame(slot.video.episodeId, slot.video.requestId)
                     }
                 })
+                audioStabilizer.attach(active.audioSessionId)
                 active.setPlaybackSpeed(latestSpeed.value)
                 player = active
                 updateSnapshot(active)
@@ -397,8 +482,17 @@ internal fun rememberVideoPlayback(
 
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_START -> createPlayer()
-                Lifecycle.Event.ON_STOP -> releasePlayer()
+                Lifecycle.Event.ON_START -> {
+                    createPlayer()
+                    player?.let { updateSnapshot(it) }
+                }
+                Lifecycle.Event.ON_STOP -> {
+                    val active = player
+                    val keepPlaying = latestKeepAlive.value && active != null &&
+                        (active.playWhenReady || slots.gestureHold) &&
+                        active.playbackState != Player.STATE_ENDED
+                    if (!keepPlaying) releasePlayer()
+                }
                 else -> Unit
             }
         }
@@ -493,10 +587,15 @@ internal fun rememberVideoPlayback(
         player?.setPlaybackSpeed(playbackSpeed)
     }
 
-    LaunchedEffect(player, enabled) {
+    LaunchedEffect(player, keepAliveInBackground) {
+        player?.setWakeMode(if (keepAliveInBackground) C.WAKE_MODE_NETWORK else C.WAKE_MODE_NONE)
+    }
+
+    LaunchedEffect(player, enabled, keepAliveInBackground) {
         val active = player ?: return@LaunchedEffect
         var lastSavedAt = 0L
-        while (enabled && player === active && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+        while (enabled && player === active &&
+            (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) || keepAliveInBackground)) {
             val currentVideo = slots.current?.video
             if (currentVideo != null) {
                 val snapshot = videoSnapshot(active, active.playWhenReady || slots.gestureHold, holdForGesture)

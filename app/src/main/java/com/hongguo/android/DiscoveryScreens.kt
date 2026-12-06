@@ -204,6 +204,7 @@ internal fun CategoryScreen(state: HongguoUiState, model: HongguoViewModel) {
             item(key = "category_search", span = { GridItemSpan(maxLineSpan) }) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Box(Modifier.weight(1f)) { CatalogSearchEntry("搜索剧名或关键词", "category_search") { model.selectTab(AppTab.SEARCH) } }
+                    NewDramaCalendarEntryButton(model, "category_calendar")
                     RankEntryButton(model, "category_rank")
                 }
             }
