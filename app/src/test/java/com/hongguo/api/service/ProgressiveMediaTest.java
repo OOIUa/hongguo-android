@@ -81,7 +81,7 @@ public class ProgressiveMediaTest {
 
         Config.initialize("{}", root.toString(), "1000000000000000");
         Path directory = Files.createDirectories(root.resolve("stream-cache"));
-        Path guest = Files.write(directory.resolve("123_best.guest.play.mp4"), media);
+        Path guest = Files.write(directory.resolve("123_best.resolution.guest.play.mp4"), media);
         assertNull(Stream.cachedPath("123", "best"));
         assertEquals(guest.toString(), Stream.cachedPath("123", "best", 30.0));
         assertNull(Stream.cachedPath("123", "best", 32.0));

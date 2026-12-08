@@ -57,12 +57,38 @@ class PortraitPlayerStatusBarTest {
         awaitSystemBars(statusBarVisible = true)
     }
 
-    private fun awaitSystemBars(statusBarVisible: Boolean) {
+    @Test fun fullScreenRotationHidesBothBarsAndRestoresPortraitImmersive() {
+        val detail = DramaDetail("rotation-fixture", "全屏切换测试", "", "", listOf(Episode("1", 1, "第一集")))
+        val state = HongguoUiState(detail = detail, playerOpen = true, portraitHideStatusBar = true)
+        compose.activityRule.scenario.onActivity { activity ->
+            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            val model = ViewModelProvider(activity)[HongguoViewModel::class.java]
+            activity.setContent {
+                HongguoTheme(applyToWindow = false) { EpisodePlayerScreen(state, model) }
+            }
+        }
+        awaitOrientation(Configuration.ORIENTATION_PORTRAIT)
+        awaitSystemBars(statusBarVisible = false)
+
+        compose.activityRule.scenario.onActivity { it.requestPlayerFullScreen(true) }
+        awaitOrientation(Configuration.ORIENTATION_LANDSCAPE)
+        awaitSystemBars(statusBarVisible = false, navigationBarVisible = false)
+
+        compose.onNodeWithTag("player_exit_full_screen").assertIsDisplayed().performClick()
+        awaitOrientation(Configuration.ORIENTATION_PORTRAIT)
+        awaitSystemBars(statusBarVisible = false)
+    }
+
+    private fun awaitOrientation(orientation: Int) {
+        compose.waitUntil(8_000) { compose.activity.resources.configuration.orientation == orientation }
+    }
+
+    private fun awaitSystemBars(statusBarVisible: Boolean, navigationBarVisible: Boolean = true) {
         compose.waitUntil(5_000) {
             compose.runOnIdle {
                 val insets = ViewCompat.getRootWindowInsets(compose.activity.window.decorView)
                 insets != null && insets.isVisible(WindowInsetsCompat.Type.statusBars()) == statusBarVisible &&
-                    insets.isVisible(WindowInsetsCompat.Type.navigationBars())
+                    insets.isVisible(WindowInsetsCompat.Type.navigationBars()) == navigationBarVisible
             }
         }
     }

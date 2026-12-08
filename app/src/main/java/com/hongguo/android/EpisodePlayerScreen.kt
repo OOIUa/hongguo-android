@@ -543,10 +543,13 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
     }
     val view = LocalView.current
     // A sheet owns another window and can reveal system bars or change their icons without resuming the Activity.
-    val hideStatusBarOnly = !landscape && portraitImmersive
-    LaunchedEffect(sheetOpen, activity, view, landscape, hideStatusBarOnly, active) {
-        if (active && !sheetOpen) activity?.window?.let {
-            applyPlayerSystemBars(WindowCompat.getInsetsController(it, view), landscape, hideStatusBarOnly)
+    // Orientation and portrait immersive changes are applied by EpisodePlayerScreen.
+    var wasSheetOpen by remember(activity, view, active) { mutableStateOf(false) }
+    LaunchedEffect(sheetOpen, activity, view, active) {
+        val sheetClosed = wasSheetOpen && !sheetOpen
+        wasSheetOpen = sheetOpen
+        if (active && sheetClosed) activity?.window?.let {
+            applyPlayerSystemBars(WindowCompat.getInsetsController(it, view), landscape, !landscape && portraitImmersive)
         }
     }
     val visibleIndex = (if (state.lastTransitionAutomatic && !pager.isScrollInProgress) selected else pager.currentPage)

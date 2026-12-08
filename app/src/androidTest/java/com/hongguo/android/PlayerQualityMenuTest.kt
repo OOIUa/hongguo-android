@@ -9,6 +9,7 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
@@ -33,25 +34,21 @@ class PlayerQualityMenuTest {
             }
         }
 
-        val quality = compose.onNodeWithTag("player_quality")
-        quality.assertIsDisplayed().performTouchInput { click() }
-        val auto = compose.onNodeWithTag("player_quality_auto")
-        auto.assertIsSelected()
+        compose.onNodeWithTag("player_more").assertIsDisplayed().performTouchInput { click() }
         for (option in listOf("auto", "480p", "720p", "1080p")) {
-            compose.onNodeWithTag("player_quality_$option").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithTag("player_more_quality_$option").performScrollTo().assertIsDisplayed()
         }
-        val fullHd = compose.onNodeWithTag("player_quality_1080p")
-        fullHd.performTouchInput { click() }
-        compose.onNodeWithTag("player_quality_list").assertDoesNotExist()
+        compose.onNodeWithContentDescription("关闭").performScrollTo().assertIsDisplayed().performTouchInput { click() }
+        compose.onNodeWithTag("player_more_sheet").assertDoesNotExist()
 
         // Supply the state an unavailable stream would produce. The menu stays usable with no decoder.
         val error = "本集没有 1080p 片源"
         compose.runOnIdle { screen.value = screen.value.copy(playbackQuality = "1080p", playbackError = error) }
         rotate(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE, Configuration.ORIENTATION_LANDSCAPE)
         compose.onNodeWithTag("media_status").assertTextContains(error).assertIsDisplayed()
-        quality.assertIsDisplayed().performTouchInput { click() }
-        fullHd.assertIsSelected()
-        auto.performScrollTo().assertIsDisplayed().performTouchInput { click() }
+        compose.onNodeWithTag("player_quality").assertIsDisplayed().performTouchInput { click() }
+        compose.onNodeWithTag("player_quality_1080p").assertIsSelected()
+        compose.onNodeWithTag("player_quality_auto").performScrollTo().assertIsDisplayed().performTouchInput { click() }
         compose.onNodeWithTag("player_quality_list").assertDoesNotExist()
     }
 

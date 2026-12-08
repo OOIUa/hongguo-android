@@ -1,5 +1,10 @@
 package com.hongguo.api.service;
 
+import android.media.MediaCodecInfo;
+import android.media.MediaCodecList;
+import android.media.MediaFormat;
+import android.os.Build;
+import androidx.annotation.RequiresApi;
 import com.hongguo.api.playback.AndroidPlaybackProfile;
 import com.hongguo.api.core.PlayerSign;
 import com.hongguo.api.core.PureSign;
@@ -19,9 +24,12 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.TimeUnit;
 
@@ -101,8 +109,9 @@ public final class AppSource {
     // ==================== 入口 ====================
 
     /**
-     * 取某集的 App 直链。quality 为空 / best / auto 时按「H.264 优先、清晰度优先」
-     * 自动选流；指定数值（如 1080p）时优先匹配该清晰度，缺档时自动回退到最接近的可播放清晰度。
+     * 取某集的 App 直链。quality 为空 / best / auto 时优先选择清晰度最高的档位，同档优先 H.264。
+     * 有 H.264 时，HEVC 只有在本机硬件解码器报告支持片源尺寸的情况下才可能排在前面。
+     * 指定数值（如 1080p）时优先匹配该清晰度，缺档时选择最接近的可播放档位。
      *
      * @return 可播放轨道；任何一步失败都抛异常，由调用方决定是否回落老路
      */
@@ -659,7 +668,7 @@ public final class AppSource {
             seed = Crypto.base64Decode(seedStr);
         }
 
-        // ---- 3. 选流（H.264 优先，其次清晰度）----
+        // ---- 3. 按实际画面短边或标注清晰度选流 ----
         List<Row> rows = new ArrayList<>();
         if (videoItems.isEmpty()) throw new IllegalStateException("本集未返回可用片源列表");
         for (Object item : videoItems) {
@@ -676,8 +685,7 @@ public final class AppSource {
             ok.add(r);
         }
         if (auto) {
-            ok.sort((a, b) -> a.codecRank != b.codecRank
-                    ? a.codecRank - b.codecRank : b.pixels - a.pixels);
+            sortAutomaticTracks(ok);
         } else {
             ok.sort((a, b) -> compareManualQuality(a, b, wantPx));
         }
@@ -1277,18 +1285,20 @@ public final class AppSource {
         final String codec;
         final int codecRank;
         final String quality;
-        final int pixels;
+        final int width;
+        final int height;
         final int shortSide;
         final long size;
 
         Row(Map<String, Object> item, String codec, int codecRank, String quality,
-                int pixels, int shortSide, long size) {
+                int width, int height, long size) {
             this.item = item;
             this.codec = codec;
             this.codecRank = codecRank;
             this.quality = quality;
-            this.pixels = pixels;
-            this.shortSide = shortSide;
+            this.width = width;
+            this.height = height;
+            this.shortSide = Math.min(width, height);
             this.size = size;
         }
 
@@ -1297,6 +1307,64 @@ public final class AppSource {
             String definition = firstNonEmpty(item.get("definition"), child(item, "video_meta").get("definition"),
                     item.get("quality_desc"));
             return definition.matches("(?i)[0-9]{2,5}p?") ? pixelsOf(definition) : 0;
+        }
+    }
+
+    private static void sortAutomaticTracks(List<Row> candidates) {
+        Comparator<Row> byQuality = Comparator.comparingInt(Row::qualityPixels).reversed()
+                .thenComparingInt(row -> row.codecRank);
+        Set<Row> fallbackHevc = new HashSet<>();
+        if (candidates.stream().anyMatch(row -> row.codecRank == 0)) {
+            for (Row row : candidates) {
+                if (row.codecRank == 1 && (row.width <= 0 || row.height <= 0
+                        || !hardwareHevcSizeSupport.supports(row.width, row.height))) {
+                    fallbackHevc.add(row);
+                }
+            }
+        }
+        candidates.sort(Comparator.comparing((Row row) -> fallbackHevc.contains(row)).thenComparing(byQuality));
+    }
+
+    interface HardwareHevcSizeSupport {
+        boolean supports(int width, int height);
+    }
+
+    private static HardwareHevcSizeSupport hardwareHevcSizeSupport = AppSource::supportsHardwareHevcSize;
+
+    static void setHardwareHevcSizeSupportForTest(HardwareHevcSizeSupport support) {
+        hardwareHevcSizeSupport = support == null ? AppSource::supportsHardwareHevcSize : support;
+    }
+
+    private static boolean supportsHardwareHevcSize(int width, int height) {
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && HardwareHevcDecoders.supports(width, height);
+    }
+
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private static final class HardwareHevcDecoders {
+        private static final List<MediaCodecInfo.VideoCapabilities> capabilities = readCapabilities();
+
+        static boolean supports(int width, int height) {
+            for (MediaCodecInfo.VideoCapabilities decoder : capabilities) {
+                if (decoder.isSizeSupported(width, height)) return true;
+            }
+            return false;
+        }
+
+        private static List<MediaCodecInfo.VideoCapabilities> readCapabilities() {
+            List<MediaCodecInfo.VideoCapabilities> result = new ArrayList<>();
+            try {
+                for (MediaCodecInfo codec : new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos()) {
+                    if (codec.isEncoder() || !codec.isHardwareAccelerated()) continue;
+                    for (String type : codec.getSupportedTypes()) {
+                        if (!MediaFormat.MIMETYPE_VIDEO_HEVC.equalsIgnoreCase(type)) continue;
+                        MediaCodecInfo.VideoCapabilities video = codec.getCapabilitiesForType(type).getVideoCapabilities();
+                        if (video != null) result.add(video);
+                    }
+                }
+            } catch (RuntimeException ignored) {
+                // If the codec list is unavailable, keep using the AVC fallback.
+            }
+            return result;
         }
     }
 
@@ -1323,7 +1391,6 @@ public final class AppSource {
                 Json.optStr(meta.get("definition"), ""),
                 Json.optStr(item.get("height"), ""),
                 Json.optStr(item.get("vheight"), ""));
-        int px = pixelsOf(quality);
         int w = 0, h = 0;
         int[][] pairs = {
                 {Json.optInt(item.get("vwidth"), 0), Json.optInt(item.get("vheight"), 0)},
@@ -1336,7 +1403,7 @@ public final class AppSource {
         }
         long size = Json.optLong(meta.get("size"), 0);
         if (size == 0) size = Json.optLong(item.get("size"), 0);
-        return new Row(item, codec, rank, quality, px, Math.min(w, h), size);
+        return new Row(item, codec, rank, quality, w, h, size);
     }
 
     private static int rank(String codec) {

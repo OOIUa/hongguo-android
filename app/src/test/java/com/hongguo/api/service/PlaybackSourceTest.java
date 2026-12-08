@@ -63,6 +63,7 @@ public class PlaybackSourceTest {
     }
 
     @After public void restore() {
+        AppSource.setHardwareHevcSizeSupportForTest(null);
         AppSource.setPlaybackFallbackForTest(null);
         PlaybackDevice.resetForTest(null);
         AppSource.setPlaybackPostForTest(null);
@@ -618,19 +619,49 @@ public class PlaybackSourceTest {
     // ==================== 内联片源模型 ====================
 
     @Test public void inlineVideoListIsUsedWithoutFallbackRequest() throws Exception {
+        AppSource.setHardwareHevcSizeSupportForTest((width, height) -> width == 1080 && height == 1920);
         List<Object> list = Json.arr();
-        list.add(item("bytevc1", 1080, 1920, "https://v1.qznovelvod.com/hevc.mp4", VALID_SPADE));
         list.add(item("h264", 720, 1280, "https://v1.qznovelvod.com/avc.mp4", VALID_SPADE));
+        list.add(item("bytevc1", 1080, 1920, "https://v1.qznovelvod.com/hevc.mp4", VALID_SPADE));
         Map<String, Object> model = Json.obj();
         model.put("video_list", list);
         // 若误走 fallback，会请求这个不受信任地址并抛出异常
         model.put("fallback_api", "https://evil.invalid/fallback");
 
         Stream.VideoTrack t = AppSource.parseModel("7600000000000000001", response("7600000000000000001", model), "auto", Long.MAX_VALUE);
-        assertEquals("自动模式 H.264 优先", "https://v1.qznovelvod.com/avc.mp4", t.url);
+        assertEquals("https://v1.qznovelvod.com/hevc.mp4", t.url);
         assertTrue(t.encrypt);
         assertEquals(VALID_SPADE, t.spadeA);
-        assertEquals("720p", t.definition);
+        assertEquals("1080p", t.definition);
+    }
+
+    @Test public void autoQualityUsesShortEdgeAndFallsBackToDefinitionWhenSizeIsMissing() throws Exception {
+        AppSource.setHardwareHevcSizeSupportForTest((width, height) -> width == 1920 && height == 1080);
+        String vid = "123";
+        Map<String, Object> low = item("h264", 1280, 720, "https://v1.qznovelvod.com/720-avc.mp4", VALID_SPADE);
+        low.put("definition", "1440p");
+        Map<String, Object> highHevc = item("bytevc1", 1920, 1080, "https://v1.qznovelvod.com/1080-hevc.mp4", VALID_SPADE);
+        Map<String, Object> highAvc = item("h264", 0, 0, "https://v1.qznovelvod.com/1080-avc.mp4", VALID_SPADE);
+        highAvc.put("definition", "1080P");
+        Map<String, Object> model = Json.obj();
+        model.put("video_list", Arrays.asList(low, highHevc, highAvc));
+
+        assertEquals(highAvc.get("main_url"), AppSource.parseModel(vid, response(vid, model), "auto", Long.MAX_VALUE).url);
+    }
+
+    @Test public void autoQualityPrefersAvcWhenHigherHevcSizeIsUnsupportedOrUnknown() throws Exception {
+        AppSource.setHardwareHevcSizeSupportForTest((width, height) -> width == 1920 && height == 1080);
+        String vid = "123";
+        Map<String, Object> avc = item("h264", 1280, 720, "https://v1.qznovelvod.com/720-avc.mp4", VALID_SPADE);
+        Map<String, Object> unsupported = item("bytevc1", 2560, 1440, "https://v1.qznovelvod.com/1440-hevc.mp4", VALID_SPADE);
+        Map<String, Object> unknown = item("bytevc1", 0, 0, "https://v1.qznovelvod.com/1080-hevc.mp4", VALID_SPADE);
+        unknown.put("definition", "1080p");
+        Map<String, Object> model = Json.obj();
+        model.put("video_list", Arrays.asList(unknown, unsupported, avc));
+        assertEquals(avc.get("main_url"), AppSource.parseModel(vid, response(vid, model), "auto", Long.MAX_VALUE).url);
+
+        model.put("video_list", Arrays.asList(unknown, unsupported));
+        assertEquals(unsupported.get("main_url"), AppSource.parseModel(vid, response(vid, model), "auto", Long.MAX_VALUE).url);
     }
 
     @Test public void inlineModelMayBeJsonStringAndHonoursRequestedQuality() throws Exception {

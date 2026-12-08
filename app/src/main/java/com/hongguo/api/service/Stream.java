@@ -89,13 +89,16 @@ public final class Stream {
     }
 
     private static Path outputPath(String vid, String quality, Double publicDuration) {
+        String key = qualityOf(quality);
+        // Automatic selection now prefers resolution on devices that can decode the higher track.
+        return outputPathForKey(vid, "best".equals(key) ? "best.resolution" : key + ".exact", publicDuration);
+    }
+
+    private static Path outputPathForKey(String vid, String key, Double publicDuration) {
         if (vid == null || !vid.matches("[0-9]{1,30}")) {
             throw new IllegalArgumentException("分集编号无效");
         }
         String suffix = publicDuration == null ? ".play.mp4" : ".guest.play.mp4";
-        String key = qualityOf(quality);
-        // Manual quality preferences keep dedicated cache files separate from automatic and legacy entries.
-        if (!"best".equals(key)) key += ".exact";
         return cacheDir().resolve(vid + "_" + key + suffix);
     }
 
@@ -121,7 +124,15 @@ public final class Stream {
     }
 
     public static String cachedPath(String vid, String quality, Double publicDuration) {
-        Path out = outputPath(vid, quality, publicDuration);
+        return cachedPath(outputPath(vid, quality, publicDuration), publicDuration);
+    }
+
+    /** Old automatic files can still play when a fresh source is unavailable. */
+    public static String cachedLegacyAutomaticPath(String vid) {
+        return cachedPath(outputPathForKey(vid, "best", null), null);
+    }
+
+    private static String cachedPath(Path out, Double publicDuration) {
         synchronized (CACHE_GUARD) {
             try {
                 if (!Files.isRegularFile(out) || Files.size(out) == 0) return null;

@@ -59,6 +59,9 @@ public class StreamMediaTest {
 
     @Test public void exactQualityCacheIgnoresAutomaticAndOlderMinimumQualityFiles() throws Exception {
         Path dir = Files.createDirectories(output().getParent());
+        Path legacy = Files.write(dir.resolve("123_best.play.mp4"), new byte[]{1});
+        assertNull(Stream.cachedPath("123", ""));
+        assertEquals(legacy.toString(), Stream.cachedLegacyAutomaticPath("123"));
         Files.write(output(), new byte[]{1});
         Files.write(dir.resolve("123_720p.play.mp4"), new byte[]{1});
         assertNull(Stream.cachedPath("123", "720p"));
@@ -130,7 +133,7 @@ public class StreamMediaTest {
         assertNull(Stream.cachedPath("123", "best"));
     }
 
-    private Path output() { return root.resolve("stream-cache").resolve("123_best.play.mp4"); }
+    private Path output() { return root.resolve("stream-cache").resolve("123_best.resolution.play.mp4"); }
 
     private void assertNoTemporaryFiles() throws IOException {
         try (java.util.stream.Stream<Path> files = Files.list(output().getParent())) {

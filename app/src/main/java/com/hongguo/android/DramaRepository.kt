@@ -217,7 +217,15 @@ class DramaRepository {
                     override fun isCancelled(): Boolean = Thread.currentThread().isInterrupted || (opening && !context.isActive)
                 }
                 listener.update("resolving", 0, -1)
-                val track = AppSource.fetch(episode.id, quality, seriesId)
+                val track = try {
+                    AppSource.fetch(episode.id, quality, seriesId)
+                } catch (failure: Exception) {
+                    context.ensureActive()
+                    if (quality.isEmpty() && failure !is CancellationException && !listener.isCancelled()) {
+                        Stream.cachedLegacyAutomaticPath(episode.id)?.let { return@runInterruptible PreparedVideo(episode.id, it) }
+                    }
+                    throw failure
+                }
                 context.ensureActive()
                 val qualityLabel = track.definition.orEmpty().takeUnless { it == "?" }.orEmpty()
                 track.publicDurationSeconds?.let { duration ->
