@@ -30,8 +30,6 @@ import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.audio.AudioSink
-import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.video.VideoFrameMetadataListener
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
@@ -40,24 +38,12 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.delay
 
-/**
- * Keep the selected track when the device's first advertised decoder fails to initialize.
- * Uses float PCM audio output and disables OEM spatializer pumping so stereo dialogue stays
- * clean and steady without 16-bit clipping or dynamic-range fluctuations.
- */
+/** Keep the selected track when the device's first advertised decoder fails to initialize. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal fun createVideoPlayer(context: Context, loadControl: DefaultLoadControl): ExoPlayer {
     val app = context.applicationContext
-    val renderers = object : DefaultRenderersFactory(app) {
-        override fun buildAudioSink(
-            context: Context,
-            enableFloatOutput: Boolean,
-            enableAudioTrackPlaybackParams: Boolean,
-        ): AudioSink = DefaultAudioSink.Builder(context)
-            .setEnableFloatOutput(true)
-            .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-            .build()
-    }.setEnableDecoderFallback(true)
+    // Media3's default PCM output lets Sonic adjust playback speed while preserving pitch.
+    val renderers = DefaultRenderersFactory(app).setEnableDecoderFallback(true)
     val audioAttributes = AudioAttributes.Builder()
         .setUsage(C.USAGE_MEDIA)
         .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
