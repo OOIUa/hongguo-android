@@ -75,44 +75,65 @@ internal fun rememberFeedPreview(card: DramaCard?, enabled: Boolean, model: Hong
         var pinned = false
         var handle: VideoSourceHandle? = null
         var active: ExoPlayer? = null
-        if (key != null) scope.launch {
-            // The playback API intermittently rejects a fresh anonymous identity; try this page once more.
-            for (attempt in 0..1) try {
-                if (attempt > 0) delay(2_000)
-                val (loaded, prepared) = model.previewFirstEpisode(card)
-                video = prepared
-                if (prepared.session == null && prepared.path.isNotBlank()) { Stream.pin(prepared.path); pinned = true }
-                val source = videoSourceHandleFor(prepared)
-                handle = source
-                val loadControl = DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(3_000, 15_000, 500, 1_000)
-                    .setTargetBufferBytes(6 * 1024 * 1024)
-                    .setPrioritizeTimeOverSizeThresholds(true).build()
-                val created = createVideoPlayer(context, loadControl)
-                active = created
-                created.addListener(object : Player.Listener {
-                    override fun onRenderedFirstFrame() { if (active === created) rendered = true }
-                    override fun onPlaybackStateChanged(playbackState: Int) {
-                        if (active === created && playbackState == Player.STATE_ENDED) {
-                            created.setPlaybackSpeed(1f); holding = false; progress = 1f; ended = true; paused = true
+        if (key != null) {
+            // When the feed card already provides episode 1's vid, fetch full details concurrently so
+            // heat/comments/episode-2 handoff populate without delaying the first video frame.
+            if (card.firstEpisodeVid.isNotBlank()) {
+                scope.launch {
+                    val loaded = try { model.previewCommentsDetail(card) }
+                        catch (cancelled: CancellationException) { throw cancelled }
+                        catch (_: Exception) { null }
+                    if (loaded != null && loaded.id == card.id) detail = loaded
+                }
+            }
+            scope.launch {
+                // The playback API intermittently rejects a fresh anonymous identity; try this page once more.
+                for (attempt in 0..1) try {
+                    if (attempt > 0) delay(2_000)
+                    val prepared = if (attempt == 0 && card.firstEpisodeVid.isNotBlank()) {
+                        model.prepareFastPreviewEpisode(card) ?: run {
+                            val (loaded, fallback) = model.previewFirstEpisode(card)
+                            detail = loaded
+                            fallback
                         }
+                    } else {
+                        val (loaded, fallback) = model.previewFirstEpisode(card)
+                        detail = loaded
+                        fallback
                     }
-                    override fun onPlayerError(error: PlaybackException) { if (active === created) { rendered = false; player = null } }
-                })
-                created.setMediaSource(source.mediaSource)
-                created.prepare()
-                created.playWhenReady = true
-                detail = loaded
-                player = created
-                break
-            } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) {
-                // Drop whatever this attempt allocated; if no attempt is left the poster stays and 立即播放 still works.
-                runCatching { handle?.cancelActiveReads() }
-                active?.release(); active = null; handle = null
-                video?.session?.close()
-                if (pinned) video?.let { Stream.unpin(it.path) }
-                video = null; pinned = false
+                    video = prepared
+                    if (prepared.session == null && prepared.path.isNotBlank()) { Stream.pin(prepared.path); pinned = true }
+                    val source = videoSourceHandleFor(prepared)
+                    handle = source
+                    val loadControl = DefaultLoadControl.Builder()
+                        .setBufferDurationsMs(3_000, 15_000, 500, 1_000)
+                        .setTargetBufferBytes(6 * 1024 * 1024)
+                        .setPrioritizeTimeOverSizeThresholds(true).build()
+                    val created = createVideoPlayer(context, loadControl)
+                    active = created
+                    created.addListener(object : Player.Listener {
+                        override fun onRenderedFirstFrame() { if (active === created) rendered = true }
+                        override fun onPlaybackStateChanged(playbackState: Int) {
+                            if (active === created && playbackState == Player.STATE_ENDED) {
+                                created.setPlaybackSpeed(1f); holding = false; progress = 1f; ended = true; paused = true
+                            }
+                        }
+                        override fun onPlayerError(error: PlaybackException) { if (active === created) { rendered = false; player = null } }
+                    })
+                    created.setMediaSource(source.mediaSource)
+                    created.prepare()
+                    created.playWhenReady = true
+                    player = created
+                    break
+                } catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) {
+                    // Drop whatever this attempt allocated; if no attempt is left the poster stays and 立即播放 still works.
+                    runCatching { handle?.cancelActiveReads() }
+                    active?.release(); active = null; handle = null
+                    video?.session?.close()
+                    if (pinned) video?.let { Stream.unpin(it.path) }
+                    video = null; pinned = false
+                }
             }
         }
         onDispose {

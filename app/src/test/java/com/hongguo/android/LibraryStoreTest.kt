@@ -98,4 +98,13 @@ class LibraryStoreTest {
         assertEquals("ep2", LibraryCodec.mergedHistory(reopened.state.value, reopened.forHistoryOwner("b").state.value).single().episodeId)
         assertEquals(listOf(guest), reopened.forHistoryOwner(null).state.value.history)
     }
+
+    @Test fun deferredLoadReloadsBeforeMutationWithoutLosingData() {
+        val existing = LibraryEntry(DramaCard("1", "旧剧", "", 10, ""))
+        val preferences = Preferences(LibraryCodec.encode(LibrarySnapshot(favorites = listOf(existing))))
+        val deferred = LibraryStore(preferences, loadImmediately = false)
+        assertTrue(deferred.state.value.favorites.isEmpty())
+        deferred.toggleFavorite(DramaCard("2", "新剧", "", 20, ""))
+        assertEquals(setOf("1", "2"), deferred.state.value.favorites.map { it.card.id }.toSet())
+    }
 }

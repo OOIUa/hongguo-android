@@ -95,7 +95,7 @@ class LandscapePlayerGesturesTest {
                     leftVertical = LandscapeVerticalGesture.SWITCH_EPISODE,
                     rightVertical = LandscapeVerticalGesture.SWITCH_EPISODE,
                 ),
-                onLandscapeEpisodeChange = { changes += it },
+                onEpisodeChange = { changes += it },
                 onLandscapeVerticalDrag = { _, _, _ -> adjustments++; true },
             )
         }

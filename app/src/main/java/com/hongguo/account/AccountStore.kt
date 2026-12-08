@@ -7,6 +7,7 @@ import android.util.AtomicFile
 import com.hongguo.account.protocol.AccountCredentials
 import com.hongguo.account.protocol.AccountCredentialSource
 import com.hongguo.account.protocol.CloudProfile
+import com.hongguo.account.protocol.DeviceRegister
 import com.hongguo.account.protocol.ProfileRules
 import com.hongguo.account.protocol.WebsiteProfile
 import com.hongguo.account.protocol.validBusinessAccountId
@@ -21,29 +22,15 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-/** One private, encrypted and synchronously committed account snapshot. No preferences or logs. */
+/** Private account and installation files, encrypted and synchronously committed. */
 internal class AccountStore(context: Context) : AccountPersistence {
-    private val file = AtomicFile(File(context.applicationContext.noBackupFilesDir, "hongguo-account.enc"))
+    private val directory = context.applicationContext.noBackupFilesDir
+    private val file = AtomicFile(File(directory, "hongguo-account.enc"))
+    private val smsDeviceFile = AtomicFile(File(directory, "hongguo-sms-device.enc"))
 
     override fun load(): AccountDisk = synchronized(LOCK) {
-        if (!file.baseFile.exists() && !File(file.baseFile.path + ".bak").exists()) return@synchronized AccountDisk()
         try {
-            val encoded = file.openRead().use { input ->
-                val result = java.io.ByteArrayOutputStream()
-                val buffer = ByteArray(8192)
-                while (true) {
-                    val count = input.read(buffer)
-                    if (count < 0) break
-                    if (result.size() + count > MAX_BYTES) throw IOException("账号文件过大")
-                    result.write(buffer, 0, count)
-                }
-                result.toByteArray()
-            }
-            if (encoded.size < 32 || encoded[0] != VERSION) throw IOException("账号文件格式无效")
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, encoded.copyOfRange(1, 13)))
-            cipher.updateAAD(AAD)
-            AccountDiskCodec.decode(String(cipher.doFinal(encoded.copyOfRange(13, encoded.size)), Charsets.UTF_8))
+            read(file, AAD, MAX_BYTES)?.let(AccountDiskCodec::decode) ?: AccountDisk()
         } catch (_: Exception) {
             // Preserve the file for recovery; do not silently replace inaccessible credentials.
             throw IOException("无法读取本机加密账号资料，请退出账号后重新登录")
@@ -51,12 +38,42 @@ internal class AccountStore(context: Context) : AccountPersistence {
     }
 
     override fun save(value: AccountDisk) = synchronized(LOCK) {
-        val bytes = AccountDiskCodec.encode(value).toByteArray(Charsets.UTF_8)
-        if (bytes.size > MAX_BYTES - 64) throw IOException("账号本机资料过大，请清理后重试")
+        write(file, AAD, MAX_BYTES, AccountDiskCodec.encode(value))
+    }
+
+    fun smsDeviceRegistration(register: () -> DeviceRegister.Registered?) = SmsDeviceRegistration(
+        read = { read(smsDeviceFile, SMS_DEVICE_AAD, MAX_SMS_DEVICE_BYTES) },
+        write = { write(smsDeviceFile, SMS_DEVICE_AAD, MAX_SMS_DEVICE_BYTES, it) },
+        register = register,
+    )
+
+    private fun read(file: AtomicFile, aad: ByteArray, maxBytes: Int): String? {
+        if (!file.baseFile.exists() && !File(file.baseFile.path + ".bak").exists()) return null
+        val encoded = file.openRead().use { input ->
+            val result = java.io.ByteArrayOutputStream()
+            val buffer = ByteArray(8192)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                if (result.size() + count > maxBytes) throw IOException("账号文件过大")
+                result.write(buffer, 0, count)
+            }
+            result.toByteArray()
+        }
+        if (encoded.size < 32 || encoded[0] != VERSION) throw IOException("账号文件格式无效")
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, encoded.copyOfRange(1, 13)))
+        cipher.updateAAD(aad)
+        return String(cipher.doFinal(encoded.copyOfRange(13, encoded.size)), Charsets.UTF_8)
+    }
+
+    private fun write(file: AtomicFile, aad: ByteArray, maxBytes: Int, value: String) {
+        val bytes = value.toByteArray(Charsets.UTF_8)
+        if (bytes.size > maxBytes - 64) throw IOException("账号本机资料过大，请清理后重试")
         val encoded = try {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.ENCRYPT_MODE, key())
-            cipher.updateAAD(AAD)
+            cipher.updateAAD(aad)
             byteArrayOf(VERSION) + cipher.iv + cipher.doFinal(bytes)
         } catch (_: Exception) { throw IOException("无法加密保存账号资料") }
         var output: java.io.FileOutputStream? = null
@@ -79,10 +96,10 @@ internal class AccountStore(context: Context) : AccountPersistence {
         }
     }
 
-    private fun key(): SecretKey {
+    private fun key(): SecretKey = synchronized(KEY_LOCK) {
         val keys = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (keys.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }
-        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply {
+        (keys.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return@synchronized it }
+        KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply {
             init(KeyGenParameterSpec.Builder(KEY_ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
                 .setRandomizedEncryptionRequired(true).setKeySize(256).build())
@@ -92,8 +109,11 @@ internal class AccountStore(context: Context) : AccountPersistence {
     companion object {
         private const val KEY_ALIAS = "hongguo.personal.account.v1"
         private const val MAX_BYTES = 12 * 1024 * 1024
+        private const val MAX_SMS_DEVICE_BYTES = 64 * 1024
         private const val VERSION: Byte = 1
         private val AAD = "com.hongguo.android.account.v1".toByteArray(Charsets.US_ASCII)
+        private val SMS_DEVICE_AAD = "com.hongguo.android.sms-device.v1".toByteArray(Charsets.US_ASCII)
+        private val KEY_LOCK = Any()
         private val LOCK = Any()
     }
 }

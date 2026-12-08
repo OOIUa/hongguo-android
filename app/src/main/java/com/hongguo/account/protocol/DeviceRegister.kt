@@ -115,7 +115,7 @@ object DeviceRegister {
             put("os_api", value("os_api","32").toIntOrNull() ?: 32)
             put("device_model", value("device_type","AOSP on Intel Platform"))
             put("device_brand", value("device_brand","SAMSUNG"))
-            put("device_manufacturer",value("device_brand","Intel")); put("cpu_abi",value("host_abi","arm64-v8a")); put("release_build","b5e187f")
+            put("device_manufacturer",value("device_manufacturer", value("device_brand","Intel"))); put("cpu_abi",value("host_abi","arm64-v8a")); put("release_build","b5e187f")
             put("density_dpi", value("dpi","360").toIntOrNull() ?: 360)
             put("display_density","mdpi")
             put("resolution",value("resolution","1440x2560").replace("*","x"))
@@ -149,7 +149,7 @@ object DeviceRegister {
 
     /** 注册请求的头。**刻意不加签名头**（见类注释第 3 条）。 */
     fun headers(body: ByteArray, device: Map<String,String>, now: Long = System.currentTimeMillis()): Map<String,String> = linkedMapOf(
-        "User-Agent" to (device["user_agent"]?.takeIf { it.isNotBlank() } ?: VendorConstants.APP_UA),
+        "User-Agent" to (device["user_agent"]?.takeIf { it.isNotBlank() } ?: VendorConstants.appUa(device)),
         "Content-Type" to "application/octet-stream;tt-data=a",
         "log-encode-type" to "gzip",
         "x-ss-dp" to "8662",

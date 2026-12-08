@@ -1582,7 +1582,7 @@ private fun CacheItemRow(
     }
 }
 
-/** 关于软件: 品牌版本卡 + 检查更新 / 启动查新 / 更新线路 + 开源许可. */
+/** 关于软件：应用版本、更新设置和开源许可。 */
 @Composable
 internal fun AboutSoftwareScreen(
     updateState: UpdateUiState,
@@ -1727,6 +1727,19 @@ internal fun AboutSoftwareScreen(
                     checked = updateState.automaticChecksEnabled,
                     tag = "settings_auto_update",
                     onChange = updateModel::setAutomaticChecksEnabled,
+                )
+
+                HorizontalDivider(
+                    color = Line.copy(alpha = 0.55f),
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+
+                SettingSwitch(
+                    title = "参与 Beta 版本更新",
+                    subtitle = "开启后可检查 Beta 版更新，测试版可能不稳定",
+                    checked = updateState.betaUpdatesEnabled,
+                    tag = "settings_beta_updates",
+                    onChange = updateModel::setBetaUpdatesEnabled,
                 )
 
                 HorizontalDivider(

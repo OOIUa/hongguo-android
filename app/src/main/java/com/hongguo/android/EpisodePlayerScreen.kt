@@ -66,12 +66,6 @@ import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
-import androidx.compose.material.icons.rounded.Bedtime
-import androidx.compose.material.icons.rounded.Headphones
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
-import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -771,8 +765,8 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                         ), onSeekDrag = seekDrag,
                         landscapeGestures = if (landscape) state.playerGestures else null,
                         onLandscapeVerticalDrag = if (landscape) landscapeVerticalDrag else null,
-                        onLandscapeEpisodeChange = { direction ->
-                            if (landscape && active && !seeking && scrollSyncing == null && page == selected) {
+                        onEpisodeChange = { direction ->
+                            if (active && !seeking && scrollSyncing == null && page == selected) {
                                 if (direction > 0) model.nextEpisode() else model.previousEpisode()
                             }
                         })
@@ -893,16 +887,35 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
         }
 
         AnimatedVisibility(!chromeHidden, Modifier.align(Alignment.BottomEnd), enter = fadeIn(tween(180)), exit = fadeOut(tween(180))) {
+            val initialFavorite = remember(detail.id) { anyFavorite }
+            val favoriteDelta = when {
+                anyFavorite && !initialFavorite -> 1L
+                !anyFavorite && initialFavorite -> -1L
+                else -> 0L
+            }
+            val displayFavorites = if (detail.favorites > 0L) (detail.favorites + favoriteDelta).coerceAtLeast(0L) else 0L
+            val currentEpisodeCommentCount = detail.episodes.getOrNull(selected)?.commentCount ?: 0L
             Column(Modifier.windowInsetsPadding(WindowInsets.displayCutout.union(WindowInsets.navigationBars)
                 .only(WindowInsetsSides.End + WindowInsetsSides.Bottom))
                 .padding(end = 12.dp, bottom = if (landscape) 84.dp else 118.dp),
                 horizontalAlignment = Alignment.CenterHorizontally) {
-                PlayerRailAction(if (anyFavorite) "已收藏" else "收藏", if (anyFavorite) AppIcons.StarFilled else AppIcons.Star,
-                    tint = if (anyFavorite) Orange else Color.White, label = if (anyFavorite) "取消收藏" else "收藏",
-                    tag = "player_favorite_options", enabled = !favoriteBusy && active, onClick = { model.toggleFavorite(card) })
-                PlayerRailAction("评论", AppIcons.Comment, label = "本集评论", tag = "player_episode_comments",
+                PlayerRailAction(
+                    text = formatRailCount(displayFavorites, if (anyFavorite) "已收藏" else "收藏"),
+                    icon = if (anyFavorite) AppIcons.StarFilled else AppIcons.Star,
+                    tint = if (anyFavorite) Orange else Color.White,
+                    label = if (anyFavorite) "取消收藏" else "收藏",
+                    tag = "player_favorite_options",
+                    enabled = !favoriteBusy && active,
+                    onClick = { model.toggleFavorite(card) },
+                )
+                PlayerRailAction(
+                    text = formatRailCount(currentEpisodeCommentCount, "评论"),
+                    icon = AppIcons.Comment,
+                    label = "本集评论",
+                    tag = "player_episode_comments",
                     enabled = active && !sheetOpen && !pager.isScrollInProgress && visibleIndex == selected,
-                    onClick = { showComments = true })
+                    onClick = { showComments = true },
+                )
             }
         }
 
@@ -1048,11 +1061,11 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
                             Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                                Icon(Icons.AutoMirrored.Rounded.FormatListBulleted, null, tint = Orange, modifier = Modifier.size(16.dp))
+                                Icon(AppIcons.FormatListBulleted, null, tint = Orange, modifier = Modifier.size(16.dp))
                                 Text("选集 · 共 ${detail.episodes.size} 集", color = Color.White, fontSize = 12.sp,
                                     fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
-                            Icon(Icons.Rounded.KeyboardArrowUp, null, tint = Color.White.copy(alpha = 0.62f), modifier = Modifier.size(18.dp))
+                            Icon(AppIcons.ExpandLess, null, tint = Color.White.copy(alpha = 0.62f), modifier = Modifier.size(18.dp))
                         }
                     }
                     // Quick Danmaku toggle
@@ -1326,7 +1339,7 @@ private fun PortraitPlayerTopBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Icon(Icons.Rounded.Bedtime, null, tint = Orange, modifier = Modifier.size(12.dp))
+                Icon(AppIcons.Bedtime, null, tint = Orange, modifier = Modifier.size(12.dp))
                 Text(sleepBadge, color = Orange, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
             }
         }
@@ -1342,7 +1355,7 @@ private fun PortraitPlayerTopBar(
                     .clickable(onClickLabel = "后台播放已开启", onClick = onMore),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Rounded.Headphones, null, tint = Orange, modifier = Modifier.size(16.dp))
+                Icon(AppIcons.Headphones, null, tint = Orange, modifier = Modifier.size(16.dp))
             }
             Spacer(Modifier.width(4.dp))
         }
@@ -1350,7 +1363,7 @@ private fun PortraitPlayerTopBar(
             onClick = onMore,
             modifier = Modifier.testTag("player_more").semantics { contentDescription = "更多设置" },
         ) {
-            Icon(Icons.Rounded.MoreHoriz, null, tint = Color.White, modifier = Modifier.size(26.dp))
+            Icon(AppIcons.MoreHoriz, null, tint = Color.White, modifier = Modifier.size(26.dp))
         }
     }
 }
@@ -1521,7 +1534,7 @@ internal fun PlayerTopBar(
                 onClick = onMore,
                 modifier = Modifier.testTag("player_more").semantics { contentDescription = "更多设置" },
             ) {
-                Icon(Icons.Rounded.MoreHoriz, null, tint = Color.White, modifier = Modifier.size(24.dp))
+                Icon(AppIcons.MoreHoriz, null, tint = Color.White, modifier = Modifier.size(24.dp))
             }
         }
     }

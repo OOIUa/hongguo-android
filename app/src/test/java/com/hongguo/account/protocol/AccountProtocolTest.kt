@@ -371,4 +371,40 @@ class AccountProtocolTest {
             assertFalse(message.contains("http"))
         }
     }
+
+    @Test fun newRegistrationInjectsLocalHardwareWhileExistingCredentialsKeepSavedDevice() {
+        val local = com.hongguo.api.playback.AndroidPlaybackProfile.Hardware("PCGM00", "OPPO", "OPPO")
+        val client = CloudAccountClient(http, server.url("/"), server.url("/service/2/device_register/"), hardware = local)
+
+        // New registration injects local hardware and signs subsequent requests with it.
+        server.enqueue(body("""{"device_id":"7100000000000000011","install_id_str":"7200000000000000012"}"""))
+        server.enqueue(body("""{"code":0}"""))
+        val newlyRegistered = client.prepareCredentials(AccountCredentials("sessionid=new-user"))
+        assertEquals("PCGM00", newlyRegistered.device["device_type"])
+        assertEquals("OPPO", newlyRegistered.device["device_brand"])
+        assertEquals("OPPO", newlyRegistered.device["device_manufacturer"])
+        val registerReq = server.takeRequest()
+        assertTrue(registerReq.getHeader("User-Agent")!!.contains("PCGM00"))
+
+        client.setFavorite(newlyRegistered, "7300000000000000001", true)
+        val newFavReq = server.takeRequest()
+        assertEquals("PCGM00", newFavReq.requestUrl!!.queryParameter("device_type"))
+        assertEquals("OPPO", newFavReq.requestUrl!!.queryParameter("device_brand"))
+        assertNull(newFavReq.requestUrl!!.queryParameter("device_manufacturer"))
+        assertTrue(newFavReq.getHeader("User-Agent")!!.contains("PCGM00"))
+
+        // Existing saved credentials keep their originally saved device model without being overwritten.
+        server.enqueue(body("""{"code":0}"""))
+        val legacyCredentials = AccountCredentials(
+            cookie = "sessionid=old-user",
+            deviceId = "7100000000000000001",
+            installId = "7200000000000000002",
+            device = mapOf("device_type" to "25053RT47C", "device_brand" to "Redmi", "cdid" to "old-cdid"),
+        )
+        client.setFavorite(legacyCredentials, "7300000000000000001", true)
+        val oldFavReq = server.takeRequest()
+        assertEquals("25053RT47C", oldFavReq.requestUrl!!.queryParameter("device_type"))
+        assertEquals("Redmi", oldFavReq.requestUrl!!.queryParameter("device_brand"))
+        assertTrue(oldFavReq.getHeader("User-Agent")!!.contains("25053RT47C"))
+    }
 }

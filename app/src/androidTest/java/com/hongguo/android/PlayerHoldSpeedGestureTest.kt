@@ -151,6 +151,7 @@ class PlayerHoldSpeedGestureTest {
     /** Horizontal swipes seek directly; vertical swipes still change episodes without seeking. */
     @Test fun sidewaysSwipeSeeksWithoutHoldingAndVerticalSwipeStillPages() {
         val seeks = mutableListOf<Pair<SeekDragPhase, Float>>()
+        val episodeChanges = mutableListOf<Int>()
         var taps = 0
         val holds = mutableListOf<Boolean>()
         lateinit var pager: PagerState
@@ -159,12 +160,13 @@ class PlayerHoldSpeedGestureTest {
                 pager = rememberPagerState(pageCount = { 3 })
                 VerticalPager(pager, Modifier.fillMaxSize()) {
                     PlayerInteractionLayer(Modifier.testTag("gesture_layer"), onTap = { taps++ }, onHoldSpeedChange = holds::add,
-                        onSeekDrag = { phase, fraction -> seeks += phase to fraction; true })
+                        onSeekDrag = { phase, fraction -> seeks += phase to fraction; true },
+                        onEpisodeChange = episodeChanges::add)
                 }
             }
         }
         compose.onNodeWithTag("gesture_layer").performTouchInput {
-            swipe(Offset(width * .2f, center.y), Offset(width * .7f, center.y), 400)
+            swipe(Offset(width * .2f, center.y), Offset(width * .7f, center.y + 8.dp.toPx()), 400)
         }
         compose.runOnIdle {
             assertEquals(0, taps)
@@ -181,6 +183,7 @@ class PlayerHoldSpeedGestureTest {
         compose.runOnIdle {
             assertEquals(1, pager.currentPage)
             assertTrue(seeks.isEmpty())
+            assertTrue(episodeChanges.isEmpty())
         }
     }
 
@@ -217,6 +220,60 @@ class PlayerHoldSpeedGestureTest {
             assertEquals(0, taps)
             assertTrue("The gesture must not seek", seeks.isEmpty())
             assertFalse(holds.any { it })
+        }
+    }
+
+    @Test fun portraitArcsCancelSeekAndSwitchOnlyOnRelease() {
+        val seeks = mutableListOf<SeekDragPhase>()
+        val episodeChanges = mutableListOf<Int>()
+        val holds = mutableListOf<Boolean>()
+        var taps = 0
+        var seeking by mutableStateOf(false)
+        lateinit var pager: PagerState
+        compose.setContent {
+            pager = rememberPagerState(initialPage = 1, pageCount = { 3 })
+            VerticalPager(pager, Modifier.fillMaxSize(), userScrollEnabled = !seeking) { page ->
+                PlayerInteractionLayer(
+                    Modifier.testTag("gesture_layer_$page"),
+                    onTap = { taps++ },
+                    onHoldSpeedChange = holds::add,
+                    onSeekDrag = { phase, _ ->
+                        seeks += phase
+                        seeking = phase == SeekDragPhase.START || phase == SeekDragPhase.MOVE
+                        true
+                    },
+                    onEpisodeChange = { direction ->
+                        assertFalse("The seek preview must be cleared before switching episodes", seeking)
+                        episodeChanges += direction
+                    },
+                )
+            }
+        }
+        val surface = compose.onNodeWithTag("gesture_layer_1")
+        for ((direction, cancelled) in listOf(1 to false, -1 to false, 1 to true)) {
+            surface.performTouchInput {
+                val seekSlop = maxOf(32.dp.toPx(), viewConfiguration.touchSlop * 4f)
+                val sideways = seekSlop * 1.75f * direction
+                down(center)
+                moveTo(center + Offset(sideways, 0f))
+                moveTo(center + Offset(sideways, -height * .30f * direction))
+            }
+            compose.runOnIdle {
+                assertEquals(SeekDragPhase.START, seeks.first())
+                assertEquals(SeekDragPhase.MOVE, seeks.last())
+                assertTrue(episodeChanges.isEmpty())
+            }
+            surface.performTouchInput { if (cancelled) cancel() else up() }
+            compose.runOnIdle {
+                assertEquals(SeekDragPhase.CANCEL, seeks.last())
+                assertFalse(SeekDragPhase.END in seeks)
+                assertEquals(if (cancelled) emptyList<Int>() else listOf(direction), episodeChanges)
+                assertEquals(1, pager.settledPage)
+                assertEquals(0, taps)
+                assertTrue(holds.isEmpty())
+                seeks.clear()
+                episodeChanges.clear()
+            }
         }
     }
 

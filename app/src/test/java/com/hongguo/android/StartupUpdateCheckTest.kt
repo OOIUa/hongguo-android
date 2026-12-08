@@ -15,6 +15,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
@@ -48,20 +49,23 @@ class StartupUpdateCheckTest {
 
     private fun provider(
         preferences: SharedPreferences,
+        checkBeta: suspend (UpdateSource, (UpdateSource) -> Unit) -> AppUpdate? = { _, _ -> null },
         check: suspend (UpdateSource, (UpdateSource) -> Unit) -> AppUpdate,
     ): ViewModelProvider {
         val store = ViewModelStore().also(stores::add)
         val factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                UpdateViewModel(TestApplication(), preferences, check, installedVersion, 36) as T
+                UpdateViewModel(TestApplication(), preferences, check, installedVersion, 36,
+                    checkBetaManifest = checkBeta) as T
         }
         return ViewModelProvider(store, factory)
     }
 
     private fun model(preferences: SharedPreferences = MemoryPreferences(),
+                      checkBeta: suspend (UpdateSource, (UpdateSource) -> Unit) -> AppUpdate? = { _, _ -> null },
                       check: suspend (UpdateSource, (UpdateSource) -> Unit) -> AppUpdate): UpdateViewModel =
-        provider(preferences, check)[UpdateViewModel::class.java]
+        provider(preferences, checkBeta, check)[UpdateViewModel::class.java]
 
     @Test fun everyColdStartCanFindAReleasePublishedAfterAnEarlierCheckOnTheSameDay() = runTest {
         val preferences = MemoryPreferences()
@@ -247,6 +251,124 @@ class StartupUpdateCheckTest {
         assertEquals(14L, model.state.value.update!!.versionCode)
         assertEquals(UpdateSource.PROXY_PRIMARY, model.state.value.activeSource)
         assertTrue(model.state.value.visible)
+    }
+
+    @Test fun betaRequiresOptInForStartupAndManualChecksAndTheChoicePersists() = runTest {
+        val preferences = MemoryPreferences()
+        var betaCalls = 0
+        val betaCheck: suspend (UpdateSource, (UpdateSource) -> Unit) -> AppUpdate = { _, onSource ->
+            betaCalls++
+            onSource(UpdateSource.PROXY_PRIMARY)
+            update(14)
+        }
+        val first = model(preferences, betaCheck) { _, _ -> update() }
+        runCurrent()
+        first.checkForUpdates()
+        runCurrent()
+        assertFalse(first.state.value.betaUpdatesEnabled)
+        assertEquals(0, betaCalls)
+        assertEquals(12L, first.state.value.update?.versionCode)
+
+        first.setBetaUpdatesEnabled(true)
+        first.checkForUpdates()
+        runCurrent()
+        assertEquals(1, betaCalls)
+        assertTrue(first.state.value.updateIsBeta)
+        assertEquals(14L, first.state.value.update?.versionCode)
+        assertEquals(UpdateSource.PROXY_PRIMARY, first.state.value.activeSource)
+
+        val restarted = model(preferences, betaCheck) { _, _ -> update() }
+        runCurrent()
+        assertTrue(restarted.state.value.betaUpdatesEnabled)
+        assertEquals(2, betaCalls)
+        assertEquals(14L, restarted.state.value.update?.versionCode)
+        restarted.setBetaUpdatesEnabled(false)
+        assertFalse(restarted.state.value.visible)
+        assertNull(restarted.state.value.update)
+        restarted.checkForUpdates()
+        runCurrent()
+        assertEquals(2, betaCalls)
+        assertEquals(12L, restarted.state.value.update?.versionCode)
+    }
+
+    @Test fun optInStillOffersStableWhenBetaIsOlderTiedIncompatibleOrUnavailable() = runTest {
+        val preferences = MemoryPreferences().apply { edit().putBoolean("beta_updates", true).apply() }
+        val candidates = listOf(update(12), update(13), update(14, sdk = 99), null)
+        for (candidate in candidates) {
+            val model = model(preferences, checkBeta = { _, _ -> candidate }) { _, _ -> update(13) }
+            runCurrent()
+            assertEquals(13L, model.state.value.update?.versionCode)
+            assertFalse(model.state.value.updateIsBeta)
+        }
+
+        val failure = model(preferences, checkBeta = { _, _ -> throw IOException("Beta unavailable") }) { _, _ -> update(13) }
+        runCurrent()
+        assertEquals(13L, failure.state.value.update?.versionCode)
+        assertNull(failure.state.value.error)
+    }
+
+    @Test fun optingOutDuringAManualCheckDiscardsALateBetaResult() = runTest {
+        val preferences = MemoryPreferences().apply {
+            edit().putBoolean("automatic_checks", false).putBoolean("beta_updates", true).apply()
+        }
+        val delayedBeta = CompletableDeferred<AppUpdate>()
+        var betaCalls = 0
+        val model = model(preferences, checkBeta = { _, _ ->
+            betaCalls++
+            withContext(NonCancellable) { delayedBeta.await() }
+        }) { _, _ -> update(13) }
+        model.checkForUpdates()
+        runCurrent()
+        assertEquals(1, betaCalls)
+        assertTrue(model.state.value.checking)
+
+        model.setBetaUpdatesEnabled(false)
+        runCurrent()
+        delayedBeta.complete(update(14))
+        runCurrent()
+        assertFalse(model.state.value.betaUpdatesEnabled)
+        assertTrue(model.state.value.visible)
+        assertEquals(13L, model.state.value.update?.versionCode)
+        assertFalse(model.state.value.updateIsBeta)
+    }
+
+    @Test fun delayedAutomaticCheckWaitsUntilElapsedAndManualCheckRunsImmediately() = runTest {
+        var calls = 0
+        val delayed = UpdateViewModel(
+            TestApplication(),
+            MemoryPreferences(),
+            { _, _ -> calls++; update(installedVersion) },
+            installedVersion,
+            36,
+            autoCheckDelayMs = UpdateViewModel.STARTUP_AUTO_CHECK_DELAY_MS,
+        )
+        runCurrent()
+        assertEquals(0, calls)
+        advanceTimeBy(UpdateViewModel.STARTUP_AUTO_CHECK_DELAY_MS - 1L)
+        runCurrent()
+        assertEquals(0, calls)
+        advanceTimeBy(1L)
+        runCurrent()
+        assertEquals(1, calls)
+
+        var manualCalls = 0
+        val manualModel = UpdateViewModel(
+            TestApplication(),
+            MemoryPreferences(),
+            { _, _ -> manualCalls++; update() },
+            installedVersion,
+            36,
+            autoCheckDelayMs = UpdateViewModel.STARTUP_AUTO_CHECK_DELAY_MS,
+        )
+        runCurrent()
+        assertEquals(0, manualCalls)
+        manualModel.checkForUpdates()
+        runCurrent()
+        assertEquals(1, manualCalls)
+        assertTrue(manualModel.state.value.visible)
+        advanceTimeBy(UpdateViewModel.STARTUP_AUTO_CHECK_DELAY_MS + 100L)
+        runCurrent()
+        assertEquals(1, manualCalls)
     }
 
     /** In-memory Android preferences; no app settings, timestamps or files are changed. */

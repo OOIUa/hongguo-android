@@ -1,22 +1,31 @@
 package com.hongguo.android
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
@@ -33,6 +42,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -55,6 +65,77 @@ private data class UpcomingBoardState(
     val failedPage: Int = 1,
 ) {
     val hasMore: Boolean get() = page > 0 && page < totalPages
+}
+
+private val MonthDayCnRegex = Regex("(\\d{1,2})\\s*月\\s*(\\d{1,2})\\s*[日号]?")
+private val MonthDaySepRegex = Regex("(?:\\d{4}[-/.])?(\\d{1,2})[-/.](\\d{1,2})")
+private val MonthOnlyRegex = Regex("(\\d{1,2})\\s*月")
+
+/** Extracts a compact two-line tear-off calendar stamp from a schedule string. */
+internal fun parseScheduleTearOff(text: String): Pair<String, String> {
+    val trimmed = text.trim()
+    if (trimmed.contains("明天") || trimmed.contains("明日")) return "即将" to "明日"
+    if (trimmed.contains("今天") || trimmed.contains("今日")) return "即将" to "今日"
+    if (trimmed.contains("后天")) return "即将" to "后天"
+    MonthDayCnRegex.find(trimmed)?.let { m ->
+        return "${m.groupValues[1].toIntOrNull() ?: m.groupValues[1]}月" to m.groupValues[2].padStart(2, '0')
+    }
+    MonthDaySepRegex.find(trimmed)?.let { m ->
+        val month = m.groupValues[1].toIntOrNull()
+        val day = m.groupValues[2].toIntOrNull()
+        if (month != null && month in 1..12 && day != null && day in 1..31) {
+            return "${month}月" to day.toString().padStart(2, '0')
+        }
+    }
+    MonthOnlyRegex.find(trimmed)?.let { m ->
+        return "${m.groupValues[1].toIntOrNull() ?: m.groupValues[1]}月" to "待定"
+    }
+    return "排期" to "待定"
+}
+
+@Composable
+internal fun ScheduleTearOffBadge(
+    topLabel: String,
+    bottomLabel: String,
+    highlighted: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .width(46.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .border(1.dp, if (highlighted) AccentBorder else Line, RoundedCornerShape(12.dp))
+            .background(CardSurface),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(if (highlighted) Orange else Cream)
+                .padding(vertical = 2.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = topLabel,
+                color = if (highlighted) OnOrange else Muted,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+            )
+        }
+        Box(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = bottomLabel,
+                color = if (highlighted) AccentText else Ink,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Black,
+                maxLines = 1,
+            )
+        }
+    }
 }
 
 @Composable
@@ -97,23 +178,40 @@ internal fun UpcomingCalendarContent(
 
     Column(modifier.fillMaxWidth()) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).selectableGroup(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp)
+                .selectableGroup(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             UpcomingBoardTab("官方预约榜", selected = !showMine, tag = "calendar_official_upcoming") { showMine = false }
-            UpcomingBoardTab("我的预约", selected = showMine, tag = "calendar_my_upcoming") { showMine = true }
+            val myCount = account.reservations.size
+            UpcomingBoardTab(
+                label = if (signedIn && myCount > 0) "我的预约 ($myCount)" else "我的预约",
+                selected = showMine,
+                tag = "calendar_my_upcoming",
+            ) { showMine = true }
             Spacer(Modifier.weight(1f))
             if (!showMine) {
-                IconButton(onClick = { load(1) }, enabled = !board.loading, modifier = Modifier.testTag("calendar_refresh_official_upcoming")) {
-                    Icon(AppIcons.Refresh, "刷新官方预约榜", tint = Ink)
+                IconButton(
+                    onClick = { load(1) },
+                    enabled = !board.loading,
+                    modifier = Modifier.size(36.dp).testTag("calendar_refresh_official_upcoming"),
+                ) {
+                    Icon(AppIcons.Refresh, "刷新官方预约榜", tint = Muted, modifier = Modifier.size(18.dp))
                 }
             } else if (signedIn) {
-                TextButton(onClick = accountModel::refresh, enabled = !account.busy, modifier = Modifier.testTag("calendar_sync_reservations")) {
-                    Text(if (account.busy) "同步中…" else "同步预约", color = AccentInk, fontSize = 13.sp)
+                TextButton(
+                    onClick = accountModel::refresh,
+                    enabled = !account.busy,
+                    modifier = Modifier.testTag("calendar_sync_reservations"),
+                ) {
+                    Text(if (account.busy) "同步中…" else "同步预约", color = AccentInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
+        HorizontalDivider(color = Line, thickness = 1.dp)
 
         if (showMine) {
             UpcomingScheduleList(
@@ -127,10 +225,15 @@ internal fun UpcomingCalendarContent(
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxWidth().weight(1f).testTag("calendar_official_upcoming_list"),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                items(board.entries, key = { it.series.id }) { OfficialUpcomingRow(it) }
+                itemsIndexed(board.entries, key = { _, entry -> entry.series.id }) { index, entry ->
+                    OfficialUpcomingRow(
+                        entry = entry,
+                        showConnector = index < board.entries.lastIndex,
+                    )
+                }
                 when {
                     board.loading -> item { LoadAheadFooter("calendar_official_upcoming_loading") }
                     board.error != null -> item(key = "retry") {
@@ -154,36 +257,142 @@ private fun UpcomingBoardTab(label: String, selected: Boolean, tag: String, onSe
     Surface(
         color = if (selected) SoftOrange else CardSurface,
         shape = CircleShape,
-        modifier = Modifier.border(1.dp, if (selected) Orange.copy(alpha = 0.5f) else Line, CircleShape)
-            .clip(CircleShape).selectable(selected = selected, role = Role.Tab, onClick = onSelect).testTag(tag),
+        border = BorderStroke(1.dp, if (selected) AccentBorder else Line),
+        modifier = Modifier
+            .clip(CircleShape)
+            .selectable(selected = selected, role = Role.Tab, onClick = onSelect)
+            .testTag(tag),
     ) {
-        Text(label, color = if (selected) AccentInk else Ink, fontSize = 13.sp,
+        Text(
+            text = label,
+            color = if (selected) AccentText else Muted,
+            fontSize = 13.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
+            modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
+        )
     }
 }
 
 @Composable
-private fun OfficialUpcomingRow(entry: UpcomingRankEntry) {
+private fun OfficialUpcomingRow(entry: UpcomingRankEntry, showConnector: Boolean) {
     val series = entry.series
-    Surface(shape = RoundedCornerShape(14.dp), color = CardSurface, modifier = Modifier.fillMaxWidth()) {
-        Row(Modifier.padding(10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Cover(series.cover, series.title, Modifier.width(64.dp).aspectRatio(DramaPosterRatio))
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                Text(series.title, color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis)
-                val details = listOfNotNull(
-                    entry.subscribeText.takeIf { it.isNotBlank() },
-                    series.tags.takeIf { it.isNotBlank() },
-                ).joinToString(" · ")
-                if (details.isNotEmpty()) {
-                    Text(details, color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                Text(entry.expectedPublishText.ifBlank { "待公布上线时间" }, color = AccentInk, fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    val publishText = entry.expectedPublishText.ifBlank { "待公布上线时间" }
+    val (topStamp, bottomStamp) = parseScheduleTearOff(publishText)
+    val highlighted = bottomStamp == "明日" || bottomStamp == "今日"
+    val tagTokens = series.tags
+        .split("·", "/", "、", ",", "，", " ")
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .take(2)
+
+    Row(
+        modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        // Left tear-off calendar node + subtle timeline connector
+        Column(
+            modifier = Modifier.fillMaxHeight(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            ScheduleTearOffBadge(topLabel = topStamp, bottomLabel = bottomStamp, highlighted = highlighted)
+            if (showConnector) {
+                Box(
+                    modifier = Modifier
+                        .width(1.5.dp)
+                        .weight(1f)
+                        .padding(top = 6.dp)
+                        .clip(CircleShape)
+                        .background(Line),
+                )
             }
-            if (entry.rank > 0) Text(entry.rank.toString(), color = Muted, fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold)
+        }
+
+        // Right polished schedule card
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = CardSurface,
+            border = BorderStroke(1.dp, Line),
+            modifier = Modifier.weight(1f),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(62.dp)
+                        .aspectRatio(DramaPosterRatio)
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(Cream),
+                ) {
+                    Cover(series.cover, series.title, Modifier.fillMaxSize())
+                    if (entry.rank in 1..3) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(4.dp)
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(editorialRankMedalColor(entry.rank))
+                                .padding(horizontal = 5.dp, vertical = 1.dp),
+                        ) {
+                            Text("TOP${entry.rank}", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Black)
+                        }
+                    }
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Text(
+                        text = series.title,
+                        color = Ink,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (tagTokens.isNotEmpty()) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            tagTokens.forEach { token ->
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(5.dp))
+                                        .background(Cream)
+                                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                                ) {
+                                    Text(token, color = Muted, fontSize = 10.sp, maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = publishText,
+                            color = AccentInk,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (entry.subscribeText.isNotBlank()) {
+                            Spacer(Modifier.width(6.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            ) {
+                                Icon(AppIcons.Bookmark, contentDescription = null, tint = Muted, modifier = Modifier.size(12.dp))
+                                Text(entry.subscribeText, color = Muted, fontSize = 10.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

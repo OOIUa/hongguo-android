@@ -6,11 +6,10 @@ package com.hongguo.account.protocol
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.MessageDigest
-import org.bouncycastle.util.encoders.Base64
+import java.util.Base64
 import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
-import org.bouncycastle.crypto.digests.SM3Digest
 
 internal fun Byte.u() = toInt() and 255
 internal fun hex(value: String): ByteArray {
@@ -19,11 +18,15 @@ internal fun hex(value: String): ByteArray {
 }
 internal fun ByteArray.hex() = joinToString("") { "%02x".format(it.u()) }
 internal fun decode64(s: String): ByteArray {
-    val normalized=s.replace('-', '+').replace('_', '/')
-    require(normalized.length%4!=1) { "Invalid Base64 length" }
-    return Base64.decode(normalized.padEnd((normalized.length+3)/4*4,'='))
+    val normalized = buildString(s.length) {
+        for (c in s) {
+            if (!c.isWhitespace()) append(when (c) { '-' -> '+'; '_' -> '/'; else -> c })
+        }
+    }
+    require(normalized.length % 4 != 1) { "Invalid Base64 length" }
+    return Base64.getDecoder().decode(normalized.padEnd((normalized.length + 3) / 4 * 4, '='))
 }
-internal fun ByteArray.base64(): String = Base64.toBase64String(this)
+internal fun ByteArray.base64(): String = Base64.getEncoder().encodeToString(this)
 internal fun le32(n: Int) = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(n).array()
 internal fun be32(n: Int) = ByteBuffer.allocate(4).putInt(n).array()
 internal fun le64(n: Long) = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putLong(n).array()
@@ -31,7 +34,7 @@ internal fun ByteArray.i32(at: Int, little: Boolean = false) = ByteBuffer.wrap(t
 internal fun ByteArray.u32(at: Int) = i32(at).toLong() and 0xffffffffL
 internal fun ByteArray.i64(at: Int, little: Boolean = false) = ByteBuffer.wrap(this, at, 8).order(if (little) ByteOrder.LITTLE_ENDIAN else ByteOrder.BIG_ENDIAN).long
 internal fun digest(algorithm: String, value: ByteArray): ByteArray = MessageDigest.getInstance(algorithm).digest(value)
-internal fun sm3(value: ByteArray): ByteArray = SM3Digest().let { d -> d.update(value, 0, value.size); ByteArray(32).also { d.doFinal(it, 0) } }
+internal fun sm3(value: ByteArray): ByteArray = com.hongguo.api.playback.sm3(value)
 internal fun aes(mode: String, key: ByteArray, iv: ByteArray, data: ByteArray): ByteArray = Cipher.getInstance("AES/$mode/NoPadding").run {
     init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), IvParameterSpec(iv)); doFinal(data)
 }

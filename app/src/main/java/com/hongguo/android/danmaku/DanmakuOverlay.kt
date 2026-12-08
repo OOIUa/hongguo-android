@@ -15,9 +15,17 @@ import kotlinx.coroutines.withContext
 
 private const val TAG = "Danmaku"
 
+private data class DanmakuRenderPrefs(
+    val opacity: Int,
+    val font: Int,
+    val speed: Int,
+    val effect: Int,
+    val density: Int,
+)
+
 /**
  * Hosts one [DanmakuView] over the picture. The playback position is read straight from the
- * player inside the view's own frame loop, so no Compose state ticks per frame; loading the
+ * player inside the view's own VSync frame loop, so no Compose state ticks per frame; loading the
  * next windows happens on IO and never touches the UI thread.
  */
 @Composable
@@ -49,16 +57,25 @@ internal fun DanmakuOverlay(
             }
         }
     }
-    // A plain holder, not Compose state: re-binding must not re-run composition.
+    // Plain holders, not Compose state: re-binding and preference checks must not trigger recomposition.
     val boundPlayer = remember { arrayOfNulls<ExoPlayer>(1) }
     val boundLoader = remember { arrayOfNulls<DanmakuLoader>(1) }
     val boundBlocked = remember { arrayOfNulls<List<String>>(1) }
+    val boundPrefs = remember { arrayOfNulls<DanmakuRenderPrefs>(1) }
+    val renderPrefs = DanmakuRenderPrefs(
+        opacity = settings.opacity,
+        font = settings.font,
+        speed = settings.speed,
+        effect = settings.effect,
+        density = settings.density,
+    )
     AndroidView(
         factory = { context ->
             DanmakuView(context).also {
                 it.setBandHeight(bandHeightPx)
-                it.applyPrefs(settings.opacity, settings.font, settings.speed, settings.effect,
-                    settings.density)
+                boundPrefs[0] = renderPrefs
+                it.applyPrefs(renderPrefs.opacity, renderPrefs.font, renderPrefs.speed,
+                    renderPrefs.effect, renderPrefs.density)
                 val words = settings.blockedWords
                 boundBlocked[0] = words
                 it.setBlockedFilter { text -> DanmakuPrefs.isBlocked(text, words) }
@@ -66,8 +83,11 @@ internal fun DanmakuOverlay(
         },
         update = { view ->
             view.setBandHeight(bandHeightPx)
-            view.applyPrefs(settings.opacity, settings.font, settings.speed, settings.effect,
-                settings.density)
+            if (boundPrefs[0] != renderPrefs) {
+                boundPrefs[0] = renderPrefs
+                view.applyPrefs(renderPrefs.opacity, renderPrefs.font, renderPrefs.speed,
+                    renderPrefs.effect, renderPrefs.density)
+            }
             if (boundBlocked[0] != settings.blockedWords) {
                 val words = settings.blockedWords
                 boundBlocked[0] = words
@@ -83,9 +103,15 @@ internal fun DanmakuOverlay(
             } else if (boundPlayer[0] !== active || boundLoader[0] !== loader) {
                 boundPlayer[0] = active
                 boundLoader[0] = loader
-                view.bind(loader, { active.currentPosition.coerceAtLeast(0) }, needMore = { position ->
-                    scope.launch(Dispatchers.IO) { runCatching { loader.loadUpTo(position) } }
-                })
+                view.bind(
+                    loader = loader,
+                    position = { active.currentPosition.coerceAtLeast(0) },
+                    needMore = { position ->
+                        scope.launch(Dispatchers.IO) { runCatching { loader.loadUpTo(position) } }
+                    },
+                    isPlaying = { active.isPlaying },
+                    playbackSpeed = { active.playbackParameters.speed.coerceAtLeast(0.25f) },
+                )
                 val start = active.currentPosition.coerceAtLeast(0)
                 scope.launch(Dispatchers.IO) {
                     runCatching { loader.loadUpTo(start) }
@@ -97,6 +123,7 @@ internal fun DanmakuOverlay(
             view.unbind()
             boundPlayer[0] = null
             boundLoader[0] = null
+            boundPrefs[0] = null
         },
         modifier = modifier,
     )

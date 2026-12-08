@@ -31,6 +31,19 @@ object UpdateSources {
         }
     }
 
+    internal fun betaReleaseListRoutes(repository: String, source: UpdateSource): List<UpdateRoute> {
+        UpdateManifestCodec.validatedRepository(repository)
+        val url = "https://api.github.com/repos/$repository/releases?per_page=10"
+        val direct = UpdateRoute(UpdateSource.DIRECT, url)
+        val proxy = UpdateRoute(UpdateSource.PROXY_PRIMARY, "https://${proxyHosts.getValue(UpdateSource.PROXY_PRIMARY)}/$url")
+        return when (source) {
+            UpdateSource.DIRECT -> listOf(direct)
+            UpdateSource.PROXY_PRIMARY -> listOf(proxy)
+            // The other asset proxies don't serve api.github.com. Their asset routing still applies.
+            else -> listOf(direct, proxy)
+        }
+    }
+
     internal fun nextProxy(source: UpdateSource): UpdateSource =
         proxyOrder[(proxyOrder.indexOf(source) + 1) % proxyOrder.size]
 

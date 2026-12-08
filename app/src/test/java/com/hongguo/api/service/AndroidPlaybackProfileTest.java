@@ -4,9 +4,17 @@ package com.hongguo.api.service;
 import com.hongguo.api.playback.AndroidPlaybackProfile;
 import com.hongguo.api.playback.MobilePlayerV5;
 import com.hongguo.api.util.Json;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Map;
+import java.util.zip.GZIPInputStream;
+import javax.crypto.Cipher;
+import javax.crypto.spec.IvParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
 import org.junit.After;
 import org.junit.Test;
 import static org.junit.Assert.*;
@@ -17,15 +25,19 @@ public class AndroidPlaybackProfileTest {
     @After public void reset() { PlaybackDevice.resetForTest(null); }
 
     private void assertProfile(String url, String ua) {
+        assertProfile(url, ua, identity, AndroidPlaybackProfile.DEFAULT_HARDWARE);
+    }
+
+    private void assertProfile(String url, String ua, PlaybackDevice.Identity registered, AndroidPlaybackProfile.Hardware hardware) {
         String query = URI.create(url).getRawQuery();
-        assertEquals(AndroidPlaybackProfile.USER_AGENT, ua);
+        assertEquals(hardware.userAgent(), ua);
         for (String key : new String[]{"device_type", "device_brand", "os_version", "os_api", "channel",
                 "version_code", "version_name", "manifest_version_code", "update_version_code", "resolution", "dpi", "host_abi", "pv_player", "rom_version"}) {
-            assertEquals(key, AndroidPlaybackProfile.query().get(key), AndroidPlaybackProfile.queryValue(query, key));
+            assertEquals(key, AndroidPlaybackProfile.query(hardware).get(key), AndroidPlaybackProfile.queryValue(query, key));
             assertTrue("missing " + key, query.contains(key + "="));
         }
-        assertTrue(query.contains("device_id=" + identity.deviceId));
-        assertTrue(query.contains("iid=" + identity.iid));
+        assertTrue(query.contains("device_id=" + registered.deviceId));
+        assertTrue(query.contains("iid=" + registered.iid));
     }
 
     @Test public void allOfficialPlaybackRoutesShareRegistrationProfile() throws Exception {
@@ -65,6 +77,70 @@ public class AndroidPlaybackProfileTest {
         assertEquals(AndroidPlaybackProfile.USER_AGENT, captured[1]);
         for (String key : new String[]{"version_code", "version_name", "channel"}) {
             assertTrue(captured[0].contains(key + "=" + AndroidPlaybackProfile.query().get(key)));
+        }
+    }
+
+    @Test public void reportedRegistrationActivationAndNativeRouteBuildersUseOneHardwareProfile() throws Exception {
+        AndroidPlaybackProfile.Hardware hardware = new AndroidPlaybackProfile.Hardware("PCGM00", "OPPO", "OPPO");
+        PlaybackDevice.resetForTest(new PlaybackDevice.Transport() {
+            @Override public PlaybackDevice.Reply post(String url, Map<String, String> headers, byte[] body) {
+                assertEquals(hardware.userAgent(), headers.get("User-Agent"));
+                Map<String, Object> fields = registrationHeader(body);
+                assertEquals(hardware.model, fields.get("device_model"));
+                assertEquals(hardware.brand, fields.get("device_brand"));
+                assertEquals(hardware.manufacturer, fields.get("device_manufacturer"));
+                assertEquals(AndroidPlaybackProfile.OS_VERSION, fields.get("os_version"));
+                assertEquals(AndroidPlaybackProfile.CHANNEL, fields.get("channel"));
+                return new PlaybackDevice.Reply(200,
+                        "{\"device_id\":\"123456789\",\"install_id\":\"987654321\",\"klink_egdi\":\"fixture\"}");
+            }
+
+            @Override public PlaybackDevice.Reply get(String url, Map<String, String> headers) throws IOException {
+                assertEquals(hardware.userAgent(), headers.get("User-Agent"));
+                assertTrue(url.contains("device_id=123456789&iid=987654321"));
+                return new PlaybackDevice.Reply(200, "{}");
+            }
+        });
+        PlaybackDevice.Identity registered = PlaybackDevice.freshWithHardware(hardware);
+        assertSame(hardware, registered.hardware);
+        long now = 1800000000000L;
+        for (boolean single : new boolean[]{true, false}) {
+            MobilePlayerV5.TabRequest tab = MobilePlayerV5.requestVideoTab("1234", registered.deviceId, registered.iid,
+                    registered.cdid, now, registered.egdi, single, hardware);
+            assertNotNull(tab.getHeaders().get("x-medusa"));
+            assertProfile(tab.getUrl(), tab.getHeaders().get("User-Agent"), registered, hardware);
+        }
+        for (boolean legacy : new boolean[]{true, false}) {
+            MobilePlayerV5.Request multi = MobilePlayerV5.request("1234", registered.deviceId, registered.iid,
+                    registered.cdid, now, registered.egdi, legacy, hardware);
+            assertNotNull(multi.getHeaders().get("x-medusa"));
+            assertProfile(multi.getUrl(), multi.getHeaders().get("User-Agent"), registered, hardware);
+        }
+        MobilePlayerV5.Request single = MobilePlayerV5.requestSingle("1234", registered.deviceId, registered.iid,
+                registered.cdid, now, registered.egdi, hardware);
+        assertProfile(single.getUrl(), single.getHeaders().get("User-Agent"), registered, hardware);
+        AppSource.SignedPlayback legacy = AppSource.signPlayback("https://example.invalid/player", registered,
+                Collections.emptyMap(), new byte[0], now);
+        assertProfile(legacy.url, legacy.headers.get("User-Agent"), registered, hardware);
+        assertProfile(AppSource.singleUrl(registered, now), hardware.userAgent(), registered, hardware);
+        AppSource.SignedPlayback recommendation = AppSource.signRecommendation("https://example.invalid/feed", registered,
+                Collections.emptyMap(), "", now);
+        assertProfile(recommendation.url, recommendation.headers.get("User-Agent"), registered, hardware);
+    }
+
+    private static Map<String, Object> registrationHeader(byte[] body) {
+        try {
+            byte[] derived = PlaybackDevice.deriveKeyIv(Arrays.copyOfRange(body, 6, 38));
+            Cipher cipher = Cipher.getInstance("AES/CBC/PKCS5Padding");
+            cipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(derived, 0, 16, "AES"),
+                    new IvParameterSpec(derived, 16, 16));
+            byte[] plain = cipher.doFinal(body, 38, body.length - 38);
+            try (GZIPInputStream gzip = new GZIPInputStream(new ByteArrayInputStream(plain, 64, plain.length - 64))) {
+                Map<String, Object> payload = Json.parseObject(new String(gzip.readAllBytes(), StandardCharsets.UTF_8));
+                return Json.optObj(payload.get("header"));
+            }
+        } catch (Exception failure) {
+            throw new AssertionError("Cannot inspect fixture registration body", failure);
         }
     }
 

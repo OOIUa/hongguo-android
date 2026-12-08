@@ -2,9 +2,11 @@
 package com.hongguo.account.protocol
 
 import com.hongguo.api.service.PlaybackDevice
+import com.hongguo.api.util.Json
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.*
@@ -100,6 +102,44 @@ class GuessFeedTest {
         } finally { backup.shutdown() }
     }
 
+    @Test fun sameSessionContinuationDoesNotRotateHostsAfterRejection() {
+        val backup = MockWebServer(); backup.start()
+        try {
+            server.enqueue(MockResponse().setBody("""{"code":110}"""))
+            backup.enqueue(feed("backup-session"))
+            val c = cursor("current-session", 6).apply {
+                identity = registered
+                continueSessionOnly = true
+            }
+            val client = client(server.url("/"), backup.url("/"), identity = { registered })
+
+            val error = assertThrows(AccountProtocolException::class.java) { client.page(credentials, c) }
+            assertEquals(110, error.errorCode)
+            val attempted = server.takeRequest().requestUrl!!
+            assertEquals("current-session", attempted.queryParameter("session_id"))
+            assertEquals("6", attempted.queryParameter("offset"))
+            assertEquals(0, backup.requestCount)
+            assertEquals("current-session", c.session)
+            assertEquals(6, c.offset)
+            assertFalse(c.unsigned)
+        } finally { backup.shutdown() }
+    }
+
+    @Test fun sameSessionContinuationStopsBeforeRequestingOnAChangedDevice() {
+        server.enqueue(feed("replacement-session"))
+        val c = cursor("current-session", 6).apply {
+            identity = registered
+            continueSessionOnly = true
+        }
+        val client = client(identity = { null })
+
+        assertThrows(AccountProtocolException::class.java) { client.page(credentials, c) }
+        assertEquals(0, server.requestCount)
+        assertEquals("current-session", c.session)
+        assertEquals(6, c.offset)
+        assertSame(registered, c.identity)
+    }
+
     @Test fun nonZeroCodeOnEveryHostIsReported() {
         val backup = MockWebServer(); backup.start()
         try {
@@ -142,9 +182,35 @@ class GuessFeedTest {
         .replace("\"tab_type\":16,", "\"tab_type\":16,\"bottom_unlimited\":true,\"client_template\":7,\"bookstore_id\":\"8001\",\"version_tag\":\"fixture-v7\",")
         .replace("\"cell_name\":\"猜你喜欢\"", "\"cell_id\":\"9001\",\"cell_name\":\"猜你喜欢\""))
 
-    private fun cellReply(id: String, nextOffset: Int) = MockResponse().setBody("""
-        {"code":0,"data":{"next_offset":$nextOffset,"session_id":"cell-session","has_more":false,
+    private fun cellReply(id: String, nextOffset: Int, session: String = "cell-session") = MockResponse().setBody("""
+        {"code":0,"data":{"next_offset":$nextOffset,"session_id":"$session","has_more":false,
          "cell_view":{"cell_data":[{"video_data":[{"series_id":"$id","series_title":"续刷$id","episode_cnt":20}]}]}}}""")
+
+    private fun MockResponse.withJson(update: (JSONObject) -> Unit): MockResponse {
+        val json = JSONObject(getBody()!!.readUtf8())
+        update(json)
+        return setBody(json.toString())
+    }
+
+    private fun recFilter(group: Long) = JSONObject("""
+        {"rec_group_id":$group,"filter_id_map":{"series":${group + 1}},"extra":{"keep":[true,"短剧"]}}
+        """.trimIndent())
+
+    private fun assertRecFilters(vararg expected: JSONObject, session: String = "cell-session") {
+        val url = server.takeRequest().requestUrl!!
+        assertEquals(GuessFeedClient.CELL_PATH, url.encodedPath)
+        assertEquals(session, url.queryParameter("session_id"))
+        val encoded = url.queryParameter("rec_filter_info_list")
+        if (expected.isEmpty()) {
+            assertNull(encoded)
+            return
+        }
+        assertNotNull(encoded)
+        val records = JSONArray(encoded!!)
+        assertEquals(expected.size, records.length())
+        val actual = (0 until records.length()).map { Json.parseObject(records.getJSONObject(it).toString()) }.toSet()
+        assertEquals("The full record must be preserved", expected.map { Json.parseObject(it.toString()) }.toSet(), actual)
+    }
 
     @Test fun largeBatchKeepsWorksAfterTheThirtieth() {
         val rows = (0 until 45).joinToString(",") { """{"series_id":"${7600000000000000000L + it}","series_title":"作品$it"}""" }
@@ -240,6 +306,115 @@ class GuessFeedTest {
         assertEquals("cell-session", second.queryParameter("session_id"))
     }
 
+    @Test fun sameSessionSendsWholeFiltersAndRetainsThemAcrossAnEmptyPage() {
+        val cellExtra = recFilter(7600000000000000001L)
+        val wrappedVideo = recFilter(7600000000000000011L)
+        val directVideo = recFilter(7600000000000000021L)
+        val continuation = recFilter(7600000000000000031L)
+        val otherTabRecord = recFilter(7600000000000000041L)
+        server.enqueue(infiniteFeed("cell-session").withJson { json ->
+            val tabs = json.getJSONObject("data").getJSONArray("tab_item")
+            tabs.getJSONObject(0).put("rec_filter_info", otherTabRecord)
+            val cell = tabs.getJSONObject(1).getJSONArray("cell_data").getJSONObject(0)
+            cell.put("cell_extra_data", JSONObject().put("rec_filter_info", cellExtra))
+            val videos = cell.getJSONArray("cell_data").getJSONObject(0).getJSONArray("video_data")
+            videos.getJSONObject(0).getJSONObject("video_detail").put("rec_filter_info", wrappedVideo)
+            videos.getJSONObject(1).put("rec_filter_info", directVideo)
+        })
+        server.enqueue(cellReply("7600000000000000101", 6).withJson { json ->
+            json.getJSONObject("data").getJSONObject("cell_view").put("cell_data", JSONArray())
+        })
+        server.enqueue(cellReply("7600000000000000102", 12).withJson { json ->
+            val view = json.getJSONObject("data").getJSONObject("cell_view")
+            val cell = view.getJSONArray("cell_data").getJSONObject(0)
+            view.remove("cell_data")
+            view.put("video_data", cell.getJSONArray("video_data"))
+            view.put("rec_filter_info", continuation)
+        })
+        server.enqueue(cellReply("7600000000000000103", 18))
+        server.enqueue(cellReply("7600000000000000104", 24))
+
+        val c = cursor()
+        val client = client()
+        client.page(null, c)
+        val entry = server.takeRequest().requestUrl!!
+        assertEquals(GuessFeedClient.PATH, entry.encodedPath)
+        assertNull(entry.queryParameter("rec_filter_info_list"))
+
+        assertTrue(client.page(null, c).items.isEmpty())
+        assertEquals(6, c.offset)
+        assertRecFilters(cellExtra, wrappedVideo, directVideo)
+        assertEquals("7600000000000000102", client.page(null, c).items.single().series.id)
+        assertRecFilters(cellExtra, wrappedVideo, directVideo)
+        client.page(null, c)
+        assertRecFilters(continuation)
+        client.page(null, c)
+        assertRecFilters()
+    }
+
+    @Test fun sessionRolloverNeverSendsThePreviousSessionsRecommendationFilters() {
+        val oldRecord = recFilter(7600000000000000051L)
+        val newRecord = recFilter(7600000000000000061L)
+        server.enqueue(infiniteFeed("previous-session").withJson { json ->
+            json.getJSONObject("data").getJSONArray("tab_item").getJSONObject(1).put("rec_filter_info", oldRecord)
+        })
+        server.enqueue(cellReply("7600000000000000102", 6, "new-session").withJson { json ->
+            json.getJSONObject("data").getJSONObject("cell_view").put("rec_filter_info", newRecord)
+        })
+        server.enqueue(cellReply("7600000000000000103", 12, "new-session"))
+
+        val c = cursor()
+        val client = client()
+        client.page(null, c)
+        assertNull(server.takeRequest().requestUrl!!.queryParameter("rec_filter_info_list"))
+        client.page(null, c)
+        assertRecFilters(oldRecord, session = "previous-session")
+        assertEquals("new-session", c.session)
+        client.page(null, c)
+        assertRecFilters(newRecord, session = "new-session")
+    }
+
+    @Test fun sameSessionContinuationIgnoresRolloverBeforeUpdatingPagination() {
+        val pending = recFilter(7600000000000000051L)
+        server.enqueue(cellReply("7600000000000000103", 12, "new-session").withJson { json ->
+            json.getJSONObject("data").getJSONObject("cell_view")
+                .put("rec_filter_info", recFilter(7600000000000000061L))
+        })
+        val c = cursor("cell-session", 6).apply {
+            flow = GuessFlow("9001", "8001", "fixture-v7")
+            continueSessionOnly = true
+            pendingRecFilterInfo.add(pending.toString())
+        }
+
+        assertThrows(AccountProtocolException::class.java) { client().page(null, c) }
+        assertRecFilters(pending)
+        assertEquals("cell-session", c.session)
+        assertEquals(6, c.offset)
+        assertEquals(setOf(pending.toString()), c.pendingRecFilterInfo)
+    }
+
+    @Test fun restartedRoundDropsUnsentRecordsEvenIfTheServerReusesTheSessionId() {
+        server.enqueue(infiniteFeed("cell-session").withJson { json ->
+            json.getJSONObject("data").getJSONArray("tab_item").getJSONObject(1)
+                .put("rec_filter_info", recFilter(7600000000000000071L))
+        })
+        server.enqueue(infiniteFeed("cell-session"))
+        server.enqueue(cellReply("7600000000000000102", 6))
+
+        val c = cursor()
+        val client = client()
+        client.page(null, c)
+        server.takeRequest()
+        c.restartServer()
+
+        client.page(null, c)
+        val restarted = server.takeRequest().requestUrl!!
+        assertEquals(GuessFeedClient.PATH, restarted.encodedPath)
+        assertNull(restarted.queryParameter("rec_filter_info_list"))
+        client.page(null, c)
+        assertRecFilters()
+    }
+
     @Test fun cellContinuationRejectsAStalledCursor() {
         server.enqueue(infiniteFeed())
         server.enqueue(cellReply("7600000000000000102", 0))
@@ -272,5 +447,126 @@ class GuessFeedTest {
         assertEquals(GuessFeedClient.PATH, reread.encodedPath)
         assertEquals("0", reread.queryParameter("offset"))
         assertEquals("5555555555555555", reread.queryParameter("device_id"))
+    }
+
+    @Test fun renewedCredentialsForTheSameDeviceKeepTheContinuation() {
+        server.enqueue(infiniteFeed())
+        server.enqueue(cellReply("7600000000000000102", 3))
+        var current = registered
+        val c = cursor()
+        val client = client(identity = { current })
+        client.page(null, c)
+        current = PlaybackDevice.Identity(registered.deviceId, registered.iid, registered.cdid, "ttreq=renewed")
+
+        assertFalse(client.page(null, c).restarted)
+        server.takeRequest()
+        val continuation = server.takeRequest()
+        assertEquals(GuessFeedClient.CELL_PATH, continuation.requestUrl!!.encodedPath)
+        assertEquals("ttreq=renewed", continuation.getHeader("Cookie"))
+        assertEquals(3, c.offset)
+    }
+
+    @Test fun entryCarriesFullFilterIdsTemplateSessionUuidAndPullRefresh() {
+        server.enqueue(infiniteFeed())
+        val ids = (0 until 540).map { (7600000000000000001L + it).toString() }
+        val c = cursor().apply {
+            filterIds = ids
+            recentImprGids = listOf("7701000000000000001", "7701000000000000002")
+            pullRefresh = true
+        }
+        client().page(null, c)
+        val url = server.takeRequest().requestUrl!!
+        assertEquals(GuessFeedClient.PATH, url.encodedPath)
+        assertEquals("7", url.queryParameter("client_template"))
+        assertEquals("1026", url.queryParameter("client_req_type"))
+        assertEquals(c.sessionUuid, url.queryParameter("session_uuid"))
+        assertEquals("7701000000000000001,7701000000000000002", url.queryParameter("recent_impr_gid"))
+        val sentIds = url.queryParameter("filter_ids")!!.split(",")
+        assertEquals(540, sentIds.size)
+        assertEquals(ids.first(), sentIds.first())
+        assertEquals(ids.last(), sentIds.last())
+    }
+
+    @Test fun uriTooLongShrinksFilterIdsKeepingHeadAndTail() {
+        server.enqueue(MockResponse().setResponseCode(414))
+        server.enqueue(feed())
+        val ids = (0 until 400).map { (7600000000000000001L + it).toString() }
+        val c = cursor().apply { filterIds = ids }
+        assertEquals(2, client().page(null, c).items.size)
+        val firstIds = server.takeRequest().requestUrl!!.queryParameter("filter_ids")!!.split(",")
+        val shrunkIds = server.takeRequest().requestUrl!!.queryParameter("filter_ids")!!.split(",")
+        assertEquals(400, firstIds.size)
+        assertEquals(GuessFeedClient.FALLBACK_FILTER_LIMIT, shrunkIds.size)
+        assertEquals(ids.first(), shrunkIds.first())
+        assertEquals(ids.last(), shrunkIds.last())
+    }
+
+    @Test fun parsesExactImpressionMetadataAndReportsFilterImpressions() {
+        server.enqueue(infiniteFeed().withJson { json ->
+            val video = json.getJSONObject("data").getJSONArray("tab_item").getJSONObject(1)
+                .getJSONArray("cell_data").getJSONObject(0)
+                .getJSONArray("cell_data").getJSONObject(0)
+            video.put("show_type", 407)
+            val row = video.getJSONArray("video_data").getJSONObject(0)
+            row.put("recommend_group_id", 7701328426518465561L)
+            row.put("recommend_info", """{"request_id":"req-1"}""")
+            row.put("content_type", 1004)
+        })
+        server.enqueue(MockResponse().setBody("""{"code":0,"message":"SUCCESS"}"""))
+
+        val client = client(identity = { registered })
+        val batch = client.page(credentials, cursor())
+        val impression = checkNotNull(batch.items[0].impression)
+        assertEquals("7701328426518465561", impression.groupId)
+        assertEquals("""{"request_id":"req-1"}""", impression.recommendInfo)
+        assertEquals(1004, impression.contentType)
+        assertEquals(407, impression.showType)
+
+        assertTrue(client.reportImpressions(credentials, listOf(impression)))
+        server.takeRequest() // feed request
+        val report = server.takeRequest()
+        assertEquals("POST", report.method)
+        assertEquals(GuessFeedClient.REPORT_STAT_PATH, report.requestUrl!!.encodedPath)
+        assertNotNull(report.getHeader("x-medusa"))
+        assertNotNull(report.getHeader("x-ss-stub"))
+        assertEquals("sessionid=offline-test", report.getHeader("Cookie"))
+        val body = JSONObject(report.body.readUtf8())
+        assertEquals(1, body.getInt("scene"))
+        val item = body.getJSONArray("stat_data").getJSONObject(0)
+        assertEquals("7701328426518465561", item.getString("group_id"))
+        assertEquals("""{"request_id":"req-1"}""", item.getString("recommend_info"))
+        assertEquals(9, item.getInt("candidate_data_type"))
+        assertEquals(1004, item.getInt("content_type"))
+        assertEquals(407, item.getInt("show_type"))
+        assertEquals(1, item.getInt("stat_item_type"))
+    }
+
+    @Test fun parseWireExtractsFirstEpisodeVidAndCheckpointAllowsZeroOffset() {
+        val server = MockWebServer()
+        server.enqueue(MockResponse().setBody("""
+            {"code":0,"data":{"tab_item":[{"tab_type":16,"session_id":"sess-0","bottom_unlimited":true,
+            "client_template":7,"bookstore_id":"4567","version_tag":"v1","cell_data":[{"cell_id":"1234",
+            "cell_data":[{"video_data":[
+                {"vid":"7700000000000000099","video_detail":{"series_id":"7300000000000000001","series_title":"带集表短剧",
+                 "episode_cnt":20,"video_list":[{"vid":"7700000000000000002","vid_index":2},{"vid":"7700000000000000001","vid_index":1}]}},
+                {"vid":"7700000000000000088","video_detail":{"series_id":"7300000000000000002","series_title":"直出短剧","episode_cnt":10}}
+            ]}]}]}]}}
+        """.trimIndent()))
+        server.start()
+        try {
+            val client = GuessFeedClient(OkHttpClient(), listOf(server.url("/")), identities = { null })
+            val c = GuessCursor()
+            val batch = client.page(null, c)
+            assertEquals(2, batch.items.size)
+            assertEquals("7700000000000000001", batch.items[0].firstEpisodeVid)
+            assertEquals("7700000000000000088", batch.items[1].firstEpisodeVid)
+            assertEquals(0, c.offset)
+            val cp = checkNotNull(c.checkpoint())
+            assertEquals("sess-0", cp.session)
+            assertEquals(0, cp.offset)
+            assertEquals("1234", cp.flow.cellId)
+        } finally {
+            server.shutdown()
+        }
     }
 }

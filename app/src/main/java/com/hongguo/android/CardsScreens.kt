@@ -1,5 +1,6 @@
 package com.hongguo.android
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.wrapContentHeight
@@ -106,7 +107,7 @@ internal fun CardsHome(state: HongguoUiState, model: HongguoViewModel) {
                     Modifier.animateItem()) { model.openDrama(card) }
             }
             state.home.error?.let { error -> item(span = StaggeredGridItemSpan.FullLine) {
-                FailurePanel(error, if (items.isNotEmpty() && state.home.hasMore) model::loadMoreHome else model::refreshHome, "cards_retry")
+                FailurePanel(error, if (items.isNotEmpty() && state.home.hasMore) model::loadMoreHome else model::retryHome, "cards_retry")
             } }
             if (state.home.hasMore && items.isNotEmpty() && state.home.error == null) item(span = StaggeredGridItemSpan.FullLine) {
                 LoadAheadFooter("cards_load_more")
@@ -116,21 +117,28 @@ internal fun CardsHome(state: HongguoUiState, model: HongguoViewModel) {
             }
         }
     }
-    if (wide) {
-        WarmTwoPane(
-            left = {
-                Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    CardsHomeSearch(ranked.firstOrNull(), model)
-                    CardsHomeChannels(state, model)
-                    state.history.firstOrNull()?.let { entry -> CardsHomeContinue(entry, model) }
-                    if (ranked.isNotEmpty()) CardsHomeRanking(state, ranked, model)
-                }
-            },
-            right = { feed() },
-        )
-        return
+    Box(
+        Modifier.fillMaxSize().homeFeedSwipe(
+            current = state.homeFeed,
+            onSwitch = model::selectHomeFeed,
+        ),
+    ) {
+        if (wide) {
+            WarmTwoPane(
+                left = {
+                    Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CardsHomeSearch(ranked.firstOrNull(), model)
+                        CardsHomeChannels(state, model)
+                        state.history.firstOrNull()?.let { entry -> CardsHomeContinue(entry, model) }
+                        if (ranked.isNotEmpty()) CardsHomeRanking(state, ranked, model)
+                    }
+                },
+                right = { feed() },
+            )
+        } else {
+            feed()
+        }
     }
-    feed()
 }
 
 @Composable
@@ -245,35 +253,88 @@ internal fun CardsDiscover(state: HongguoUiState, model: HongguoViewModel) {
         LoadAheadEffect(state.category, { list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 },
             { list.layoutInfo.totalItemsCount }, state.browseDraft == state.browseApplied, model::loadMoreBrowse)
         LazyColumn(Modifier.fillMaxSize().testTag("cards_discover"), state = list,
-            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 24.dp).plusNavClearance(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp).plusNavClearance(),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (!wide) {
-                item { CardsDiscoverTitleBar(model) }
-                item { CardsDiscoverGenres(state, model) }
-                item { CardsDiscoverFilters(state, model, stacked = false) { showFilters = true } }
+                item(key = "cards_discover_header") {
+                    DiscoverSharedHeader(
+                        state = state,
+                        model = model,
+                        searchTag = "cards_discover_search",
+                        calendarTag = "cards_discover_calendar",
+                        rankTag = "cards_discover_rank",
+                        genreTagPrefix = "cards_genre_",
+                        filterTag = "cards_filters",
+                        stacked = false,
+                        onOpenFilters = { showFilters = true },
+                    )
+                }
             }
             if (state.category.loading && items.isEmpty()) item { CardsLoading("正在读取剧集…") }
             if (state.category.loaded && !state.category.loading && items.isEmpty() && state.category.error == null)
                 item { EmptyPrompt("没有符合条件的剧集", "试试减少筛选条件，或切换类型。") }
             itemsIndexed(items, key = { _, card -> card.id }) { index, card ->
-                Surface(onClick = { model.openDrama(card) }, color = CardSurface, shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.animateItem().testTag("cards_discover_$index")) {
-                    Row(Modifier.fillMaxWidth().padding(10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Cover(card.cover, card.title, Modifier.width(78.dp).aspectRatio(DramaPosterRatio))
-                        Column(Modifier.weight(1f).heightIn(min = 104.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Text(card.title, color = Ink, fontSize = 15.sp, lineHeight = 21.sp, fontWeight = FontWeight.Bold,
-                                maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            if (card.summary.isNotBlank()) Text(card.summary, color = Muted, fontSize = 12.sp, lineHeight = 18.sp,
-                                maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Surface(
+                    onClick = { model.openDrama(card) },
+                    color = CardSurface,
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, Line),
+                    modifier = Modifier
+                        .animateItem()
+                        .testTag("cards_discover_$index"),
+                ) {
+                    Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .width(78.dp)
+                                .aspectRatio(DramaPosterRatio)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Cream),
+                        ) {
+                            Cover(card.cover, card.title, Modifier.fillMaxSize())
+                        }
+                        Column(Modifier.weight(1f).heightIn(min = 104.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = card.title,
+                                color = Ink,
+                                fontSize = 15.sp,
+                                lineHeight = 21.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (card.summary.isNotBlank()) {
+                                Text(
+                                    text = card.summary,
+                                    color = Muted,
+                                    fontSize = 12.sp,
+                                    lineHeight = 18.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                             Spacer(Modifier.weight(1f))
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(if (card.episodeCount > 0) "全 ${card.episodeCount} 集" else "查看剧集", color = Muted, fontSize = 12.sp,
-                                    modifier = Modifier.weight(1f))
-                                Surface(onClick = { model.playDrama(card) }, shape = RoundedCornerShape(50), color = Orange,
-                                    modifier = Modifier.heightIn(min = 32.dp).testTag("cards_discover_play_$index")) {
-                                    Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(AppIcons.Play, null, tint = OnOrange, modifier = Modifier.size(16.dp))
-                                        Text("播放", color = OnOrange, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    text = if (card.episodeCount > 0) "全 ${card.episodeCount} 集" else "查看剧集",
+                                    color = Muted,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Surface(
+                                    onClick = { model.playDrama(card) },
+                                    shape = RoundedCornerShape(50),
+                                    color = Orange,
+                                    modifier = Modifier.heightIn(min = 32.dp).testTag("cards_discover_play_$index"),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                    ) {
+                                        Icon(AppIcons.PlayFilled, null, tint = OnOrange, modifier = Modifier.size(14.dp))
+                                        Text("播放", color = OnOrange, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                                     }
                                 }
                             }
@@ -293,11 +354,19 @@ internal fun CardsDiscover(state: HongguoUiState, model: HongguoViewModel) {
     if (wide) {
         WarmTwoPane(
             left = {
-                Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 24.dp),
+                Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    CardsDiscoverTitleBar(model)
-                    CardsDiscoverGenres(state, model)
-                    CardsDiscoverFilters(state, model, stacked = true) { showFilters = true }
+                    DiscoverSharedHeader(
+                        state = state,
+                        model = model,
+                        searchTag = "cards_discover_search",
+                        calendarTag = "cards_discover_calendar",
+                        rankTag = "cards_discover_rank",
+                        genreTagPrefix = "cards_genre_",
+                        filterTag = "cards_filters",
+                        stacked = true,
+                        onOpenFilters = { showFilters = true },
+                    )
                 }
             },
             right = { results() },
@@ -308,64 +377,6 @@ internal fun CardsDiscover(state: HongguoUiState, model: HongguoViewModel) {
     // Swiping the sheet away discards unapplied choices, so quick chips and auto-loading keep working on what is shown.
     if (showFilters) ModalBottomSheet(onDismissRequest = { model.discardBrowseDraft(); showFilters = false }, containerColor = CardSurface) {
         FilterSheetContent(state, model) { showFilters = false }
-    }
-}
-
-@Composable
-private fun CardsDiscoverTitleBar(model: HongguoViewModel) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("发现", color = Ink, fontSize = 24.sp, fontWeight = FontWeight.Black, modifier = Modifier.weight(1f).padding(start = 4.dp))
-        NewDramaCalendarEntryButton(model, "cards_discover_calendar")
-        RankEntryButton(model, "cards_discover_rank")
-        IconButton(onClick = { model.selectTab(AppTab.SEARCH) }, modifier = Modifier.testTag("cards_discover_search")) {
-            Icon(AppIcons.Search, "搜索", tint = Ink)
-        }
-    }
-}
-
-@Composable
-private fun CardsDiscoverGenres(state: HongguoUiState, model: HongguoViewModel) {
-    val tabs = rememberTabIndicator()
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(CardSurface).padding(4.dp)
-        .slidingPill(tabs, state.browseDraft.genre, Ink, corner = 9.dp)) {
-        listOf("short_play" to "短剧", "comic_series" to "漫剧", "ai_series" to "AI 剧").forEach { (genre, label) ->
-            val selected = state.browseDraft.genre == genre
-            val color by animatedTabColor(selected, Canvas, Muted)
-            Box(Modifier.weight(1f).tabAnchor(tabs, genre).clip(RoundedCornerShape(9.dp))
-                .quietSelectable(selected) { model.changeGenre(genre) }.heightIn(min = 38.dp)
-                .testTag("cards_genre_$genre"), contentAlignment = Alignment.Center) {
-                Text(label, color = color, fontSize = 14.sp,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
-            }
-        }
-    }
-}
-
-/** The first filter group stays visible as one-tap chips; the rest live in the sheet. */
-@Composable
-private fun CardsDiscoverFilters(state: HongguoUiState, model: HongguoViewModel, stacked: Boolean, onMore: () -> Unit) {
-    val group = state.filterGroups.firstOrNull { it.key == "theme" } ?: state.filterGroups.firstOrNull()
-    val count = state.browseApplied.options.values.count { it.isNotBlank() }
-    val chips: @Composable () -> Unit = {
-        DarkChip(if (count > 0) "筛选 · $count" else "全部筛选", count > 0, "cards_filters", AppIcons.Tune, onMore)
-        group?.options?.filter { it.id.isNotBlank() }?.take(12)?.forEach { option ->
-            val selected = state.browseApplied.options[group.key] == option.id
-            DarkChip(option.label, selected, "cards_quick_${group.key}_${option.id}") {
-                model.selectFilter(group.key, option.id)
-                model.applyBrowse()
-            }
-        }
-    }
-    if (stacked) {
-        // 半宽左栏里横向滚动看不全后面的 chip，改成换行排布。
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            chips()
-        }
-    } else {
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            chips()
-        }
     }
 }
 

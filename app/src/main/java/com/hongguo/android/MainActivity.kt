@@ -93,7 +93,8 @@ class MainActivity : ComponentActivity() {
             var detailPictureUnderBar by remember(state.selectedCard?.id) { mutableStateOf(true) }
             var accountHeroUnderBar by remember(state.tab, state.accountPageVisit) { mutableStateOf(true) }
             val statusBarOverPicture = (showDetailPage && detailPictureUnderBar) ||
-                (!showDetailPage && state.tab == AppTab.ACCOUNT && accountHeroUnderBar)
+                (!showDetailPage && state.tab == AppTab.ACCOUNT && accountHeroUnderBar) ||
+                (!showDetailPage && (state.tab == AppTab.RANK || state.tab == AppTab.NEW_DRAMA_CALENDAR || state.tab == AppTab.SEARCH))
             // The player owns the system bars while open; the theme re-applies them when it closes.
             HongguoTheme(layout, dark = dark, windowDark = dark || feedDark, statusBarOverPicture = statusBarOverPicture, applyToWindow = !state.playerOpen) {
                 CompositionLocalProvider(
@@ -250,7 +251,7 @@ class MainActivity : ComponentActivity() {
                                 AppTab.RANK -> RankScreen(state, model)
                                 AppTab.NEW_DRAMA_CALENDAR -> NewDramaCalendarScreen(model, accountModel)
                                 AppTab.SEARCH -> SearchScreen(state, model,
-                                    trending = if (layout == AppThemeStyle.CARDS) state.home.items.take(10) else emptyList())
+                                    trending = state.home.items.ifEmpty { state.category.items }.take(10))
                                 AppTab.FAVORITES, AppTab.HISTORY -> when (layout) {
                                     AppThemeStyle.IMMERSIVE -> ImmersiveLibrary(tabState, model, accountModel)
                                     AppThemeStyle.CARDS -> CardsLibrary(tabState, model, accountModel)
@@ -458,6 +459,8 @@ internal fun AnimatedContentTransitionScope<String>.pageTransition(from: String,
 /** Pages whose own picture or hero fills the area behind the status bar (they pad their top controls themselves). */
 private fun drawsUnderStatusBar(key: String, layout: AppThemeStyle): Boolean =
     key.startsWith("detail_") || key == "tab_${AppTab.ACCOUNT.name}" ||
+        key == "tab_${AppTab.RANK.name}" || key == "tab_${AppTab.NEW_DRAMA_CALENDAR.name}" ||
+        key == "tab_${AppTab.SEARCH.name}" ||
         (layout == AppThemeStyle.IMMERSIVE && key == "tab_${AppTab.HOME.name}")
 
 /** False while a page is animating out, so its back handlers and taps stand down. */

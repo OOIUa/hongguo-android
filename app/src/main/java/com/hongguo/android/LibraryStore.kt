@@ -8,11 +8,20 @@ import kotlinx.coroutines.flow.asStateFlow
 import java.util.WeakHashMap
 
 /** Guest and account histories have separate snapshots. Each snapshot has one observable state across store instances. */
-class LibraryStore internal constructor(private val preferences: SharedPreferences, private val snapshotKey: String = SNAPSHOT_KEY) {
-    constructor(context: Context) : this(context.applicationContext.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE))
+class LibraryStore internal constructor(
+    private val preferences: SharedPreferences,
+    private val snapshotKey: String = SNAPSHOT_KEY,
+    loadImmediately: Boolean = true,
+) {
+    constructor(context: Context) : this(context, loadImmediately = true)
+    internal constructor(context: Context, loadImmediately: Boolean) : this(
+        context.applicationContext.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE),
+        loadImmediately = loadImmediately,
+    )
     private val mutableState: MutableStateFlow<LibrarySnapshot>
     val state: StateFlow<LibrarySnapshot>
     private val accountStores = mutableMapOf<String, LibraryStore>()
+    @Volatile private var loaded = false
 
     init {
         synchronized(LOCK) {
@@ -20,13 +29,17 @@ class LibraryStore internal constructor(private val preferences: SharedPreferenc
                 .getOrPut(snapshotKey) { MutableStateFlow(LibrarySnapshot()) }
         }
         state = mutableState.asStateFlow()
-        reload()
+        if (loadImmediately) reload()
     }
 
-    fun reload() = synchronized(LOCK) {
+    fun reload() = synchronized(LOCK) { reloadLocked() }
+
+    private fun reloadLocked() {
         try { mutableState.value = LibraryCodec.decodeChecked(preferences.getString(snapshotKey, null)) }
         catch (_: Exception) {
             mutableState.value = mutableState.value.copy(storageError = "本机片单读取失败，原数据已保留，已暂停写入。请稍后重试读取。")
+        } finally {
+            loaded = true
         }
     }
 
@@ -66,6 +79,7 @@ class LibraryStore internal constructor(private val preferences: SharedPreferenc
 
     private fun change(transform: (LibrarySnapshot) -> LibrarySnapshot) {
         synchronized(LOCK) {
+            if (!loaded) reloadLocked()
             val current = mutableState.value
             if (current.storageError != null) return
             val next = transform(current)

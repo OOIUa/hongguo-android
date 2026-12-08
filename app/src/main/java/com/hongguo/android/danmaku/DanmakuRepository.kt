@@ -4,6 +4,7 @@
 // api.playback.Signer so the request carries the same device identity as playback.
 package com.hongguo.android.danmaku
 
+import com.hongguo.api.playback.AndroidPlaybackProfile
 import com.hongguo.api.playback.Signer
 import com.hongguo.api.playback.VendorConstants
 import com.hongguo.api.service.AppSource
@@ -250,7 +251,7 @@ internal class DanmakuRepository(
         val base = host + CommentProtocol.path(vid)
         val signed = appSigner.sign(base, dev, body)
         val request = Request.Builder().url(signed.url)
-            .header("User-Agent", VendorConstants.VIDEO_UA)
+            .header("User-Agent", AndroidPlaybackProfile.userAgent(dev))
             .header("comment-source", CommentProtocol.COMMENT_SOURCE.toString())
             .header("server-channel", CommentProtocol.SERVER_CHANNEL.toString())
             .apply { signed.headers.forEach { (key, value) -> header(key, value) } }
@@ -360,12 +361,7 @@ internal object DanmakuApi {
      * 不做持久化，也不提供"重新分配"入口——数量随身份波动属于服务端策略，不是故障。
      */
     private val device: Map<String, String> by lazy {
-        val iid = randomInstallId()
-        val deviceId = randomInstallId()
-        VendorConstants.device.toMutableMap().apply {
-            put("iid", iid)
-            put("device_id", deviceId)
-        }
+        candidateDevice()
     }
 
     val repository: DanmakuRepository by lazy {
@@ -377,10 +373,11 @@ internal object DanmakuApi {
         )
     }
 
-    /** 择优用的候选身份：同一套设备参数，只换 iid/device_id。 */
-    private fun candidateDevice(): Map<String, String> = VendorConstants.device.toMutableMap().apply {
+    /** 择优用的候选身份：同一套本机设备参数，只换 iid/device_id。 */
+    private fun candidateDevice(): Map<String, String> = LinkedHashMap<String, String>().apply {
         put("iid", randomInstallId())
         put("device_id", randomInstallId())
+        putAll(AndroidPlaybackProfile.query(AndroidPlaybackProfile.currentHardware()))
     }
 
     private fun randomInstallId(): String = buildString(16) {

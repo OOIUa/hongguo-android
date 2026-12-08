@@ -46,8 +46,17 @@ internal class EpisodeCommentClient(
 
     private fun execute(path: String, body: ByteArray, credentials: AccountCredentials?, checkSession: () -> Unit): JSONObject {
         val device: PlaybackDevice.Identity = if (credentials != null) {
+            val savedModel = credentials.device["device_type"]?.takeIf { it.isNotBlank() }
+            val hardware = if (savedModel != null) {
+                val brand = credentials.device["device_brand"]?.takeIf { it.isNotBlank() } ?: AndroidPlaybackProfile.BRAND
+                val manufacturer = credentials.device["device_manufacturer"]?.takeIf { it.isNotBlank() }
+                    ?: if (brand == "Redmi") "Xiaomi" else brand
+                AndroidPlaybackProfile.Hardware(savedModel, brand, manufacturer)
+            } else {
+                AndroidPlaybackProfile.DEFAULT_HARDWARE
+            }
             PlaybackDevice.Identity(credentials.deviceId, credentials.installId, credentials.device["cdid"].orEmpty(),
-                appRequestCookie(credentials), credentials.device["klink_egdi"])
+                appRequestCookie(credentials), credentials.device["klink_egdi"], hardware)
         } else {
             anonymousIdentity() ?: throw AccountProtocolException("暂时无法连接匿名评论服务，请稍后重试。")
         }
@@ -74,7 +83,8 @@ internal class EpisodeCommentClient(
     }
 
     private fun signedRequest(path: String, body: ByteArray, device: PlaybackDevice.Identity): Request {
-        val profile = AndroidPlaybackProfile.query().apply {
+        val hardware = device.hardware ?: AndroidPlaybackProfile.DEFAULT_HARDWARE
+        val profile = AndroidPlaybackProfile.query(hardware).apply {
             put("device_id", device.deviceId)
             put("iid", device.iid)
             if (device.cdid.isNotEmpty()) put("cdid", device.cdid)
@@ -95,7 +105,7 @@ internal class EpisodeCommentClient(
             .post(body.toRequestBody("application/json; charset=utf-8".toMediaType()).oneShot())
             .apply {
                 headers.forEach { (name, value) -> header(name, value) }
-                header("User-Agent", AndroidPlaybackProfile.USER_AGENT)
+                header("User-Agent", hardware.userAgent())
                 header("Accept", "application/json")
                 header("Comment-Source", "4")
                 header("Server-Channel", "18")

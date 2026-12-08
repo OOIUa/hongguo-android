@@ -3,6 +3,7 @@
 // (2026-11-03, TV 0.1.17–0.1.19), itself adapted from charlie901208/HGTV feat/phone-login.
 package com.hongguo.account.protocol
 
+import kotlinx.coroutines.CancellationException
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
@@ -56,21 +57,24 @@ object PhoneLogin {
  * SMS login over the official App's passport channel; the website channel now demands a slider before sending.
  * One instance is one login attempt. A slider request stops the attempt with [PhoneLogin.Failure.needsWebsite].
  *
- * The verification tries the passport's login endpoints in order with the same code, because the endpoint that
- * accepts a signed-out session is not declared anywhere. It stops at the first definite answer. The user can never
- * submit the same code twice in one attempt, and nothing is resent automatically.
+ * The device registered for this installation is used for both passport requests and for the
+ * session obtained by verifying the code. Every code is sent at most once to the SMS login route.
  */
-internal class AppPhoneLogin(http: OkHttpClient, private val base: HttpUrl = PASSPORT.toHttpUrl(),
+internal class AppPhoneLogin(http: OkHttpClient, private val registeredDevice: DeviceRegister.Registered,
+    private val base: HttpUrl = PASSPORT.toHttpUrl(),
     private val clock: () -> Long = System::currentTimeMillis) {
     private val transport = ProtocolTransport(http)
-    private val cookies = linkedMapOf<String, String>()
     private val submittedCodes = mutableSetOf<String>()
     private var mobile = ""
     private var ticket = ""
     private var sent = false
     private var nextSmsAt = 0L
+    @Volatile private var cancelled = false
 
-    fun cancel() { sent = false; transport.cancelAll() }
+    fun cancel() {
+        cancelled = true
+        transport.cancelAll()
+    }
 
     fun send(number: String): PhoneLogin.Sent {
         check(clock() >= nextSmsAt) { "请等待短信冷却后再试" }
@@ -78,11 +82,10 @@ internal class AppPhoneLogin(http: OkHttpClient, private val base: HttpUrl = PAS
         mobile = formatted.removePrefix("+86 ")
         sent = false
         ticket = ""
-        cookies.clear()
         submittedCodes.clear()
-        val reply = call("/passport/mobile/send_code/v1/", mapOf("mobile" to mobile, "type" to LOGIN_CODE_TYPE), form = false)
+        val reply = call("/passport/mobile/send_code/v1/", mapOf("mobile" to mobile, "type" to LOGIN_CODE_TYPE), form = false).body
         val data = reply.optJSONObject("data") ?: JSONObject()
-        if (data.has(VERIFY_FIELD) || reply.str("message") != "success") throw failure(data)
+        if (!accepted(reply, data)) throw failure(data)
         ticket = data.str("mobile_ticket")
         val retry = data.optInt("retry_time", 60).coerceIn(1, 3600)
         nextSmsAt = clock() + retry * 1000L
@@ -95,32 +98,28 @@ internal class AppPhoneLogin(http: OkHttpClient, private val base: HttpUrl = PAS
         require(code.matches(Regex("[0-9]{4,8}"))) { "请输入 4—8 位验证码" }
         if (!submittedCodes.add(code)) throw PhoneLogin.Failure("这个验证码已提交过，请输入新的验证码", canRetryCode = true)
         sent = false
-        var sawExpired = false
-        for ((path, form) in VERIFY_ATTEMPTS) {
-            val reply = call(path, mapOf("mobile" to mobile, "code" to code, "type" to LOGIN_CODE_TYPE, "mobile_ticket" to ticket), form)
-            if (hasSession()) return credentials()
-            val data = reply.optJSONObject("data") ?: continue
-            // The passport issues a new ticket after each attempt; later endpoints use the latest one.
-            data.str("mobile_ticket").takeIf { it.isNotBlank() }?.let { ticket = it }
-            when (data.optInt("error_code", 0)) {
-                // 1: this endpoint does not apply to a signed-out session, so the next one is tried.
-                0 -> continue
-                1 -> { sawExpired = true; continue }
-                else -> {
-                    val failure = failure(data)
-                    sent = failure.canRetryCode
-                    throw failure
-                }
+        val reply = call("/passport/mobile/sms_login/",
+            mapOf("mobile" to mobile, "code" to code, "type" to LOGIN_CODE_TYPE, "mobile_ticket" to ticket), form = true)
+        val data = reply.body.optJSONObject("data") ?: JSONObject()
+        if (!accepted(reply.body, data)) {
+            val failure = failure(data)
+            if (failure.canRetryCode) {
+                data.str("mobile_ticket").takeIf { it.isNotBlank() }?.let { ticket = it }
+                sent = true
             }
+            throw failure
         }
-        throw PhoneLogin.Failure(if (sawExpired) "登录会话已失效，请重新获取验证码" else "登录没有成功，平台没有下发登录态",
-            if (sawExpired) 1 else null)
+        if (reply.cookies["sessionid"].isNullOrBlank() && reply.cookies["sessionid_ss"].isNullOrBlank()) {
+            throw PhoneLogin.Failure("登录没有成功，平台没有下发登录态")
+        }
+        val session = reply.cookies.entries.joinToString("; ") { "${it.key}=${it.value}" }
+        val deviceCookie = registeredDevice.cookies.entries.joinToString("; ") { "${it.key}=${it.value}" }
+        return AccountCredentials(session, registeredDevice.deviceId, registeredDevice.installId, registeredDevice.device,
+            normalizeAppDeviceCookie(deviceCookie), AccountCredentialSource.APP)
     }
 
-    private fun hasSession() = cookies["sessionid"]?.isNotBlank() == true || cookies["sessionid_ss"]?.isNotBlank() == true
-
-    private fun credentials() = AccountCredentials(cookies.entries.joinToString("; ") { "${it.key}=${it.value}" },
-        DEVICE_ID, INSTALL_ID, mapOf("device_id" to DEVICE_ID, "iid" to INSTALL_ID), source = AccountCredentialSource.APP)
+    private fun accepted(reply: JSONObject, data: JSONObject) = reply.str("message") == "success" &&
+        data.optInt("error_code") == 0 && !data.has(VERIFY_FIELD) && data.str("captcha").isBlank()
 
     /** Raw provider text is never shown. */
     private fun failure(data: JSONObject): PhoneLogin.Failure {
@@ -132,7 +131,7 @@ internal class AppPhoneLogin(http: OkHttpClient, private val base: HttpUrl = PAS
             else if (captcha) "红果要求额外验证，本次登录未完成"
             else when (code) {
                 1102, 1202 -> "验证码有误，请检查后重新输入"
-                1103, 1104 -> "验证码已失效，请重新获取后再试"
+                1, 1103, 1104 -> "验证码已失效，请重新获取后再试"
                 1105 -> "红果要求额外验证，本次登录未完成"
                 1106, 1107 -> "请求过于频繁，请稍后再试"
                 1203 -> "错误次数过多或验证码已过期，请重新获取验证码"
@@ -141,47 +140,44 @@ internal class AppPhoneLogin(http: OkHttpClient, private val base: HttpUrl = PAS
         return PhoneLogin.Failure("$message（错误码 $code）", code, !needsWebsite && (code == 1102 || code == 1202), needsWebsite)
     }
 
-    private fun call(path: String, params: Map<String, String>, form: Boolean): JSONObject {
+    private class Reply(val body: JSONObject, val cookies: Map<String, String>)
+
+    private fun call(path: String, params: Map<String, String>, form: Boolean): Reply {
         val device = LinkedHashMap(VendorConstants.device).apply {
-            put("device_id", DEVICE_ID); put("iid", INSTALL_ID)
+            putAll(registeredDevice.device)
+            put("device_id", registeredDevice.deviceId)
+            put("iid", registeredDevice.installId)
             for (key in listOf("version_code", "manifest_version_code", "update_version_code", "pv_player")) put(key, "73932")
             put("version_name", "7.3.9.32")
         }
         val passport = mapOf("aid" to "8662", "app_name" to "novelread", "device_platform" to "android") + params.filterValues { it.isNotBlank() }
         val payload = if (form) Signer.encode(passport).toByteArray() else null
         // The official App identifies the device outside the query; sending these two here is judged an abnormal device.
-        val query = device.filterKeys { it != "device_id" && it != "iid" }
+        val query = VendorConstants.queryDevice(device).filterKeys { it != "device_id" && it != "iid" }
         val signed = Signer(device = device).sign(base.resolve(path)!!.toString(), if (form) query else query + passport, payload)
         val request = Request.Builder().url(signed.url)
         signed.headers.forEach { (key, value) -> request.header(key, value) }
-        // Cookies are deliberately not sent back: replaying send_code's cookies on sms_login is answered with 2046.
+        // The passport continues with this session's mobile_ticket and registered device.
         if (payload != null) request.post(payload.toRequestBody("application/x-www-form-urlencoded".toMediaType()).oneShot())
-        return transport.execute(request.build()) { response ->
+        return transport.execute(request.build(), beforeExecute = {
+            if (cancelled || Thread.currentThread().isInterrupted) throw CancellationException()
+        }) { response ->
+            val cookies = linkedMapOf<String, String>()
             response.headers("Set-Cookie").forEach { line ->
                 val pair = line.substringBefore(';')
                 val name = pair.substringBefore('=').trim()
                 val value = pair.substringAfter('=', "").trim()
-                if (name.isNotEmpty() && value.isNotEmpty()) cookies[name] = value
+                if (name in SESSION_COOKIES && value.isNotEmpty()) cookies[name] = value
             }
-            parseObject(cloudResponse(response))
+            Reply(parseObject(cloudResponse(response)), cookies)
         }
     }
 
     companion object {
         /** The official App's passport host; `is.snssdk.com` answers SMS login with 2046. */
         private const val PASSPORT = "https://security.snssdk.com"
-        /** The official App's SMS login uses this device from its table; a newly registered one is answered with 2046. */
-        internal const val DEVICE_ID = "1905892595378490"
-        internal const val INSTALL_ID = "1905892595382586"
         private const val LOGIN_CODE_TYPE = "24"
         private const val VERIFY_FIELD = "verify_center_decision_conf"
-        /** `validate_code` is for signed-in phone checks and answers a signed-out session with error_code 1, so it is last. */
-        private val VERIFY_ATTEMPTS = listOf(
-            "/passport/mobile/sms_login/" to true,
-            "/passport/mobile/sms_login_only/" to true,
-            "/passport/mobile/sms_login_continue/" to true,
-            "/passport/mobile/validate_code/v1/" to false,
-            "/passport/mobile/validate_code/v1/" to true,
-        )
+        private val SESSION_COOKIES = setOf("sessionid", "sessionid_ss")
     }
 }

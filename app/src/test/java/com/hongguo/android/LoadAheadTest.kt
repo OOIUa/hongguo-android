@@ -2,6 +2,7 @@ package com.hongguo.android
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -27,5 +28,15 @@ class LoadAheadTest {
         assertFalse(shouldLoadAhead(ready.copy(hasMore = false), 0))
         assertFalse(shouldLoadAhead(ready.copy(items = emptyList()), 0))
         assertFalse("a failed page waits for the retry button", shouldLoadAhead(ready.copy(error = "失败"), 0))
+    }
+
+    @Test fun calendarRequestsEachNewCursorAtTheSameReadAheadDistance() {
+        val firstPage = ready.copy(nextOffset = 18)
+        assertEquals(18, calendarLoadAheadOffset(firstPage, 0))
+        assertEquals(36, calendarLoadAheadOffset(firstPage.copy(nextOffset = 36), 0))
+        assertNull(calendarLoadAheadOffset(firstPage, -1))
+        assertNull(calendarLoadAheadOffset(firstPage.copy(loadingMore = true), 0))
+        assertNull(calendarLoadAheadOffset(firstPage.copy(error = "失败"), 0))
+        assertNull(calendarLoadAheadOffset(firstPage.copy(hasMore = false), 0))
     }
 }

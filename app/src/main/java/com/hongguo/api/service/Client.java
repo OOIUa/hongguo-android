@@ -959,11 +959,17 @@ public final class Client {
         public final List<Object> items;
         public final boolean hasMore;
         public final int nextSkip;
+        public final boolean retryNeeded;
 
         Page(List<Object> items, boolean hasMore, int nextSkip) {
+            this(items, hasMore, nextSkip, false);
+        }
+
+        Page(List<Object> items, boolean hasMore, int nextSkip, boolean retryNeeded) {
             this.items = items;
             this.hasMore = hasMore;
             this.nextSkip = nextSkip;
+            this.retryNeeded = retryNeeded;
         }
 
         /**
@@ -1017,7 +1023,7 @@ public final class Client {
         Map<String, String> options = new LinkedHashMap<>();
         options.put("sort", "online_time");
         if (!genre.equals("short_play")) options.put("days", "days_7");
-        Page result = discoveryPage(genre, options, seenIds, start, limit, onlyToday && genre.equals("short_play"));
+        Page result = discoveryPage(genre, options, seenIds, start, limit, onlyToday && genre.equals("short_play"), false);
         if (firstPage && !result.items.isEmpty()) {
             Safeguards.cacheSet(cacheKey, new Object[]{new ArrayList<>(result.items), result.hasMore, result.nextSkip}, 600);
         }
@@ -1126,12 +1132,24 @@ public final class Client {
                                   List<String> seenIds, int skip) throws Exception {
         Map<String, String> options = opts == null ? java.util.Collections.emptyMap() : opts;
         int limit = Math.max(1, Math.min(Json.optInt(options.get("limit"), 60), 120));
-        return discoveryPage(genre, options, seenIds, Math.max(0, skip), limit, false);
+        return discoveryPage(genre, options, seenIds, Math.max(0, skip), limit, false, false);
+    }
+
+    /** The calendar exposes a retry when a response cannot establish a valid next page or end. */
+    public static Page calendarPage(String genre, boolean recent14, int maxItems, List<String> seenIds, int skip)
+            throws Exception {
+        boolean onlyToday = !recent14 && "short_play".equals(genre);
+        int limit = Math.max(1, Math.min(maxItems, 120));
+        Map<String, String> options = new LinkedHashMap<>();
+        options.put("sort", "online_time");
+        if (recent14) options.put("days", "days_14");
+        else if (!onlyToday) options.put("days", "days_7");
+        return discoveryPage(genre, options, seenIds, Math.max(0, skip), limit, onlyToday, true);
     }
 
     /** A single bounded native-page request. Offset counts consumed upstream records, not visible cards. */
     private static Page discoveryPage(String genre, Map<String, String> opts, List<String> seenIds,
-                                      int skip, int limit, boolean onlyToday) throws Exception {
+                                      int skip, int limit, boolean onlyToday, boolean calendar) throws Exception {
         String[] gv = GENRES.get(genre);
         if (gv == null) throw new IllegalArgumentException("无效的内容分类");
         Map<String, Object> select = Json.obj();
@@ -1144,7 +1162,7 @@ public final class Client {
         select.put("gender", toIds(opts.get("gender"), FILTER_GENDER));
         select.put("creation_status", toIds(opts.get("status"), FILTER_STATUS));
         select.put("online_time", toIds(opts.get("days"), FILTER_DAYS));
-        DiscoveryAccumulator page = new DiscoveryAccumulator(skip, limit, seenIds, onlyToday);
+        DiscoveryAccumulator page = new DiscoveryAccumulator(skip, limit, seenIds, onlyToday, calendar);
         for (int requests = 0; requests < 4; requests++) {
             if (Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException("请求已取消");
             Map<String, Object> body = Json.obj();
@@ -1173,13 +1191,20 @@ public final class Client {
         final int start;
         final int limit;
         final boolean onlyToday;
+        final boolean calendar;
         int cursor;
         boolean hasMore;
+        boolean retryNeeded;
 
         DiscoveryAccumulator(int offset, int limit, List<String> seenIds, boolean onlyToday) {
+            this(offset, limit, seenIds, onlyToday, false);
+        }
+
+        DiscoveryAccumulator(int offset, int limit, List<String> seenIds, boolean onlyToday, boolean calendar) {
             this.start = this.cursor = Math.max(0, offset);
             this.limit = Math.max(1, Math.min(limit, 120));
             this.onlyToday = onlyToday;
+            this.calendar = calendar;
             if (seenIds != null) {
                 // Retain the newest occurrence and bound the upstream filter_ids payload.
                 LinkedHashSet<String> tail = new LinkedHashSet<>();
@@ -1190,23 +1215,30 @@ public final class Client {
                 shown.addAll(tail);
                 java.util.Collections.reverse(shown);
                 seen.addAll(shown);
+                if (calendar) seen.addAll(seenIds);
             }
         }
 
         boolean consume(Map<String, Object> data) {
             List<Object> raw = data == null ? java.util.Collections.emptyList() : Json.optArr(data.get("video_data"));
-            if (raw.isEmpty()) { hasMore = false; return false; }
+            boolean upstreamMore = data == null || Json.optBool(data.get("has_more"), true);
+            if (raw.isEmpty()) {
+                hasMore = calendar && upstreamMore && takeDeclaredCursor(data);
+                retryNeeded = calendar && upstreamMore && !hasMore;
+                return hasMore;
+            }
             int consumed = 0;
             int todayCount = 0;
+            int newRecords = 0;
             for (Object value : raw) {
                 if (items.size() >= limit) break;
                 consumed++;
                 Map<String, Object> item = Json.optObj(value);
                 if (item == null) continue;
                 String id = Json.optStr(firstNonNull(item, "series_id", "book_id"), "");
-                if (!validSeriesId(id) || !seen.add(id)) continue;
-                shown.add(id);
-                if (shown.size() > 180) shown.remove(0);
+                if (!validSeriesId(id)) continue;
+                boolean added = seen.add(id);
+                if (!added && !(calendar && onlyToday)) continue;
                 List<String> subtitles = new ArrayList<>();
                 for (Object subtitle : Json.optArr(item.get("sub_title_list"))) {
                     Map<String, Object> row = Json.optObj(subtitle);
@@ -1214,6 +1246,10 @@ public final class Client {
                 }
                 boolean today = subtitles.contains("今日上新");
                 if (today) todayCount++;
+                if (!added) continue;
+                newRecords++;
+                shown.add(id);
+                if (shown.size() > 180) shown.remove(0);
                 if (onlyToday && !today) continue;
                 List<String> categories = parseCategories(item.get("category_schema"));
                 if (categories.isEmpty()) {
@@ -1246,15 +1282,29 @@ public final class Client {
                 items.add(row);
             }
             boolean partial = consumed < raw.size();
+            if (calendar && newRecords == 0) {
+                hasMore = upstreamMore && takeDeclaredCursor(data);
+                retryNeeded = upstreamMore && !hasMore;
+                return hasMore;
+            }
             int next = discoveryNextCursor(cursor, consumed, partial ? null : data.get("next_offset"));
-            hasMore = (partial || Json.optBool(data.get("has_more"), true)) && next > cursor;
+            boolean more = (partial || upstreamMore) && (!onlyToday || todayCount > 0);
+            hasMore = more && next > cursor;
+            retryNeeded = calendar && more && !hasMore;
             cursor = next;
-            if (onlyToday && todayCount == 0) hasMore = false;
             return hasMore && items.size() < limit;
         }
 
+        private boolean takeDeclaredCursor(Map<String, Object> data) {
+            long next = Json.optLong(data == null ? null : data.get("next_offset"), -1);
+            if (next <= cursor || next > Integer.MAX_VALUE) return false;
+            cursor = (int) next;
+            return true;
+        }
+
         Page result() {
-            return new Page(new ArrayList<>(items), hasMore && !items.isEmpty() && cursor > start, cursor);
+            boolean more = hasMore && !items.isEmpty() && cursor > start;
+            return new Page(new ArrayList<>(items), more, cursor, retryNeeded || (calendar && hasMore && !more));
         }
     }
 

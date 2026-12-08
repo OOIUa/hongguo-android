@@ -104,7 +104,7 @@ object UpdateManifestCodec {
         return value
     }
 
-    private fun validateDepth(text: String) {
+    internal fun validateDepth(text: String) {
         var quoted = false
         var escaped = false
         var depth = 0

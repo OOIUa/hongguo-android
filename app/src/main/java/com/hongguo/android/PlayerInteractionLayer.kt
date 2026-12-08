@@ -108,7 +108,8 @@ internal fun Modifier.playerPinch(enabled: Boolean, onDecided: (Boolean) -> Unit
  * double-tap timeout before it fires.
  * A deliberate sideways swipe seeks without first holding. Once a long press starts 2×, movement belongs to
  * that hold until release and cannot become a seek or a landscape adjustment. Vertical portrait swipes still
- * belong to the episode pager; landscape swipes continue to follow the user's gesture settings.
+ * belong to the episode pager. A drag that starts sideways but turns into a clear portrait episode swipe
+ * cancels the seek preview and switches on release. Landscape swipes follow the user's gesture settings.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -127,7 +128,7 @@ internal fun PlayerInteractionLayer(
     /** Non-null in landscape full screen: enables configurable left/right vertical and direct horizontal gestures. */
     landscapeGestures: PlayerGestureSettings? = null,
     onLandscapeVerticalDrag: ((LandscapeGestureKind, LandscapeDragPhase, Float) -> Boolean)? = null,
-    onLandscapeEpisodeChange: ((Int) -> Unit)? = null,
+    onEpisodeChange: ((Int) -> Unit)? = null,
 ) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val haptics = LocalHapticFeedback.current
@@ -139,7 +140,7 @@ internal fun PlayerInteractionLayer(
     val currentSeekDrag by rememberUpdatedState(onSeekDrag)
     val currentLandscapeGestures by rememberUpdatedState(landscapeGestures)
     val currentLandscapeVerticalDrag by rememberUpdatedState(onLandscapeVerticalDrag)
-    val currentEpisodeChange by rememberUpdatedState(onLandscapeEpisodeChange)
+    val currentEpisodeChange by rememberUpdatedState(onEpisodeChange)
     val hasLandscapeGestures = landscapeGestures != null
     // Status bar / gesture areas, measured even while the bars are hidden in full screen.
     val density = LocalDensity.current
@@ -270,17 +271,28 @@ internal fun PlayerInteractionLayer(
                         episodeVelocity?.addPointerInputChange(change)
                         if (!change.pressed) {
                             // Android can deliver cancellation as a consumed up event.
-                            val direction = if (activeLandscapeMode == LandscapeGestureKind.SWITCH_EPISODE &&
+                            val canCommit = currentWindowFocused &&
                                 !change.isConsumed && currentEnabled && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
-                            ) {
-                                landscapeEpisodeDirection(
-                                    change.position.y - down.position.y,
-                                    episodeVelocity?.calculateVelocity()?.y ?: 0f,
-                                    size.height.toFloat(),
-                                )
-                            } else 0
-                            finishLandscape(commit = currentWindowFocused, episodeDirection = direction)
-                            finish(if (currentWindowFocused) SeekDragPhase.END else SeekDragPhase.CANCEL)
+                            if (hasLandscapeGestures) {
+                                val direction = if (activeLandscapeMode == LandscapeGestureKind.SWITCH_EPISODE && canCommit) {
+                                    landscapeEpisodeDirection(
+                                        change.position.y - down.position.y,
+                                        episodeVelocity?.calculateVelocity()?.y ?: 0f,
+                                        size.height.toFloat(),
+                                    )
+                                } else 0
+                                finishLandscape(commit = currentWindowFocused, episodeDirection = direction)
+                            } else if (taken) {
+                                val moved = change.position - down.position
+                                val verticalTravel = kotlin.math.abs(moved.y)
+                                // The preview has already claimed the drag, so the pager cannot take over mid-gesture.
+                                // Require a clear, substantial vertical turn before requesting one episode change.
+                                val episodeSwipe = verticalTravel >= maxOf(seekSlop, size.height / 8f) &&
+                                    verticalTravel >= kotlin.math.abs(moved.x) * 1.5f
+                                val seekConfirmed = canCommit && isSidewaysDrag(moved.x, moved.y)
+                                finish(if (seekConfirmed) SeekDragPhase.END else SeekDragPhase.CANCEL)
+                                if (canCommit && episodeSwipe) currentEpisodeChange?.invoke(if (moved.y < 0f) 1 else -1)
+                            }
                             break
                         }
                         // Long press owns the rest of this gesture, including sideways/vertical drift.

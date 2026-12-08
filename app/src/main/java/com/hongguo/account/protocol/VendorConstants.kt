@@ -3,9 +3,44 @@
 // Derived from drpys 22261ad; GPL-3.0. See kotlin-tv/NOTICE.md.
 package com.hongguo.account.protocol
 
+import com.hongguo.api.playback.AndroidPlaybackProfile
+
 internal object VendorConstants {
+    private const val LEGACY_MODEL = "25053RT47C"
     const val VIDEO_UA = "com.phoenix.read/71332 (Linux; U; Android 16; zh_CN; 25053RT47C; Build/BP2A.250605.031.A3; Cronet/TTNetVersion:04657795 2026-01-23 QuicVersion:c67e9834 2025-09-08)"
     const val APP_UA = "com.phoenix.read/72232 (Linux; U; Android 16; zh_CN; 25053RT47C; Build/BP2A.250605.031.A3)"
+    private val NON_QUERY_DEVICE_KEYS = setOf("device_manufacturer", "user_agent")
+
+    fun videoUa(device: Map<String, String>): String {
+        val model = headerModel(device["device_type"])
+        return if (model == LEGACY_MODEL) VIDEO_UA
+        else "com.phoenix.read/71332 (Linux; U; Android 16; zh_CN; $model; Build/BP2A.250605.031.A3; Cronet/TTNetVersion:04657795 2026-01-23 QuicVersion:c67e9834 2025-09-08)"
+    }
+
+    fun appUa(device: Map<String, String>): String {
+        val model = headerModel(device["device_type"])
+        return if (model == LEGACY_MODEL) APP_UA
+        else "com.phoenix.read/72232 (Linux; U; Android 16; zh_CN; $model; Build/BP2A.250605.031.A3)"
+    }
+
+    /** Seeds a newly registered device with the local hardware labels while preserving legacy defaults for tests. */
+    fun registrationDevice(
+        hardware: AndroidPlaybackProfile.Hardware? = AndroidPlaybackProfile.localHardware(),
+    ): MutableMap<String, String> = LinkedHashMap(device).apply {
+        if (hardware != null) {
+            put("device_type", hardware.model)
+            put("device_brand", hardware.brand)
+            put("device_manufacturer", hardware.manufacturer)
+        }
+    }
+
+    fun queryDevice(device: Map<String, String>): Map<String, String> =
+        device.filterKeys { it !in NON_QUERY_DEVICE_KEYS }
+
+    private fun headerModel(raw: String?): String {
+        val cleaned = raw?.takeIf { it.isNotBlank() } ?: return LEGACY_MODEL
+        return AndroidPlaybackProfile.Hardware.headerModel(AndroidPlaybackProfile.Hardware.reportedValue(cleaned))
+    }
     val device = linkedMapOf(
         "ac" to "wifi",
         "channel" to "update_64",

@@ -1,5 +1,7 @@
 package com.hongguo.api.util;
 
+import com.hongguo.api.playback.AndroidPlaybackProfile;
+
 import java.io.File;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -24,6 +26,12 @@ public final class Config {
     }
     /** Identity is persisted by Android; this core never creates server credentials. */
     public static synchronized void initialize(String json, String dataDir, String deviceId) {
+        initialize(json, dataDir, deviceId, null);
+    }
+
+    /** Initializes runtime config and optionally injects the local device hardware into upstream App catalog requests. */
+    public static synchronized void initialize(String json, String dataDir, String deviceId,
+            AndroidPlaybackProfile.Hardware hardware) {
         if (dataDir == null || !new File(dataDir).isAbsolute())
             throw new IllegalArgumentException("Application data directory must be absolute");
         if (deviceId == null || !deviceId.trim().matches("[0-9]{10,20}"))
@@ -33,6 +41,26 @@ public final class Config {
         Map<String, Object> parsed = Json.parseObject(text);
         if (parsed == null) throw new IllegalArgumentException("Application configuration is invalid");
         Map<String, Object> next = new LinkedHashMap<>(parsed);
+        if (hardware != null) {
+            Map<String, Object> upstream = Json.optObj(next.get("upstream"));
+            if (upstream != null) {
+                Map<String, Object> updatedUpstream = new LinkedHashMap<>(upstream);
+                Map<String, Object> baseQuery = Json.optObj(updatedUpstream.get("base_query"));
+                if (baseQuery != null) {
+                    Map<String, Object> updatedQuery = new LinkedHashMap<>(baseQuery);
+                    updatedQuery.put("device_type", hardware.model);
+                    updatedQuery.put("device_brand", hardware.brand);
+                    updatedUpstream.put("base_query", updatedQuery);
+                }
+                Map<String, Object> sessionHeaders = Json.optObj(updatedUpstream.get("session_headers"));
+                if (sessionHeaders != null) {
+                    Map<String, Object> updatedHeaders = new LinkedHashMap<>(sessionHeaders);
+                    updatedHeaders.put("user-agent", hardware.userAgent());
+                    updatedUpstream.put("session_headers", updatedHeaders);
+                }
+                next.put("upstream", updatedUpstream);
+            }
+        }
         Map<String, Object> runtime = Json.optObj(next.get("runtime"));
         runtime = runtime == null ? Json.obj() : new LinkedHashMap<>(runtime);
         runtime.put("data_dir", new File(dataDir).getAbsolutePath());

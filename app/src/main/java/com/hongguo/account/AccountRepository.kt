@@ -15,6 +15,7 @@ import com.hongguo.account.protocol.CloudReservation
 import com.hongguo.account.protocol.GuessBatch
 import com.hongguo.account.protocol.GuessCursor
 import com.hongguo.account.protocol.GuessFeedClient
+import com.hongguo.account.protocol.GuessImpression
 import com.hongguo.account.protocol.AppPhoneLogin
 import com.hongguo.account.protocol.PhoneLogin
 import com.hongguo.account.protocol.RelatedWork
@@ -65,6 +66,8 @@ internal interface AccountGateway {
     fun upload(credentials: AccountCredentials, progress: CloudProgress, episodeCount: Int)
     /** 猜你喜欢；credentials 为 null 时请求匿名推荐流。 */
     fun recommendations(credentials: AccountCredentials?, cursor: GuessCursor): GuessBatch
+    /** 尽力上报已展示的推荐卡片曝光统计；测试替身默认忽略。 */
+    fun reportRecommendationImpressions(credentials: AccountCredentials?, impressions: List<GuessImpression>) {}
     fun cancelAll()
 }
 
@@ -80,8 +83,8 @@ internal interface AccountLogin {
 private fun accountHttp() = OkHttpClient.Builder().callTimeout(25, TimeUnit.SECONDS)
     .retryOnConnectionFailure(false).followRedirects(false).followSslRedirects(false).build()
 
-private class LiveAccountGateway : AccountGateway {
-    private val client = CloudAccountClient(accountHttp())
+private class LiveAccountGateway(http: OkHttpClient) : AccountGateway {
+    private val client = CloudAccountClient(http)
     override fun prepareCredentials(credentials: AccountCredentials) = client.prepareCredentials(credentials)
     override fun profile(credentials: AccountCredentials, onWebsite: (WebsiteProfile) -> Unit) = client.profile(credentials, onWebsite)
     override fun history(credentials: AccountCredentials) = client.history(credentials)
@@ -94,20 +97,42 @@ private class LiveAccountGateway : AccountGateway {
     override fun setFavorite(credentials: AccountCredentials, id: String, add: Boolean) = client.setFavorite(credentials, id, add)
     override fun reserve(credentials: AccountCredentials, work: RelatedWork) = client.reserve(credentials, work)
     override fun upload(credentials: AccountCredentials, progress: CloudProgress, episodeCount: Int) = client.upload(credentials, progress, episodeCount)
-    private val guess = GuessFeedClient(accountHttp())
+    private val guess = GuessFeedClient(http)
     override fun recommendations(credentials: AccountCredentials?, cursor: GuessCursor) = guess.page(credentials, cursor)
+    override fun reportRecommendationImpressions(credentials: AccountCredentials?, impressions: List<GuessImpression>) {
+        guess.reportImpressions(credentials, impressions)
+    }
     override fun cancelAll() { client.cancelAll(); guess.cancelAll() }
 }
 
-private class LiveAccountLogin : AccountLogin {
-    private val login = WebLogin(accountHttp())
-    private val phone = AppPhoneLogin(accountHttp())
+private class LiveAccountLogin(private val http: OkHttpClient, private val smsDevice: SmsDeviceRegistration) : AccountLogin {
+    private val login = WebLogin(http)
+    @Volatile private var cancelled = false
+    @Volatile private var phone: AppPhoneLogin? = null
     override fun qr() = login.qr()
     override fun poll() = login.poll()
     override fun credentials() = login.credentials()
-    override fun send(number: String) = phone.send(number)
-    override fun verify(code: String) = phone.verify(code)
-    override fun cancel() { login.cancel(); phone.cancel() }
+    override fun send(number: String): PhoneLogin.Sent {
+        if (cancelled) throw CancellationException()
+        val attempt = AppPhoneLogin(http, smsDevice.obtain())
+        phone = attempt
+        if (cancelled) {
+            attempt.cancel()
+            throw CancellationException()
+        }
+        return attempt.send(number)
+    }
+    override fun verify(code: String) = checkNotNull(phone).verify(code)
+    override fun cancel() {
+        cancelled = true
+        login.cancel()
+        phone?.cancel()
+    }
+}
+
+private fun liveAccountLoginFactory(http: OkHttpClient, store: AccountStore): () -> AccountLogin {
+    val registration = store.smsDeviceRegistration(CloudAccountClient(http)::registerDevice)
+    return { LiveAccountLogin(http, registration) }
 }
 
 /** Application-owned session. Every async result is fenced by the active session generation. */
@@ -120,8 +145,15 @@ class AccountRepository internal constructor(
     private val now: () -> Long = System::currentTimeMillis,
     private val episodeComments: EpisodeCommentClient = EpisodeCommentClient(accountHttp()),
 ) {
-    constructor(context: Context) : this(AccountStore(context), LiveAccountGateway(), { LiveAccountLogin() },
-        CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate))
+    constructor(context: Context) : this(AccountStore(context), accountHttp())
+
+    private constructor(store: AccountStore, http: OkHttpClient) : this(
+        store,
+        LiveAccountGateway(http),
+        liveAccountLoginFactory(http, store),
+        CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+        episodeComments = EpisodeCommentClient(http),
+    )
 
     private val lock = Any()
     private val mutableState = MutableStateFlow(AccountState(sessionStatus = AccountSessionStatus.RESTORING, busy = true))
@@ -165,6 +197,23 @@ class AccountRepository internal constructor(
             else disk.credentials ?: throw AccountProtocolException("账号已退出，请刷新猜你喜欢")
         }
         return runInterruptible(io) { gateway.recommendations(credentials, cursor) }
+    }
+
+    /** 尽力异步上报推荐曝光过滤信号；账号已变化或失败时静默忽略。 */
+    suspend fun reportRecommendationImpressions(owner: String?, impressions: List<GuessImpression>) {
+        if (impressions.isEmpty()) return
+        val credentials = synchronized(lock) {
+            if (owner == null) null
+            else if (ownerKey != owner) return
+            else disk.credentials ?: return
+        }
+        try {
+            runInterruptible(io) { gateway.reportRecommendationImpressions(credentials, impressions) }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // 曝光上报仅用于辅助服务端去重，失败不影响推荐浏览。
+        }
     }
 
     internal suspend fun loadEpisodeComments(seriesId: String, episodeId: String, cursor: String?, expectedOwner: String?): EpisodeCommentPage =
@@ -317,15 +366,15 @@ class AccountRepository internal constructor(
         } catch (error: IllegalArgumentException) {
             state { it.copy(message = error.message ?: "请输入有效手机号") }; return
         }
-        synchronized(lock) {
+        val (g, login) = synchronized(lock) {
             if (mutableState.value.busy || now() < disk.smsRetryAt) {
                 updatePhoneCountdownLocked(); return
             }
             // Guard is persisted BEFORE the request, including uncertain delivery and process restarts.
             if (!saveLocked(disk.copy(smsRetryAt = now() + 60_000))) return
             updatePhoneCountdownLocked()
+            beginLogin()
         }
-        val (g, login) = beginLogin()
         startCountdown()
         loginJob = scope.launch(io) {
             try {
@@ -339,8 +388,7 @@ class AccountRepository internal constructor(
                         phoneMasked = sent.maskedMobile)
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (error: Exception) { if (current(g)) state { it.copy(busy = false,
-                message = loginFailureMessage(error, "验证码发送未获确认，请稍后重新获取")) } }
+            catch (error: Exception) { handleLoginFailure(g, error, "验证码发送未获确认，请稍后重新获取") }
         }
     }
 
@@ -435,7 +483,7 @@ class AccountRepository internal constructor(
             showCacheLocked(mutableState.value.copy(websiteProfile = null, sessionStatus = AccountSessionStatus.LOGGED_IN,
                 busy = false, qrBytes = null, qrExpiresAt = 0, qrRemainingSeconds = 0, phoneStep = PhoneStep.IDLE,
                 historyError = null, favoritesError = null, reservationsError = null, loginDiagnostic = null, localClearFailed = false,
-                message = "已登录红果账号"))
+                message = null))
         }
         refresh()
     }

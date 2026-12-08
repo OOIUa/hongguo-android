@@ -84,6 +84,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -160,32 +161,53 @@ internal fun ImmersiveHome(
     }
     BackHandler(enabled = commentsVisible) { commentsRequested = false }
 
-    BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)
-        .then(if (commentsVisible) Modifier.imePadding() else Modifier).clipToBounds().testTag("immersive_home")) {
+    BoxWithConstraints(
+        Modifier.fillMaxSize().background(Color.Black)
+            .then(if (commentsVisible) Modifier.imePadding() else Modifier)
+            .homeFeedSwipe(
+                current = state.homeFeed,
+                enabled = !commentsVisible && !topHolding,
+                onSwitch = model::selectHomeFeed,
+            )
+            .clipToBounds()
+            .testTag("immersive_home"),
+    ) {
         val drawerHeight = episodeCommentsDrawerHeight(maxHeight)
         val revealHeight = if (commentsVisible) drawerHeight * drawerFraction else 0.dp
         val previewHeight = (maxHeight - revealHeight).coerceAtLeast(1.dp)
         when {
-            items.isEmpty() && (state.home.loading || !state.home.loaded) -> Row(Modifier.align(Alignment.Center),
-                verticalAlignment = Alignment.CenterVertically) {
-                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = Color.White)
-                Text("正在准备推荐…", Modifier.padding(start = 12.dp), color = Color.White.copy(alpha = .8f), fontSize = 14.sp)
+            items.isEmpty() && (state.home.loading || !state.home.loaded) -> Column(
+                Modifier.align(Alignment.Center).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                state.history.firstOrNull()?.let { entry ->
+                    OutlinedButton(onClick = { model.openLibrary(entry) }, modifier = Modifier.testTag("immersive_loading_continue")) {
+                        Text("继续观看 · ${entry.card.title}", color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = Color.White)
+                    Text("正在查找新推荐…", Modifier.padding(start = 12.dp), color = Color.White.copy(alpha = .8f), fontSize = 14.sp)
+                }
             }
             items.isEmpty() -> Column(Modifier.align(Alignment.Center).padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(state.home.error ?: "这一组暂时没有剧集", color = Color.White, fontSize = 15.sp)
-                OutlinedButton(onClick = model::refreshHome, modifier = Modifier.testTag("immersive_retry")) {
+                OutlinedButton(onClick = model::retryHome, modifier = Modifier.testTag("immersive_retry")) {
                     Text("重新加载", color = Color.White)
                 }
             }
             else -> {
-                val pager = rememberPagerState(pageCount = { items.size })
+                val pager = key(state.homeFeed) { rememberPagerState(pageCount = { items.size }) }
                 LaunchedEffect(pager.currentPage, items.size, state.home.error) {
                     if (pager.currentPage >= items.size - 3 && state.home.hasMore && state.home.error == null) model.loadMoreHome()
                 }
                 CoverPreloadEffect(items, { pager.currentPage }, { items.size })
                 // Only the settled page of a visible, unobscured home plays; anything else releases the preview.
                 val settledCard = items.getOrNull(pager.settledPage)
+                LaunchedEffect(settledCard?.id) {
+                    settledCard?.id?.let(model::onHomeCardViewed)
+                }
                 val preview = rememberFeedPreview(settledCard, previewEnabled, model)
                 val commentsCard = settledCard?.takeIf { commentsVisible && it.id == commentsCardId }
                 LaunchedEffect(settledCard?.id, commentsCardId) {
@@ -256,33 +278,60 @@ internal fun ImmersiveHome(
         }
         if (commentsVisible) return@BoxWithConstraints
         val topBarAlpha by animateFloatAsState(if (topHolding) 0.14f else 1f, tween(200), label = "immersive_top_alpha")
-        // Feed switcher and search float above the feed. On a landscape screen the status bar gap is kept tight:
-        // no extra 6dp on top and no 8dp inside the tabs, so the row sits right under the bar instead of leaving a band.
-        Row(Modifier.fillMaxWidth().alpha(topBarAlpha).statusBarsPadding().padding(top = if (wide) 0.dp else 6.dp, start = 12.dp + railClearance, end = 4.dp),
-            verticalAlignment = Alignment.CenterVertically) {
+        // Clean floating top bar: symmetrical refresh/search icons + centered underline channel tabs.
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .alpha(topBarAlpha)
+                .statusBarsPadding()
+                .padding(top = if (wide) 2.dp else 6.dp, start = 10.dp + railClearance, end = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             IconButton(onClick = model::refreshHome, modifier = Modifier.testTag("immersive_refresh")) {
-                Icon(AppIcons.Refresh, "刷新推荐", tint = Color.White)
+                Icon(AppIcons.Refresh, "刷新推荐", tint = Color.White.copy(alpha = 0.92f))
             }
-            // 竖屏保留 tab 下划线；横屏不画：下划线离文字太远，而且压在画面上显乱。
-            val tabs = rememberTabIndicator()
-            Row(Modifier.weight(1f).then(if (wide) Modifier else Modifier.slidingIndicator(tabs, state.homeFeed, CoralGlow)),
-                horizontalArrangement = Arrangement.spacedBy(22.dp, Alignment.CenterHorizontally),
-                verticalAlignment = Alignment.Bottom) {
-                listOf(HomeFeed.LATEST to "最新", HomeFeed.COMIC to "漫剧", HomeFeed.GUESS to "推荐").forEach { (feed, label) ->
-                    val selected = state.homeFeed == feed
-                    val color by animatedTabColor(selected, Color.White, Color.White.copy(alpha = .72f))
-                    Column(Modifier.tabAnchor(tabs, feed).quietSelectable(selected) { model.selectHomeFeed(feed) }
-                        .heightIn(min = 44.dp).testTag("immersive_feed_${feed.name.lowercase()}").padding(top = if (wide) 0.dp else 8.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(label, color = color, fontSize = animatedTabSize(selected, 17.sp, 15.sp),
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            style = TextStyle(shadow = FeedTextShadow))
-                        Spacer(Modifier.height(3.dp))
+
+            Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                val tabs = rememberTabIndicator()
+                Row(
+                    modifier = Modifier.slidingIndicator(
+                        state = tabs,
+                        selected = state.homeFeed,
+                        color = CoralGlow,
+                        width = 18.dp,
+                        height = 2.8.dp,
+                        bottom = 3.dp,
+                    ),
+                    horizontalArrangement = Arrangement.spacedBy(24.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    listOf(HomeFeed.LATEST to "最新", HomeFeed.COMIC to "漫剧", HomeFeed.GUESS to "推荐").forEach { (feed, label) ->
+                        val selected = state.homeFeed == feed
+                        val color by animatedTabColor(selected, Color.White, Color.White.copy(alpha = 0.60f))
+                        Box(
+                            modifier = Modifier
+                                .tabAnchor(tabs, feed)
+                                .quietSelectable(selected) { model.selectHomeFeed(feed) }
+                                .height(40.dp)
+                                .padding(horizontal = 2.dp)
+                                .testTag("immersive_feed_${feed.name.lowercase()}"),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = label,
+                                color = color,
+                                fontSize = animatedTabSize(selected, 17.sp, 15.sp),
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                style = TextStyle(shadow = FeedTextShadow),
+                                maxLines = 1,
+                            )
+                        }
                     }
                 }
             }
+
             IconButton(onClick = { model.selectTab(AppTab.SEARCH) }, modifier = Modifier.testTag("immersive_search")) {
-                Icon(AppIcons.Search, "搜索", tint = Color.White)
+                Icon(AppIcons.Search, "搜索", tint = Color.White.copy(alpha = 0.92f))
             }
         }
     }
@@ -409,7 +458,7 @@ private fun ImmersiveFeedPage(card: DramaCard, page: Int, favorite: Boolean, wat
                     FeedTitle(card, page, roomy) { model.openDrama(card) }
                     FeedPlayButton(card, page, preview, roomy, model, Modifier.fillMaxWidth().padding(top = 2.dp))
                 }
-                FeedActionRail(card, page, favorite, model, spacing = if (roomy) 14.dp else 8.dp, onOpenComments = onOpenComments)
+                FeedActionRail(card, page, favorite, preview, model, spacing = if (roomy) 14.dp else 8.dp, onOpenComments = onOpenComments)
             }
         }
     }
@@ -511,13 +560,38 @@ private fun FeedTitle(card: DramaCard, page: Int, roomy: Boolean, onOpenDetail: 
 }
 
 @Composable
-private fun FeedActionRail(card: DramaCard, page: Int, favorite: Boolean, model: HongguoViewModel, spacing: Dp,
+private fun FeedActionRail(card: DramaCard, page: Int, favorite: Boolean, preview: FeedPreviewUi?, model: HongguoViewModel, spacing: Dp,
                            onOpenComments: () -> Unit) {
+    val initialFavorite = remember(card.id) { favorite }
+    val baseFavorites = preview?.detail?.favorites ?: 0L
+    val favoriteDelta = when {
+        favorite && !initialFavorite -> 1L
+        !favorite && initialFavorite -> -1L
+        else -> 0L
+    }
+    val favoriteCount = if (baseFavorites > 0L) (baseFavorites + favoriteDelta).coerceAtLeast(0L) else 0L
+    val commentCount = preview?.detail?.episodes?.firstOrNull()?.commentCount?.takeIf { it > 0L } ?: card.commentCount
     Column(verticalArrangement = Arrangement.spacedBy(spacing), horizontalAlignment = Alignment.CenterHorizontally) {
-        RailAction(if (favorite) AppIcons.StarFilled else AppIcons.Star, if (favorite) "已收藏" else "收藏",
-            tint = if (favorite) Gold else Color.White, tag = "immersive_favorite_$page") { model.toggleFavorite(card) }
-        RailAction(AppIcons.Comment, "评论", tag = "immersive_comments_$page", onClick = onOpenComments)
-        RailAction(AppIcons.Grid, "选集", tag = "immersive_episodes_$page") { model.openDrama(card) }
+        RailAction(
+            icon = if (favorite) AppIcons.StarFilled else AppIcons.Star,
+            label = formatRailCount(favoriteCount, if (favorite) "已收藏" else "收藏"),
+            contentDescription = if (favorite) "取消收藏" else "收藏",
+            tint = if (favorite) Gold else Color.White,
+            tag = "immersive_favorite_$page",
+        ) { model.toggleFavorite(card) }
+        RailAction(
+            icon = AppIcons.Comment,
+            label = formatRailCount(commentCount, "评论"),
+            contentDescription = "评论",
+            tag = "immersive_comments_$page",
+            onClick = onOpenComments,
+        )
+        RailAction(
+            icon = AppIcons.Grid,
+            label = "选集",
+            contentDescription = "选集",
+            tag = "immersive_episodes_$page",
+        ) { model.openDrama(card) }
     }
 }
 
@@ -544,9 +618,10 @@ private fun FeedPlayButton(card: DramaCard, page: Int, preview: FeedPreviewUi?, 
             // 立即播放 continues the preview where it is instead of restarting episode 1.
             val detail = preview?.detail
             val first = detail?.episodes?.firstOrNull()
+                ?: card.firstEpisodeVid.takeIf { it.isNotBlank() }?.let { Episode(it, 1, "") }
             when {
                 next != null -> model.playFromPreview(card, next, 0, preloadedDetail = detail)
-                first != null && !preview.ended -> model.playFromPreview(card, first, preview.positionMs(), preloadedDetail = detail)
+                first != null && preview?.ended != true -> model.playFromPreview(card, first, preview?.positionMs() ?: 0L, preloadedDetail = detail)
                 else -> model.playDrama(card)
             }
         },
@@ -596,14 +671,34 @@ private fun FeedPlayButton(card: DramaCard, page: Int, preview: FeedPreviewUi?, 
 }
 
 @Composable
-private fun RailAction(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, tint: Color = Color.White,
-                       tag: String, onClick: () -> Unit) {
-    Column(Modifier.widthIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).clickable(role = Role.Button, onClick = onClick)
-        .testTag(tag).padding(horizontal = 6.dp, vertical = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+private fun RailAction(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    contentDescription: String = label,
+    tint: Color = Color.White,
+    tag: String,
+    onClick: () -> Unit,
+) {
+    Column(
+        Modifier
+            .widthIn(min = 48.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(role = Role.Button, onClickLabel = contentDescription, onClick = onClick)
+            .semantics { this.contentDescription = contentDescription }
+            .testTag(tag)
+            .padding(horizontal = 6.dp, vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
         Icon(icon, null, tint = tint, modifier = Modifier.size(30.dp))
-        Text(label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
-            style = TextStyle(shadow = FeedTextShadow))
+        Text(
+            label,
+            color = Color.White,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            style = TextStyle(shadow = FeedTextShadow),
+        )
     }
 }
 
@@ -612,34 +707,58 @@ private fun RailAction(icon: androidx.compose.ui.graphics.vector.ImageVector, la
 internal fun ImmersiveTheater(state: HongguoUiState, model: HongguoViewModel) {
     var showFilters by rememberSaveable { mutableStateOf(false) }
     val items = state.category.items
-    val ranked = items.take(3)
+    val ranked = items.take(5)
     val grid = rememberLazyGridState()
     LoadAheadEffect(state.category, { grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 },
         { grid.layoutInfo.totalItemsCount }, state.browseDraft == state.browseApplied, model::loadMoreBrowse)
 
-    /** 横屏时剧种、筛选与热播榜都在左栏，网格里不再画一遍（[headerInLeft]）。 */
+    /** 横屏时剧种、筛选与热播榜带都在左栏，网格里不再画一遍（[headerInLeft]）。 */
     @Composable
     fun Results(headerInLeft: Boolean) {
+        val gridItems = if (items.size > 3) items.drop(3) else items
+        val indexOffset = if (items.size > 3) 3 else 0
         LazyVerticalGrid(columns = GridCells.Fixed(3), state = grid, modifier = Modifier.fillMaxSize().testTag("theater_results"),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp).plusNavClearance(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp).plusNavClearance(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             if (!headerInLeft) {
-                item(span = { GridItemSpan(maxLineSpan) }) { TheaterTopBar(state, model) }
-                item(span = { GridItemSpan(maxLineSpan) }) { TheaterFilters(state, model, stacked = false) { showFilters = true } }
-                if (ranked.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { TheaterRanking(ranked, model, compact = false) }
+                item(key = "theater_header", span = { GridItemSpan(maxLineSpan) }) {
+                    DiscoverSharedHeader(
+                        state = state,
+                        model = model,
+                        searchTag = "theater_search",
+                        calendarTag = "theater_calendar",
+                        rankTag = "theater_rank",
+                        genreTagPrefix = "theater_genre_",
+                        filterTag = "theater_filters",
+                        stacked = false,
+                        onOpenFilters = { showFilters = true },
+                    )
+                }
+                if (ranked.isNotEmpty()) {
+                    item(key = "theater_top5", span = { GridItemSpan(maxLineSpan) }) {
+                        TheaterTopFiveRail(ranked, model, compact = false)
+                    }
+                }
             }
             if (state.category.loading && items.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { DarkLoading("正在读取发现…") }
             if (state.category.loaded && !state.category.loading && items.isEmpty() && state.category.error == null)
                 item(span = { GridItemSpan(maxLineSpan) }) { EmptyPrompt("没有符合条件的剧集", "试试减少筛选条件，或切换类型。") }
-            if (items.size > 3) item(span = { GridItemSpan(maxLineSpan) }) {
-                Text("全部剧集", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp))
-            }
-            itemsIndexed(items.drop(3), key = { _, card -> card.id }) { index, card ->
-                Column(Modifier.animateItem().clickable(role = Role.Button) { model.openDrama(card) }.testTag("theater_result_${index + 3}"),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Cover(card.cover, card.title, Modifier.fillMaxWidth().aspectRatio(DramaPosterRatio))
-                    Text(card.title, color = Ink, fontSize = 13.sp, lineHeight = 18.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (gridItems.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+                Row(Modifier.fillMaxWidth().padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("全部剧集", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    val sortLabel = state.filterGroups.firstOrNull { it.key == "sort" }?.options
+                        ?.firstOrNull { it.id == state.browseApplied.options["sort"] }?.label
+                    if (!sortLabel.isNullOrBlank()) {
+                        Text(sortLabel, color = Muted, fontSize = 12.sp)
+                    }
                 }
+            }
+            itemsIndexed(gridItems, key = { _, card -> card.id }) { index, card ->
+                EditorialPosterTile(
+                    card = card,
+                    tag = "theater_result_${index + indexOffset}",
+                    modifier = Modifier.animateItem(),
+                ) { model.openDrama(card) }
             }
             state.category.error?.let { error -> item(span = { GridItemSpan(maxLineSpan) }) {
                 FailurePanel(error, if (items.isNotEmpty() && state.category.hasMore) model::loadMoreBrowse else model::applyBrowse, "theater_retry")
@@ -657,10 +776,19 @@ internal fun ImmersiveTheater(state: HongguoUiState, model: HongguoViewModel) {
         WarmTwoPane(
             left = {
                 Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    TheaterTopBar(state, model)
-                    TheaterFilters(state, model, stacked = true) { showFilters = true }
-                    if (ranked.isNotEmpty()) TheaterRanking(ranked, model, compact = true)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    DiscoverSharedHeader(
+                        state = state,
+                        model = model,
+                        searchTag = "theater_search",
+                        calendarTag = "theater_calendar",
+                        rankTag = "theater_rank",
+                        genreTagPrefix = "theater_genre_",
+                        filterTag = "theater_filters",
+                        stacked = true,
+                        onOpenFilters = { showFilters = true },
+                    )
+                    if (ranked.isNotEmpty()) TheaterTopFiveRail(ranked, model, compact = true)
                 }
             },
             dividerColor = Line,
@@ -675,82 +803,98 @@ internal fun ImmersiveTheater(state: HongguoUiState, model: HongguoViewModel) {
     }
 }
 
-/** 剧场顶部：剧种 tab、榜单入口与搜索。竖屏在网格里，横屏在左栏。 */
+/** 横滑大号斜体数字热播 TOP 5 榜带；既保留沉浸暗场看榜定位，又释放首屏给全部剧集。 */
 @Composable
-private fun TheaterTopBar(state: HongguoUiState, model: HongguoViewModel) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        val tabs = rememberTabIndicator()
-        Row(Modifier.weight(1f).slidingIndicator(tabs, state.browseDraft.genre, Orange, width = 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(18.dp), verticalAlignment = Alignment.Bottom) {
-            listOf("short_play" to "短剧", "comic_series" to "漫剧", "ai_series" to "AI 剧").forEach { (genre, label) ->
-                val selected = state.browseDraft.genre == genre
-                val color by animatedTabColor(selected, Ink, Muted)
-                Text(label, color = color, fontSize = animatedTabSize(selected, 24.sp, 17.sp),
-                    fontWeight = if (selected) FontWeight.Black else FontWeight.Medium,
-                    modifier = Modifier.tabAnchor(tabs, genre).quietSelectable(selected) { model.changeGenre(genre) }
-                        .heightIn(min = 44.dp).padding(top = 8.dp, bottom = 7.dp).wrapContentHeight(Alignment.Bottom)
-                        .testTag("theater_genre_$genre"))
+private fun TheaterTopFiveRail(ranked: List<DramaCard>, model: HongguoViewModel, compact: Boolean) {
+    val cardWidth = if (compact) 96.dp else 108.dp
+    Column(
+        modifier = Modifier.fillMaxWidth().testTag("theater_ranking"),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.width(3.5.dp).height(15.dp).clip(CircleShape).background(Orange))
+            Spacer(Modifier.width(7.dp))
+            Text("热播 TOP ${ranked.size}", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Row(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .clickable(role = Role.Button, onClick = model::openRank)
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("完整榜单", color = Muted, fontSize = 12.sp)
+                Icon(AppIcons.ChevronRight, contentDescription = null, tint = Muted, modifier = Modifier.size(16.dp))
             }
         }
-        NewDramaCalendarEntryButton(model, "theater_calendar")
-        RankEntryButton(model, "theater_rank")
-        IconButton(onClick = { model.selectTab(AppTab.SEARCH) }, modifier = Modifier.testTag("theater_search")) {
-            Icon(AppIcons.Search, "搜索", tint = Ink)
-        }
-    }
-}
-
-/** 筛选与排序 chip；半宽左栏里横向滚动看不全，改成换行。 */
-@Composable
-private fun TheaterFilters(state: HongguoUiState, model: HongguoViewModel, stacked: Boolean, onMore: () -> Unit) {
-    val selected = state.browseApplied.options.values.count { it.isNotBlank() }
-
-    @Composable
-    fun Chips() {
-        DarkChip(if (selected > 0) "筛选 · $selected" else "筛选", selected > 0, "theater_filters", AppIcons.Tune, onMore)
-        state.filterGroups.firstOrNull { it.key == "sort" }?.options?.filter { it.id.isNotBlank() }?.forEach { option ->
-            val on = state.browseApplied.options["sort"] == option.id
-            DarkChip(option.label, on, "theater_sort_${option.id}") {
-                model.selectFilter("sort", option.id)
-                model.applyBrowse()
-            }
-        }
-    }
-    if (stacked) {
-        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)) { Chips() }
-    } else {
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) { Chips() }
-    }
-}
-
-/** 热播榜前三；[compact] 是半宽左栏用的窄版本，播放按钮只剩图标。 */
-@Composable
-private fun TheaterRanking(ranked: List<DramaCard>, model: HongguoViewModel, compact: Boolean) {
-    Surface(color = CardSurface, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().testTag("theater_ranking")) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = if (compact) 12.dp else 14.dp, vertical = if (compact) 8.dp else 10.dp)) {
-            Text("热播榜", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(bottom = if (compact) 2.dp else 4.dp))
-            ranked.forEachIndexed { index, card ->
-                Row(Modifier.fillMaxWidth().clickable { model.openDrama(card) }.padding(vertical = if (compact) 4.dp else 8.dp)
-                    .testTag("theater_rank_$index"),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 12.dp)) {
-                    Text("${index + 1}", color = if (LocalHongguoPalette.current.isDark) listOf(AccentInk, Color(0xFFFFB35C), Gold)[index] else AccentInk,
-                        fontSize = if (compact) 20.sp else 24.sp, fontWeight = FontWeight.Black, fontStyle = FontStyle.Italic,
-                        modifier = Modifier.width(if (compact) 20.dp else 22.dp))
-                    Cover(card.cover, card.title, Modifier.width(if (compact) 40.dp else 48.dp).aspectRatio(DramaPosterRatio))
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 4.dp)) {
-                        Text(card.title, color = Ink, fontSize = if (compact) 14.sp else 15.sp, fontWeight = FontWeight.SemiBold,
-                            maxLines = if (compact) 2 else 1, overflow = TextOverflow.Ellipsis)
-                        if (card.episodeCount > 0) Text("全 ${card.episodeCount} 集", color = Muted, fontSize = 12.sp)
-                    }
-                    Surface(onClick = { model.playDrama(card) }, shape = RoundedCornerShape(50), color = Cream,
-                        modifier = Modifier.heightIn(min = 36.dp).testTag("theater_rank_play_$index")) {
-                        Row(Modifier.padding(horizontal = if (compact) 8.dp else 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(AppIcons.Play, null, tint = Ink, modifier = Modifier.size(16.dp))
-                            if (!compact) Text("播放", color = Ink, fontSize = 13.sp)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(ranked.indices.toList(), key = { idx -> ranked[idx].id }) { idx ->
+                val card = ranked[idx]
+                val numColor = when (idx) {
+                    0 -> Color(0xFFFF8B74)
+                    1 -> Color(0xFFFBBF24)
+                    2 -> Color(0xFFE2E8F0)
+                    else -> Color.White.copy(alpha = 0.88f)
+                }
+                Column(
+                    modifier = Modifier
+                        .width(cardWidth)
+                        .clickable(role = Role.Button) { model.openDrama(card) }
+                        .testTag("theater_rank_$idx"),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(DramaPosterRatio)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Cream),
+                    ) {
+                        Cover(card.cover, card.title, Modifier.fillMaxSize())
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(58.dp)
+                                .align(Alignment.BottomCenter)
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f)),
+                                    ),
+                                ),
+                        )
+                        if (card.episodeCount > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(6.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(Color.Black.copy(alpha = 0.52f))
+                                    .padding(horizontal = 5.dp, vertical = 2.dp),
+                            ) {
+                                Text("${card.episodeCount}集", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+                            }
                         }
+                        Text(
+                            text = "${idx + 1}",
+                            color = numColor,
+                            fontSize = if (compact) 28.sp else 32.sp,
+                            fontWeight = FontWeight.Black,
+                            fontStyle = FontStyle.Italic,
+                            style = TextStyle(shadow = Shadow(Color.Black.copy(alpha = 0.65f), Offset(0f, 3f), 10f)),
+                            modifier = Modifier.align(Alignment.BottomStart).padding(start = 7.dp, bottom = 2.dp),
+                        )
                     }
+                    Text(
+                        text = card.title,
+                        color = Ink,
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }

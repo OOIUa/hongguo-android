@@ -86,6 +86,7 @@ class AccountRepositoryTest {
         var historyValue = emptyList<CloudProgress>()
         var reservationsValue = emptyList<CloudReservation>()
         var setFavoriteCalls = 0
+        val favoriteWriteCredentials = mutableListOf<AccountCredentials>()
         var uploaded = mutableListOf<CloudProgress>()
         var onProfile: (() -> Unit)? = null
         var onUpload: (() -> Unit)? = null
@@ -115,6 +116,7 @@ class AccountRepositoryTest {
             return reservationsValue.filter { it.online == online }
         }
         override fun setFavorite(credentials: AccountCredentials, id: String, add: Boolean) {
+            favoriteWriteCredentials += credentials
             beforeFavoriteWrite?.invoke(); setFavoriteCalls++; writeError?.let { throw it }
             if (applyFavorite) favoritesValue = if (add) listOf(CloudFavorite(series, 1700000000000)) else emptyList()
         }
@@ -151,6 +153,19 @@ class AccountRepositoryTest {
     private fun signedStore(cache: AccountCache = AccountCache()) = MemoryStore(AccountDisk(credentials, CloudProfile(uid, "测试账号"), mapOf(uid to cache)))
 
     private val upcomingWork get() = com.hongguo.account.protocol.RelatedWork(series, "第2季", true, 2)
+
+    @Test fun restoredSmsSessionKeepsItsOriginalDeviceForCloudWrites() = runTest {
+        val previous = credentials.copy(deviceId = "7600000000000000001", installId = "7700000000000000001",
+            source = AccountCredentialSource.APP)
+        val store = signedStore().apply { value = value.copy(credentials = previous) }
+        val api = Gateway()
+        val repo = repository(store, api); runCurrent()
+        assertEquals(listOf(previous), api.profileCredentials)
+        repo.setFavorite(card, add = true)
+        runCurrent()
+        assertEquals(listOf(previous), api.favoriteWriteCredentials)
+        assertEquals(previous, store.value.credentials)
+    }
 
     @Test fun refreshLoadsLikesStatsAndMergesWatchRecords() = runTest {
         val api = Gateway(); val other = Series("7000000000000000009", "另一部")
@@ -642,6 +657,7 @@ class AccountRepositoryTest {
         val repo = repository(store, api); runCurrent()
         repo.completeWebLogin("sessionid=opaque-fixture"); runCurrent()
         assertEquals(AccountSessionStatus.LOGGED_IN, repo.state.value.sessionStatus)
+        assertNull(repo.state.value.message)
         assertEquals(opaque, store.value.profile?.id)
         val restartedStore = MemoryStore(AccountDiskCodec.decode(AccountDiskCodec.encode(store.value)))
         val restarted = repository(restartedStore, api); runCurrent()

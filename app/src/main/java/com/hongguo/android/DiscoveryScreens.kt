@@ -34,14 +34,12 @@ import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -54,7 +52,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
@@ -69,28 +66,35 @@ import java.util.Locale
 
 @Composable
 internal fun HomeScreen(state: HongguoUiState, model: HongguoViewModel) {
-    CatalogGrid(
-        feed = state.home, tagPrefix = "home", emptyTitle = "这一页暂时没有剧集", columns = warmColumns(),
-        emptyHint = "可以刷新，或切换上方内容类型。", onOpen = model::openDrama,
-        onRefresh = model::refreshHome, onMore = model::loadMoreHome, skipLeading = 1,
-        feedTabs = { HomeFeedTabs(state, model) },
-        header = {
-            item(key = "home_search", span = { GridItemSpan(maxLineSpan) }) {
-                CatalogSearchEntry("搜索剧名，发现好故事", "home_search") { model.selectTab(AppTab.SEARCH) }
-            }
-            state.home.items.firstOrNull()?.let { featured ->
-                item(key = "home_featured", span = { GridItemSpan(maxLineSpan) }) {
-                    WarmFeaturedBanner(featured, onOpen = { model.openDrama(featured) }, onPlay = { model.playDrama(featured) })
+    Box(
+        Modifier.fillMaxSize().homeFeedSwipe(
+            current = state.homeFeed,
+            onSwitch = model::selectHomeFeed,
+        ),
+    ) {
+        CatalogGrid(
+            feed = state.home, tagPrefix = "home", emptyTitle = "这一页暂时没有剧集", columns = warmColumns(),
+            emptyHint = "可以刷新，或切换上方内容类型。", onOpen = model::openDrama,
+            onRetry = model::retryHome, onMore = model::loadMoreHome, skipLeading = 1,
+            feedTabs = { HomeFeedTabs(state, model) },
+            header = {
+                item(key = "home_search", span = { GridItemSpan(maxLineSpan) }) {
+                    CatalogSearchEntry("搜索剧名，发现好故事", "home_search") { model.selectTab(AppTab.SEARCH) }
                 }
-            }
-            if (state.history.isNotEmpty()) {
-                item(key = "home_continue", span = { GridItemSpan(maxLineSpan) }) {
-                    WarmContinueRail(state.history, onOpen = model::openLibrary,
-                        onHistory = model::openPlayHistory)
+                state.home.items.firstOrNull()?.let { featured ->
+                    item(key = "home_featured", span = { GridItemSpan(maxLineSpan) }) {
+                        WarmFeaturedBanner(featured, onOpen = { model.openDrama(featured) }, onPlay = { model.playDrama(featured) })
+                    }
                 }
-            }
-        },
-    )
+                if (state.history.isNotEmpty()) {
+                    item(key = "home_continue", span = { GridItemSpan(maxLineSpan) }) {
+                        WarmContinueRail(state.history, onOpen = model::openLibrary,
+                            onHistory = model::openPlayHistory)
+                    }
+                }
+            },
+        )
+    }
 }
 
 @Composable
@@ -187,96 +191,122 @@ internal fun WatchProgress(entry: LibraryEntry, modifier: Modifier = Modifier, t
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun CategoryScreen(state: HongguoUiState, model: HongguoViewModel) {
-    var expanded by rememberSaveable(state.browseDraft.genre) { mutableStateOf(false) }
-    val dirty = state.browseDraft != state.browseApplied
-    val filterHeight = (LocalConfiguration.current.screenHeightDp * .34f).coerceIn(150f, 320f).dp
-    CatalogGrid(
-        feed = state.category, tagPrefix = "category", emptyTitle = "没有符合条件的剧集",
-        emptyHint = "试试减少筛选条件，或切换内容类型。", onOpen = model::openDrama,
-        onRefresh = model::applyBrowse, onMore = model::loadMoreBrowse, canLoadMore = !dirty,
-        header = {
-            item(key = "category_title", span = { GridItemSpan(maxLineSpan) }) {
-                Text("发现", color = Ink, fontSize = 24.sp, lineHeight = 32.sp, fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(top = 8.dp))
-            }
-            item(key = "category_search", span = { GridItemSpan(maxLineSpan) }) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Box(Modifier.weight(1f)) { CatalogSearchEntry("搜索剧名或关键词", "category_search") { model.selectTab(AppTab.SEARCH) } }
-                    NewDramaCalendarEntryButton(model, "category_calendar")
-                    RankEntryButton(model, "category_rank")
+    var showFilters by rememberSaveable { mutableStateOf(false) }
+    val items = state.category.items
+    val columns = warmColumns()
+    val wide = isWideLayout()
+    val portraitGrid = rememberLazyGridState()
+    val landscapeGrid = rememberLazyGridState()
+    val grid = if (wide) landscapeGrid else portraitGrid
+    val canLoadMore = state.browseDraft == state.browseApplied
+
+    @Composable
+    fun Results(headerInLeft: Boolean) {
+        LoadAheadEffect(
+            state.category,
+            { grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 },
+            { grid.layoutInfo.totalItemsCount },
+            canLoadMore,
+            model::loadMoreBrowse,
+        )
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(if (wide) (columns - 1).coerceIn(2, 5) else columns),
+            state = grid,
+            modifier = Modifier.fillMaxSize().testTag("category_results"),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp).plusNavClearance(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            if (!headerInLeft) {
+                item(key = "category_header", span = { GridItemSpan(maxLineSpan) }) {
+                    DiscoverSharedHeader(
+                        state = state,
+                        model = model,
+                        searchTag = "category_search",
+                        calendarTag = "category_calendar",
+                        rankTag = "category_rank",
+                        genreTagPrefix = "genre_",
+                        filterTag = "toggle_filters",
+                        stacked = false,
+                        onOpenFilters = { showFilters = true },
+                    )
                 }
             }
-            item(key = "category_genres", span = { GridItemSpan(maxLineSpan) }) {
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    listOf("short_play" to "短剧", "comic_series" to "漫剧", "ai_series" to "AI 剧").forEach { (genre, label) ->
-                        SelectorChip(label, state.browseDraft.genre == genre, "genre_$genre") { model.changeGenre(genre) }
-                    }
+            if (state.category.loading && items.isEmpty()) {
+                item(span = { GridItemSpan(maxLineSpan) }) { CatalogLoading("正在读取剧集…") }
+            }
+            if (state.category.loaded && !state.category.loading && items.isEmpty() && state.category.error == null) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    EmptyPrompt("没有符合条件的剧集", "试试减少筛选条件，或切换内容类型。")
                 }
             }
-            item(key = "category_filters", span = { GridItemSpan(maxLineSpan) }) {
-                Surface(color = CardSurface, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(AppIcons.Tune, null, tint = Muted, modifier = Modifier.size(20.dp))
-                            Spacer(Modifier.width(10.dp))
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                Text(if (dirty) "筛选已更改，尚未应用" else "筛选条件", fontSize = 14.sp, lineHeight = 21.sp,
-                                    fontWeight = FontWeight.Medium, color = if (dirty) AccentInk else Ink)
-                                val selectedCount = state.browseDraft.options.values.count { it.isNotBlank() }
-                                Text(if (state.filtersLoading) "正在读取可选条件…"
-                                    else if (selectedCount > 0) "已选 $selectedCount 项条件" else "按题材、排序等条件查找",
-                                    fontSize = 12.sp, lineHeight = 18.sp, color = Muted)
-                            }
-                            TextButton(onClick = { expanded = !expanded }, modifier = Modifier.testTag("toggle_filters")) {
-                                Text(if (expanded) "收起" else "筛选", fontSize = 14.sp)
-                                Icon(if (expanded) AppIcons.ExpandLess else AppIcons.ExpandMore, null, modifier = Modifier.size(20.dp))
-                            }
-                        }
-                        if (expanded) {
-                            Column(Modifier.fillMaxWidth().heightIn(max = filterHeight).verticalScroll(rememberScrollState()),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                if (state.filtersLoading) CatalogLoading("正在加载筛选…")
-                                state.filterGroups.forEach { group ->
-                                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                        Text(group.label, fontSize = 13.sp, lineHeight = 20.sp, color = Muted)
-                                        val selected = state.browseDraft.options[group.key].orEmpty()
-                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            item {
-                                                SelectorChip("全部", selected.isBlank(), "filter_${group.key}_") { model.selectFilter(group.key, "") }
-                                            }
-                                            items(group.options.filter { it.id.isNotBlank() }, key = { it.id }) { option ->
-                                                SelectorChip(option.label, selected == option.id, "filter_${group.key}_${option.id}") {
-                                                    model.selectFilter(group.key, option.id)
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                                if (!state.filtersLoading && state.filterGroups.isEmpty() && state.filtersError == null) {
-                                    Text("当前类型暂无更多筛选条件。", fontSize = 13.sp, lineHeight = 20.sp, color = Muted)
-                                }
-                            }
-                        }
-                        state.filtersError?.let { FailurePanel(it, model::reloadFilters, "retry_filters") }
-                        if (expanded || dirty) {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                OutlinedButton(onClick = model::resetBrowse,
-                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("reset_filters"),
-                                    shape = RoundedCornerShape(12.dp)) { Text("重置", fontSize = 14.sp) }
-                                Button(onClick = model::applyBrowse, enabled = !state.category.loading,
-                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("apply_filters"),
-                                    shape = RoundedCornerShape(12.dp)) {
-                                    Text(if (dirty) "应用筛选" else "重新查询", fontSize = 14.sp)
-                                }
-                            }
-                        }
-                    }
+            itemsIndexed(items, key = { _, card -> card.id }) { index, card ->
+                EditorialPosterTile(
+                    card = card,
+                    tag = "category_result_$index",
+                    modifier = Modifier.animateItem(),
+                ) { model.openDrama(card) }
+            }
+            state.category.error?.let { error ->
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    FailurePanel(
+                        error,
+                        if (canLoadMore && items.isNotEmpty() && state.category.hasMore) model::loadMoreBrowse else model::applyBrowse,
+                        "category_retry",
+                    )
                 }
             }
-        },
-    )
+            if (state.category.hasMore && items.isNotEmpty() && state.category.error == null) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    if (canLoadMore) LoadAheadFooter("category_load_more")
+                    else Text("请先应用新的筛选条件", Modifier.fillMaxWidth().padding(vertical = 8.dp), color = Muted, fontSize = 12.sp)
+                }
+            }
+            if (!state.category.loading && !state.category.hasMore && items.isNotEmpty()) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Text("已经到底了", Modifier.fillMaxWidth().padding(vertical = 8.dp), color = Muted, fontSize = 12.sp)
+                }
+            }
+        }
+    }
+
+    if (wide) {
+        WarmTwoPane(
+            left = {
+                Column(
+                    Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    DiscoverSharedHeader(
+                        state = state,
+                        model = model,
+                        searchTag = "category_search",
+                        calendarTag = "category_calendar",
+                        rankTag = "category_rank",
+                        genreTagPrefix = "genre_",
+                        filterTag = "toggle_filters",
+                        stacked = true,
+                        onOpenFilters = { showFilters = true },
+                    )
+                }
+            },
+            right = { Results(headerInLeft = true) },
+        )
+    } else {
+        Results(headerInLeft = false)
+    }
+
+    if (showFilters) {
+        ModalBottomSheet(
+            onDismissRequest = { model.discardBrowseDraft(); showFilters = false },
+            containerColor = CardSurface,
+        ) {
+            FilterSheetContent(state, model) { showFilters = false }
+        }
+    }
 }
 
 @Composable
@@ -303,19 +333,9 @@ internal fun CatalogTextTab(label: String, isSelected: Boolean, tag: String, mod
 }
 
 @Composable
-private fun SelectorChip(label: String, selected: Boolean, tag: String, onClick: () -> Unit) {
-    FilterChip(selected = selected, onClick = onClick, modifier = Modifier.heightIn(min = 48.dp).testTag(tag),
-        label = { Text(label, fontSize = 14.sp, maxLines = 1) }, shape = RoundedCornerShape(12.dp),
-        colors = FilterChipDefaults.filterChipColors(selectedContainerColor = Cream, selectedLabelColor = AccentText,
-            containerColor = CardSurface, labelColor = Muted),
-        border = FilterChipDefaults.filterChipBorder(enabled = true, selected = selected,
-            borderColor = Cream, selectedBorderColor = AccentBorder))
-}
-
-@Composable
 private fun CatalogGrid(
     feed: FeedState, tagPrefix: String, emptyTitle: String, emptyHint: String,
-    onOpen: (DramaCard) -> Unit, onRefresh: () -> Unit, onMore: () -> Unit,
+    onOpen: (DramaCard) -> Unit, onRetry: () -> Unit, onMore: () -> Unit,
     canLoadMore: Boolean = true, columns: Int = 0, skipLeading: Int = 0,
     feedTabs: (@Composable () -> Unit)? = null, header: LazyGridScope.() -> Unit,
 ) {
@@ -346,7 +366,7 @@ private fun CatalogGrid(
             }
             feed.error?.let { error ->
                 item(span = { GridItemSpan(maxLineSpan) }) {
-                    FailurePanel(error, if (canLoadMore && feed.items.isNotEmpty() && feed.hasMore) onMore else onRefresh, "${tagPrefix}_retry")
+                    FailurePanel(error, if (canLoadMore && feed.items.isNotEmpty() && feed.hasMore) onMore else onRetry, "${tagPrefix}_retry")
                 }
             }
             if (feed.hasMore && feed.items.isNotEmpty() && feed.error == null) item(span = { GridItemSpan(maxLineSpan) }) {

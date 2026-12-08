@@ -88,6 +88,48 @@ public class DiscoveryPagingTest {
         assertFalse(page.result().hasMore);
     }
 
+    @Test public void calendarContinuesPastDuplicateAndEmptyPagesWithForwardCursors() {
+        Client.DiscoveryAccumulator page = new Client.DiscoveryAccumulator(18, 1, List.of("1"), false, true);
+        assertTrue(page.consume(data(true, 36, "1")));
+        assertTrue(page.consume(data(true, 54)));
+        assertFalse(page.consume(data(true, 72, "2")));
+        assertEquals(List.of("2"), ids(page.result()));
+        assertEquals(72, page.result().nextSkip);
+        assertTrue(page.result().hasMore);
+        assertFalse(page.result().retryNeeded);
+    }
+
+    @Test public void calendarTreatsUnconfirmedEmptyOrDuplicateTailAsRetryable() {
+        for (Map<String, Object> response : List.of(data(true, 18), data(true, 18, "1"))) {
+            Client.DiscoveryAccumulator page = new Client.DiscoveryAccumulator(18, 18, List.of("1"), false, true);
+            assertFalse(page.consume(response));
+            assertEquals(18, page.result().nextSkip);
+            assertFalse(page.result().hasMore);
+            assertTrue(page.result().retryNeeded);
+        }
+    }
+
+    @Test public void calendarStopsAtAnExplicitEndAndKeepsCardsFromThePreviousBatch() {
+        Client.DiscoveryAccumulator page = new Client.DiscoveryAccumulator(18, 18, List.of("1"), false, true);
+        assertTrue(page.consume(data(true, 36, "2")));
+        assertFalse(page.consume(data(false, 36)));
+        assertEquals(List.of("2"), ids(page.result()));
+        assertEquals(36, page.result().nextSkip);
+        assertFalse(page.result().hasMore);
+        assertFalse(page.result().retryNeeded);
+    }
+
+    @Test public void calendarOffersExplicitRetryAtTheAdvancedCursorAfterFourDuplicateBatches() {
+        Client.DiscoveryAccumulator page = new Client.DiscoveryAccumulator(18, 18, List.of("1"), false, true);
+        for (int cursor = 36; cursor <= 90; cursor += 18) {
+            assertTrue(page.consume(data(true, cursor, "1")));
+        }
+        assertTrue(page.result().items.isEmpty());
+        assertEquals(90, page.result().nextSkip);
+        assertFalse(page.result().hasMore);
+        assertTrue(page.result().retryNeeded);
+    }
+
     @Test public void seenFilterKeepsBoundedNewestUniqueIds() {
         List<String> ids = new ArrayList<>();
         for (int i = 1; i <= 200; i++) ids.add(String.valueOf(i));

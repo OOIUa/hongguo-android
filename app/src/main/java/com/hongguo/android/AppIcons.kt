@@ -618,6 +618,132 @@ internal object AppIcons {
         }
     }
 
+    val MoreHoriz: ImageVector by lazy {
+        icon("MoreHoriz") {
+            fillPath {
+                circle(6.2f, 12f, 1.65f)
+                circle(12f, 12f, 1.65f)
+                circle(17.8f, 12f, 1.65f)
+            }
+        }
+    }
+
+    val Add: ImageVector by lazy {
+        icon("Add") {
+            strokePath(width = 1.9f) {
+                moveTo(12f, 5.8f); lineTo(12f, 18.2f)
+                moveTo(5.8f, 12f); lineTo(18.2f, 12f)
+            }
+        }
+    }
+
+    val Remove: ImageVector by lazy {
+        icon("Remove") {
+            strokePath(width = 1.9f) {
+                moveTo(5.8f, 12f); lineTo(18.2f, 12f)
+            }
+        }
+    }
+
+    val FormatListBulleted: ImageVector by lazy {
+        icon("FormatListBulleted", autoMirror = true) {
+            fillPath {
+                circle(5.0f, 6.8f, 1.25f)
+                circle(5.0f, 12f, 1.25f)
+                circle(5.0f, 17.2f, 1.25f)
+            }
+            strokePath(width = 1.85f) {
+                moveTo(9.0f, 6.8f); lineTo(19.4f, 6.8f)
+                moveTo(9.0f, 12f); lineTo(19.4f, 12f)
+                moveTo(9.0f, 17.2f); lineTo(19.4f, 17.2f)
+            }
+        }
+    }
+
+    val Bedtime: ImageVector by lazy {
+        icon("Bedtime") {
+            strokePath {
+                moveTo(14.6f, 4.1f)
+                arcTo(8.1f, 8.1f, 0f, true, false, 19.9f, 14.6f)
+                arcTo(6.3f, 6.3f, 0f, false, true, 14.6f, 4.1f)
+                close()
+            }
+        }
+    }
+
+    val Headphones: ImageVector by lazy {
+        icon("Headphones") {
+            strokePath {
+                moveTo(4.2f, 13.8f)
+                lineTo(4.2f, 12.0f)
+                arcTo(7.8f, 7.8f, 0f, false, true, 19.8f, 12.0f)
+                lineTo(19.8f, 13.8f)
+                roundRect(3.6f, 12.8f, 7.8f, 19.4f, 2.0f)
+                roundRect(16.2f, 12.8f, 20.4f, 19.4f, 2.0f)
+            }
+        }
+    }
+
+    val CalendarMonth: ImageVector by lazy {
+        icon("CalendarMonth") {
+            strokePath {
+                roundRect(3.6f, 5.2f, 20.4f, 20.2f, 3.0f)
+                moveTo(8.2f, 3.2f); lineTo(8.2f, 6.6f)
+                moveTo(15.8f, 3.2f); lineTo(15.8f, 6.6f)
+                moveTo(3.8f, 9.8f); lineTo(20.2f, 9.8f)
+            }
+            fillPath {
+                circle(8.0f, 13.4f, 1.05f)
+                circle(12.0f, 13.4f, 1.05f)
+                circle(16.0f, 13.4f, 1.05f)
+                circle(8.0f, 16.8f, 1.05f)
+                circle(12.0f, 16.8f, 1.05f)
+                circle(16.0f, 16.8f, 1.05f)
+            }
+        }
+    }
+
+    val Subtitles: ImageVector by lazy {
+        icon("Subtitles") {
+            strokePath {
+                roundRect(3.0f, 5.0f, 21.0f, 19.0f, 3.0f)
+                moveTo(6.4f, 12.0f); lineTo(11.4f, 12.0f)
+                moveTo(14.2f, 12.0f); lineTo(17.6f, 12.0f)
+                moveTo(6.4f, 15.2f); lineTo(9.8f, 15.2f)
+                moveTo(12.6f, 15.2f); lineTo(17.6f, 15.2f)
+            }
+        }
+    }
+
+    val OpenInFull: ImageVector by lazy {
+        icon("OpenInFull") {
+            strokePath(width = 1.85f) {
+                moveTo(13.8f, 4.6f); lineTo(19.4f, 4.6f); lineTo(19.4f, 10.2f)
+                moveTo(19.2f, 4.8f); lineTo(13.8f, 10.2f)
+                moveTo(10.2f, 19.4f); lineTo(4.6f, 19.4f); lineTo(4.6f, 13.8f)
+                moveTo(4.8f, 19.2f); lineTo(10.2f, 13.8f)
+            }
+        }
+    }
+
+    val Repeat: ImageVector by lazy {
+        icon("Repeat") {
+            strokePath(width = 1.85f) {
+                moveTo(5.0f, 10.6f)
+                lineTo(5.0f, 9.2f)
+                arcTo(2.6f, 2.6f, 0f, false, true, 7.6f, 6.6f)
+                lineTo(18.6f, 6.6f)
+                moveTo(15.8f, 4.0f); lineTo(18.8f, 6.6f); lineTo(15.8f, 9.2f)
+
+                moveTo(19.0f, 13.4f)
+                lineTo(19.0f, 14.8f)
+                arcTo(2.6f, 2.6f, 0f, false, true, 16.4f, 17.4f)
+                lineTo(5.4f, 17.4f)
+                moveTo(8.2f, 14.8f); lineTo(5.2f, 17.4f); lineTo(8.2f, 20.0f)
+            }
+        }
+    }
+
     val Delete: ImageVector by lazy {
         icon("Delete") {
             strokePath {

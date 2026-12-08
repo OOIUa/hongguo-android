@@ -41,6 +41,7 @@ class PlayerMoreDanmakuTest {
             val settings = compose.onNodeWithTag("player_more_danmaku_settings")
             settings.performScrollTo().assertIsDisplayed().performTouchInput { click() }
             compose.onNodeWithTag("player_danmaku_panel").assertIsDisplayed()
+            compose.onNodeWithTag("player_danmaku_tab_block").performScrollTo().assertIsDisplayed().performTouchInput { click() }
             compose.onNodeWithTag("player_danmaku_block_input").performScrollTo().assertIsDisplayed()
 
             compose.onNodeWithText("返回").performScrollTo().assertIsDisplayed().performTouchInput { click() }

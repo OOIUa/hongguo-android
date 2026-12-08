@@ -4,10 +4,10 @@
 
 - GitHub 仓库：[OOIUa/hongguo-android](https://github.com/OOIUa/hongguo-android)。
 - 首个支持在线更新的版本：`0.3.0`，`versionCode=3`，tag 为 `v0.3.0`。
-- 当前源码版本为 `0.9.1`，`versionCode=55`。本版新增横屏亮度和音量滑条及官网预约榜，扩充漫剧和 AI 剧上新日历，优化页面切换和列表封面，修复弹幕设置闪退及竖屏状态栏无法自动隐藏的问题。
+- 当前源码版本为 `0.9.2`，`versionCode=56`。本版支持首页左右滑动切换频道与参与 Beta 版本更新，改版发现、榜单、上新日历、搜索及弹幕设置面板，优化弹幕流畅度、本机设备型号注册及全屏/清晰度切换，并修复浮点 PCM 输出倍速异常。建议清除软件数据后重新登录红果账号。
 - 账号功能仍处于测试阶段。发行说明需简要说明官网验证、固定批次片单及可选进度上报的使用范围，实际登录与同步结果需用本人账号核对。
 - 应用 ID：`com.hongguo.android`；当前最低系统为 API 26。
-- 固定清单地址：`https://github.com/OOIUa/hongguo-android/releases/latest/download/update.json`。
+- 支持 Beta 的手机版默认只检查正式版。用户在「我的 → 关于软件」开启「参与 Beta 版本更新」后，客户端额外检查同仓库最新发布且附有 `update.json` 的预发行版，并提示 `versionCode` 最高的兼容更新。Beta 检查失败时仍可发现正式版。 [正式版更新清单](https://github.com/OOIUa/hongguo-android/releases/latest/download/update.json)
 - 自动检查开关开启时，每次重新启动应用在后台检查一次（0.7.1 起移除 24 小时间隔），有兼容新版才提醒；“我的”提供手动检查入口。下载与系统安装均需用户操作，更新窗口支持直连、三条加速线路及自动切换。
 
 0.1.x / 0.2.x 用户需手动覆盖安装一次支持在线更新的新版（0.3.0 及以后），才会获得后续在线更新入口。发布应使用既有相同签名，避免破坏现有安装与本机数据。
@@ -30,7 +30,7 @@
 .\gradlew.bat -PappVersionCode=42 -PappVersionName=0.7.31 :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
 ```
 
-当前版本 APK 来自 `app/build/outputs/apk/debug/app-debug.apk`。后续版本应严格增加 `appVersionCode`，例如 0.7.32 使用 43；版本名可为三段或四段数字（如 0.7.5.1）；不要通过提高 `versionName`、修改 tag 或替换清单来绕过 versionCode 检查。
+当前版本 APK 来自 `app/build/outputs/apk/debug/app-debug.apk`。正式版和 Beta 共用递增的 `appVersionCode`。例如 0.9.1 使用 55，0.9.2-beta.1 可使用 56，随后发布的 0.9.2 使用 57，确保 Beta 用户也能覆盖升级到正式版。`appVersionName` 可为三段或四段数字，Beta 在末尾加 `-beta.N`，其中 `N` 从 1 起递增。
 
 发布前核对最终 APK 的真实包名、versionCode、versionName、minSdk 和签名证书。清单中的版本名称和最低系统版本必须与 APK 完全一致。若构建后又重新签名或改动 APK，必须重新计算文件大小及 SHA-256。
 
@@ -79,9 +79,9 @@ pwsh -File scripts/prepare-release.ps1
 1. 将本次对应的应用源码、Gradle wrapper、构建配置、许可证和改动说明提交至仓库，再创建对应 tag。
 2. 在该 tag 创建 release，可先保留为草稿，上传脚本生成的 APK、源码 ZIP、`update.json` 和 `SHA256SUMS-<版本>.txt`。签名公开指纹与版本说明也可一并提供，私钥始终留在本地。
 3. 确认该 tag 可以取得对应完整源码。应用按 GPL-3.0-only 分发，不能只上传 APK 而遗漏该版本的对应源码；来源和通知见 `THIRD_PARTY_NOTICES.md`。
-4. 发布为**非草稿、非 prerelease** 的正式 release，并使其成为 Latest。0.7.31 对应 tag 为 `v0.7.31`；prerelease 不用于本应用固定的 latest 清单入口。
-5. 匿名访问固定的 `latest/download/update.json`，确认可经 HTTPS 重定向取得新清单；再校验清单指向的 tag、APK 文件名、真实文件大小及哈希。此过程不应需要 GitHub 账号或 token。
-6. 在已装旧版本且签名一致的测试设备上，手动检查更新，核对显示版本、下载进度、安装来源权限、系统安装交接与安装后的数据保留。
+4. 使用 `v<APK 版本名>` 作为 tag。正式版发布为 Latest。Beta 版勾选 GitHub 的 **Set as a pre-release** 后发布，例如 `0.9.2-beta.1` 对应 `v0.9.2-beta.1`。上传的清单和 APK 都对应这个 tag。
+5. 匿名访问 `latest/download/update.json` 验证正式版清单。发布 Beta 时，另外确认 Releases API 返回预发行版及其 `update.json` 附件，匿名访问 `releases/download/<Beta tag>/update.json` 取得 Beta 清单，并核对 Latest 仍指向正式版。校验新清单指向的 tag、APK 文件名、文件大小和哈希。 [GitHub Releases API](https://api.github.com/repos/OOIUa/hongguo-android/releases)
+6. 在已装旧版本且签名一致的测试设备上，手动检查更新，核对显示版本、下载进度、安装来源权限、系统安装交接与安装后的数据保留。发布 Beta 时，在支持 Beta 的旧版本上分别关闭和开启「参与 Beta 版本更新」，确认关闭时只检查正式版，开启后能发现 `versionCode` 更高且兼容的 Beta。
 
 清单和 APK 均走匿名 HTTPS。客户端只接受 GitHub、其明确的 release asset 主机，以及 UpdateSources.kt 中固定的 `gh-proxy.com`、`ghfast.top`、`gh.monlor.com` 加速主机。代理请求只包装公开 GitHub Release 地址；不接受任意转发目标或嵌套代理，支持必要的 HTTPS 重定向。任何 GitHub 认证都只用于发布机器上的上传操作，不能嵌入 APK 或 update.json。
 

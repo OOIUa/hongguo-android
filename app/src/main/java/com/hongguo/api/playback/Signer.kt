@@ -510,14 +510,11 @@ internal class Signer(
             if (branch(query, body, ts) == 0) {
                 val url = "$base?$query"
                 val random = (random() * 65536).toInt()
+                val signedDevice = values + (identity ?: emptyMap())
+                val userAgent = AndroidPlaybackProfile.userAgent(signedDevice)
                 val headers =
                     linkedMapOf(
-                        "User-Agent" to
-                            when {
-                                playback -> VendorConstants.PLAYER_UA
-                                body != null -> VendorConstants.VIDEO_UA
-                                else -> VendorConstants.APP_UA
-                            },
+                        "User-Agent" to userAgent,
                         "Accept" to "application/json; charset=utf-8,application/x-protobuf",
                         "x-ss-req-ticket" to ticket.toString(),
                     )
@@ -532,7 +529,7 @@ internal class Signer(
                 headers["x-argus"] = le32(ts).base64()
                 headers["x-gorgon"] = gorgon(query, body, ts, random)
                 headers["x-helios"] = helios(ts)
-                headers["x-medusa"] = medusa(url, body, ts, values + (identity ?: emptyMap()))
+                headers["x-medusa"] = medusa(url, body, ts, signedDevice)
                 headers["x-tt-dt"] = ""
                 if (playback) {
                     headers["x-tt-store-region"] = "cn"
@@ -598,7 +595,7 @@ internal class Signer(
             if (branch(query, body, ts) != 0) continue
             val url = "$base?$query"
             val headers = linkedMapOf(
-                "User-Agent" to VendorConstants.PLAYER_UA,
+                "User-Agent" to AndroidPlaybackProfile.userAgent(values),
                 "Accept" to "application/json; charset=utf-8,application/x-protobuf",
                 "x-ss-req-ticket" to ticket.toString(), "sdk-version" to "2",
                 "x-xs-from-web" to "0", "x-khronos" to ts.toString(),

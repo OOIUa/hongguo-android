@@ -22,7 +22,9 @@ try {
     }
     $code = [long]$Matches[1]
     $version = $Matches[2]
-    if ($version -notmatch '^\d+\.\d+\.\d+(\.\d+)?$') { throw 'Only a regular release version can be published.' }
+    if ($version -cnotmatch '^\d+\.\d+\.\d+(\.\d+)?(-beta\.[1-9][0-9]*)?$') {
+        throw 'Use a numeric release version or add a suffix such as -beta.1.'
+    }
     if ($badging -notmatch "sdkVersion:'(\d+)'") { throw 'Missing minSdk.' }
     $minimum = [int]$Matches[1]
     $signature = (& $apksigner verify --print-certs $apkPath) -join "`n"
@@ -51,7 +53,7 @@ try {
         sha256 = (Get-FileHash -LiteralPath (Join-Path $output $apkName) -Algorithm SHA256).Hash.ToLowerInvariant()
         sizeBytes = (Get-Item -LiteralPath (Join-Path $output $apkName)).Length
         minSdk = $minimum
-        notes = "### 新增`n- 新增横屏播放页的亮度和音量按钮，支持点击按钮打开滑条进行调节。`n- 在「即将上线」新增「官方预约榜」，支持免登录查看待上线剧集和预计上线时间，并可切回「我的预约」。`n`n### 优化`n- 优化横屏播放默认手势，在画面任一侧上滑切下一集、下滑切上一集。`n- 统一列表封面为 7:10，裁切填充不同尺寸的海报，消除列表封面留白。`n- 扩充上新日历，支持查看漫剧和 AI 剧近 7 天上新。`n`n### 修复`n- 修复页面切换重影，前进和返回改用不透明的滑动过渡。`n- 修复短剧播放页从「更多」打开「弹幕设置」时闪退的问题。`n- 修复开启「竖屏默认隐藏状态栏」后，进入播放页或关闭「更多」面板时顶部状态栏仍显示的问题。"
+        notes = "> 提示：建议清除软件数据后重新登录红果账号。`n`n### 新增`n- 首页支持左右滑动切换频道，快速浏览推荐、热度、上新与漫剧榜。`n- 在「我的 → 关于软件」新增「参与 Beta 版本更新」开关，支持检查并升级预发行版。`n`n### 优化`n- 全新改版发现页、榜单页、上新日历与搜索页视觉布局，并替换为统一圆润矢量图标。`n- 重做弹幕设置面板，采用「显示样式 / 屏蔽词」双标签紧凑布局、5 格可视化屏幕占比与步进滑块调节，调参时不遮挡视频弹幕。`n- 优化弹幕渲染时钟与位图预渲染缓存，消除高刷屏下的卡顿与掉帧感。`n- 优化播放页与首页右侧操作栏，将收藏与评论标签替换为对应数量显示。`n- 优化设备身份注册与请求链路，新注册设备统一按本机型号请求并独立持久化播放、推荐与短信设备身份；同步优化全屏切换、自动清晰度并缩小安装包体积。`n`n### 修复`n- 修复浮点 PCM 输出下倍速播放不生效的问题。`n- 修复发现页等界面胶囊标签外围出现双层边框的问题。"
         publishedAt = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
     }
     $utf8 = New-Object System.Text.UTF8Encoding($false)

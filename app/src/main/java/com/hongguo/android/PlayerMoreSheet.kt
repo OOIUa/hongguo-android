@@ -18,18 +18,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Bedtime
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.ChevronLeft
-import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Headphones
-import androidx.compose.material.icons.rounded.OpenInFull
-import androidx.compose.material.icons.rounded.Remove
-import androidx.compose.material.icons.rounded.Repeat
-import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Switch
@@ -210,7 +198,7 @@ private fun MoreMainView(
                 .clickable(onClickLabel = "关闭更多设置", onClick = onDismiss),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(Icons.Rounded.Close, contentDescription = "关闭", tint = Color.White.copy(alpha = 0.78f), modifier = Modifier.size(16.dp))
+            Icon(AppIcons.Close, contentDescription = "关闭", tint = Color.White.copy(alpha = 0.78f), modifier = Modifier.size(16.dp))
         }
     }
 
@@ -218,7 +206,7 @@ private fun MoreMainView(
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             MoreActionTile(
-                icon = Icons.Rounded.Bedtime,
+                icon = AppIcons.Bedtime,
                 label = state.sleepTimer.badgeText ?: "定时关闭",
                 active = state.sleepTimer.isActive,
                 tag = "player_more_sleep_timer",
@@ -226,7 +214,7 @@ private fun MoreMainView(
                 onClick = onOpenTimer,
             )
             MoreActionTile(
-                icon = Icons.Rounded.Headphones,
+                icon = AppIcons.Headphones,
                 label = if (state.backgroundPlayback) "后台已开" else "后台播放",
                 active = state.backgroundPlayback,
                 tag = "player_more_background_playback",
@@ -245,7 +233,7 @@ private fun MoreMainView(
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             MoreActionTile(
-                icon = Icons.Rounded.Subtitles,
+                icon = AppIcons.Subtitles,
                 label = "弹幕设置",
                 active = false,
                 showDot = state.danmaku.enabled,
@@ -254,7 +242,7 @@ private fun MoreMainView(
                 onClick = onOpenDanmaku,
             )
             MoreActionTile(
-                icon = Icons.Rounded.OpenInFull,
+                icon = AppIcons.OpenInFull,
                 label = if (isPortrait) (if (portraitImmersive) "退出沉浸" else "竖屏沉浸") else "清屏播放",
                 active = isPortrait && portraitImmersive,
                 tag = "player_more_clean_screen",
@@ -262,7 +250,7 @@ private fun MoreMainView(
                 onClick = { onDismiss(); onCleanScreen() },
             )
             MoreActionTile(
-                icon = Icons.Rounded.Repeat,
+                icon = AppIcons.Repeat,
                 label = if (state.autoPlayNext) "自动连播" else "连播已关",
                 active = state.autoPlayNext,
                 tag = "player_more_auto_next",
@@ -443,7 +431,7 @@ private fun MoreTimerView(
                 .padding(vertical = 4.dp, horizontal = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(Icons.Rounded.ChevronLeft, contentDescription = "返回", tint = Color.White.copy(alpha = 0.82f), modifier = Modifier.size(20.dp))
+            Icon(AppIcons.ChevronLeft, contentDescription = "返回", tint = Color.White.copy(alpha = 0.82f), modifier = Modifier.size(20.dp))
             Text("返回", color = Color.White.copy(alpha = 0.82f), fontSize = 13.sp)
         }
         Text("定时关闭", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
@@ -509,7 +497,7 @@ private fun MoreTimerView(
                     fontSize = 11.sp,
                 )
                 Icon(
-                    Icons.Rounded.ChevronRight,
+                    AppIcons.ChevronRight,
                     contentDescription = null,
                     tint = if (customActive) MoreSheetAccent else Color.White.copy(alpha = 0.48f),
                     modifier = Modifier.size(16.dp),
@@ -594,7 +582,7 @@ private fun TimerOptionRow(title: String, subtitle: String, selected: Boolean, o
             contentAlignment = Alignment.Center,
         ) {
             if (selected) {
-                Icon(Icons.Rounded.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(12.dp))
+                Icon(AppIcons.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(12.dp))
             }
         }
     }
@@ -620,7 +608,7 @@ private fun MoreTimerCustomView(
                 .padding(vertical = 4.dp, horizontal = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(Icons.Rounded.ChevronLeft, contentDescription = "返回", tint = Color.White.copy(alpha = 0.82f), modifier = Modifier.size(20.dp))
+            Icon(AppIcons.ChevronLeft, contentDescription = "返回", tint = Color.White.copy(alpha = 0.82f), modifier = Modifier.size(20.dp))
             Text("返回", color = Color.White.copy(alpha = 0.82f), fontSize = 13.sp)
         }
         Text("自定义关闭时间", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
@@ -797,14 +785,14 @@ private fun StepperBox(
                 Modifier.size(28.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.12f)).clickable(onClick = onMinus),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Rounded.Remove, contentDescription = "减少", tint = Color.White, modifier = Modifier.size(16.dp))
+                Icon(AppIcons.Remove, contentDescription = "减少", tint = Color.White, modifier = Modifier.size(16.dp))
             }
             Text(value, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
             Box(
                 Modifier.size(28.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.12f)).clickable(onClick = onPlus),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Rounded.Add, contentDescription = "增加", tint = Color.White, modifier = Modifier.size(16.dp))
+                Icon(AppIcons.Add, contentDescription = "增加", tint = Color.White, modifier = Modifier.size(16.dp))
             }
         }
     }
@@ -825,7 +813,7 @@ private fun MoreDanmakuView(
                 .padding(vertical = 4.dp, horizontal = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(Icons.Rounded.ChevronLeft, contentDescription = "返回", tint = Color.White.copy(alpha = 0.82f), modifier = Modifier.size(20.dp))
+            Icon(AppIcons.ChevronLeft, contentDescription = "返回", tint = Color.White.copy(alpha = 0.82f), modifier = Modifier.size(20.dp))
             Text("返回", color = Color.White.copy(alpha = 0.82f), fontSize = 13.sp)
         }
         Text("弹幕设置", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)

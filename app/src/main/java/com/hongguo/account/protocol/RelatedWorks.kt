@@ -32,12 +32,12 @@ class RelatedWorksClient internal constructor(http: OkHttpClient, private val ho
     }
 
     private fun read(host: HttpUrl, id: String): String {
-        val device = LinkedHashMap(VendorConstants.device).apply {
-            put("device_id", AppPhoneLogin.DEVICE_ID); put("iid", AppPhoneLogin.INSTALL_ID)
+        val device = VendorConstants.registrationDevice().apply {
+            put("device_id", ANONYMOUS_DEVICE_ID); put("iid", ANONYMOUS_INSTALL_ID)
             for (key in listOf("version_code", "manifest_version_code", "update_version_code", "pv_player")) put(key, "72232")
             put("version_name", "7.2.2.32")
         }
-        val signed = Signer(device = device).sign(host.toString().trimEnd('/') + PATH, device + mapOf("scene" to "10",
+        val signed = Signer(device = device).sign(host.toString().trimEnd('/') + PATH, VendorConstants.queryDevice(device) + mapOf("scene" to "10",
             "from" to "detail_page_more_related", "book_id" to id, "new_search_middle_page" to "false",
             "bookstore_tab_type" to "0", "query_history_removed" to "false", "user_is_login" to "0", "bookstore_tab" to "0",
             "search_middle_page_version" to "0", "pad_column_detail" to "0", "hot_word_exchange" to "false",
@@ -50,6 +50,8 @@ class RelatedWorksClient internal constructor(http: OkHttpClient, private val ho
 
     companion object {
         internal const val PATH = "/reading/bookapi/plan/v:version/"
+        private const val ANONYMOUS_DEVICE_ID = "1905892595378490"
+        private const val ANONYMOUS_INSTALL_ID = "1905892595382586"
         private const val RESPONSE_LIMIT = 8 * 1024 * 1024
         private val ID = Regex("[0-9]{1,30}")
         private val HOSTS = listOf("https://api5-normal-sinfonlinec.fqnovel.com", "https://api5-normal-hl.fqnovel.com",

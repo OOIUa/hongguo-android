@@ -70,10 +70,12 @@ internal object DiscoveryMapper {
         val row = Json.optObj(raw) ?: return@mapNotNull null
         val id = Json.optStr(row["series_id"], "")
         if (!id.matches(Regex("[0-9]{1,30}"))) return@mapNotNull null
+        val vid = Json.optStr(row["vid"], "").trim().takeIf { it.matches(Regex("[0-9]{1,30}")) }.orEmpty()
         DramaCard(
             id, Json.optStr(row["title"], "").ifBlank { "未命名短剧" },
             Json.optStr(row["cover"], ""), Json.optInt(row["episode_cnt"], 0),
-            Json.optStr(row["abstract"], ""),
+            Json.optStr(row["abstract"], ""), vid,
+            commentCount = Json.optLong(row["comment_count"], 0L),
         )
     }.distinctBy { it.id }
 

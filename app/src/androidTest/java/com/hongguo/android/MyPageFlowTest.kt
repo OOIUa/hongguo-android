@@ -2,6 +2,8 @@ package com.hongguo.android
 
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -32,6 +34,9 @@ class MyPageFlowTest {
         val originalAutoplay = model.state.value.autoPlayNext
         val originalPreload = model.state.value.preloadNext
         val originalAutomatic = updater.state.value.automaticChecksEnabled
+        val app = compose.activity.application
+        val updatePreferences = app.getSharedPreferences("app_updates", 0)
+        val originalBeta = updatePreferences.all["beta_updates"] as? Boolean
         try {
             compose.onNodeWithTag("update_check").assertDoesNotExist()
             compose.onNodeWithTag("nav_history").assertDoesNotExist()
@@ -67,12 +72,14 @@ class MyPageFlowTest {
             compose.onNodeWithTag("settings_back").performScrollTo().performClick()
             compose.onNodeWithTag("my_about").performScrollTo().performClick()
             compose.onNodeWithTag("settings_auto_update").performScrollTo().performClick()
+            val betaSwitch = compose.onNodeWithTag("settings_beta_updates").performScrollTo()
+            if (originalBeta == true) betaSwitch.assertIsOn().performClick()
+            betaSwitch.assertIsOff().performClick().assertIsOn()
             assertEquals(!originalAutoplay, model.state.value.autoPlayNext)
             assertEquals(!originalPreload, model.state.value.preloadNext)
             assertEquals(!originalAutomatic, updater.state.value.automaticChecksEnabled)
-            val app = compose.activity.application
             assertTrue(app.getSharedPreferences("hongguo_local", 0).edit().commit())
-            assertTrue(app.getSharedPreferences("app_updates", 0).edit().commit())
+            assertTrue(updatePreferences.edit().commit())
             val store = ViewModelStore()
             try {
                 compose.runOnIdle {
@@ -82,6 +89,7 @@ class MyPageFlowTest {
                     assertEquals(!originalAutoplay, fresh.state.value.autoPlayNext)
                     assertEquals(!originalPreload, fresh.state.value.preloadNext)
                     assertEquals(!originalAutomatic, freshUpdater.state.value.automaticChecksEnabled)
+                    assertTrue(freshUpdater.state.value.betaUpdatesEnabled)
                 }
             } finally { compose.runOnIdle { store.clear() } }
             compose.onNodeWithTag("update_check").performScrollTo().performClick()
@@ -91,6 +99,8 @@ class MyPageFlowTest {
             compose.runOnIdle {
                 updater.dismiss()
                 updater.setAutomaticChecksEnabled(originalAutomatic)
+                updater.setBetaUpdatesEnabled(originalBeta == true)
+                if (originalBeta == null) updatePreferences.edit().remove("beta_updates").apply()
                 model.setAutoPlayNext(originalAutoplay)
                 model.setPreloadNext(originalPreload)
             }

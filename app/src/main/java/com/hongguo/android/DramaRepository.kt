@@ -32,9 +32,27 @@ data class DramaCard(
     val cover: String,
     val episodeCount: Int,
     val summary: String,
+    val firstEpisodeVid: String = "",
+    val commentCount: Long = 0,
 )
 
-data class Episode(val id: String, val index: Int, val title: String)
+data class Episode(val id: String, val index: Int, val title: String, val commentCount: Long = 0)
+
+/** Compact count formatter for vertical action rails (e.g. 856, 5.9万, 1.2亿); falls back to [fallback] when unavailable. */
+internal fun formatRailCount(count: Long, fallback: String): String {
+    if (count <= 0L) return fallback
+    return when {
+        count >= 100_000_000L -> {
+            val tenths = (count + 5_000_000L) / 10_000_000L
+            if (tenths % 10L == 0L) "${tenths / 10L}亿" else "${tenths / 10L}.${tenths % 10L}亿"
+        }
+        count >= 10_000L -> {
+            val tenths = (count + 500L) / 1_000L
+            if (tenths % 10L == 0L) "${tenths / 10L}万" else "${tenths / 10L}.${tenths % 10L}万"
+        }
+        else -> count.toString()
+    }
+}
 
 /** One entry of the detail payload's celebrities list; upstream may omit any field. */
 data class CastMember(
@@ -61,7 +79,12 @@ data class DramaDetail(
     val favorites: Long = 0,
 )
 
-data class DramaPage(val items: List<DramaCard>, val hasMore: Boolean, val nextOffset: Int)
+data class DramaPage(
+    val items: List<DramaCard>,
+    val hasMore: Boolean,
+    val nextOffset: Int,
+    val retryNeeded: Boolean = false,
+)
 data class PreparedVideo(
     val episodeId: String,
     val path: String,
@@ -105,21 +128,12 @@ class DramaRepository {
             DiscoveryMapper.page(page.items, page.hasMore, page.nextSkip, start, seen)
         }
 
-    /** 真人短剧用官方今日标记，漫剧和 AI 剧沿用官网近 7 天上架范围。 */
-    suspend fun calendarLatest(genre: String, offset: Int, seenIds: List<String>): DramaPage =
+    suspend fun calendarPage(
+        genre: String, recent14: Boolean, offset: Int, seenIds: List<String>,
+    ): DramaPage =
         runInterruptible(Dispatchers.IO) {
-            val start = offset.coerceAtLeast(0)
-            val seen = DiscoveryMapper.seenTail(seenIds)
-            val page = Client.latestPage(genre, genre == "short_play", DiscoveryMapper.PAGE_SIZE, start == 0, seen, start)
-            DiscoveryMapper.page(page.items, page.hasMore, page.nextSkip, start, seen)
-        }
-
-    suspend fun calendarRecent14(genre: String, offset: Int, seenIds: List<String>): DramaPage =
-        runInterruptible(Dispatchers.IO) {
-            val start = offset.coerceAtLeast(0)
-            val seen = DiscoveryMapper.seenTail(seenIds)
-            val page = Client.browsePage(genre, mapOf("sort" to "online_time", "days" to "days_14", "limit" to DiscoveryMapper.PAGE_SIZE.toString()), seen, start)
-            DiscoveryMapper.page(page.items, page.hasMore, page.nextSkip, start, seen)
+            val page = Client.calendarPage(genre, recent14, DiscoveryMapper.PAGE_SIZE, seenIds, offset)
+            DramaPage(DiscoveryMapper.cards(page.items), page.hasMore, page.nextSkip, page.retryNeeded)
         }
 
     suspend fun search(query: String, offset: Int): DramaPage = runInterruptible(Dispatchers.IO) {
@@ -170,7 +184,12 @@ class DramaRepository {
             val item = Json.optObj(raw) ?: return@mapNotNull null
             val id = Json.optStr(item["vid"], "")
             if (id.isBlank()) return@mapNotNull null
-            Episode(id, Json.optInt(item["index"], 0), Json.optStr(item["title"], ""))
+            Episode(
+                id = id,
+                index = Json.optInt(item["index"], 0),
+                title = Json.optStr(item["title"], ""),
+                commentCount = Json.optLong(item["comment_count"], 0L),
+            )
         }.sortedBy { it.index }
         if (episodes.isEmpty()) throw IOException("EMPTY_EPISODES")
         // Client normalizes celebrity rows to Chinese keys (演员/角色/头像/简介); upstream rows

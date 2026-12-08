@@ -91,10 +91,17 @@ data class CloudStats(val follows: Int? = null, val fans: Int? = null, val likes
 
 data class CloudReservation(val series: Series,val online: Boolean,val publishAt: Long,val publishText: String="")
 
-class CloudAccountClient internal constructor(http: OkHttpClient, private val apiBase: HttpUrl, private val registrationUrl: HttpUrl, private val websiteBase: HttpUrl = apiBase) {
+class CloudAccountClient internal constructor(
+    http: OkHttpClient,
+    private val apiBase: HttpUrl,
+    private val registrationUrl: HttpUrl,
+    private val websiteBase: HttpUrl = apiBase,
+    hardware: com.hongguo.api.playback.AndroidPlaybackProfile.Hardware? =
+        com.hongguo.api.playback.AndroidPlaybackProfile.localHardware(),
+) {
     constructor(http: OkHttpClient) : this(http, "https://api5-normal-sinfonlinea.fqnovel.com".toHttpUrl(), DeviceRegister.url().toHttpUrl(), WebLogin.BASE.toHttpUrl())
     private val transport = ProtocolTransport(http)
-    private val registrationDevice = VendorConstants.device.toMutableMap().apply {
+    private val registrationDevice = VendorConstants.registrationDevice(hardware).apply {
         put("cdid", java.util.UUID.randomUUID().toString())
         put("openudid", java.util.UUID.randomUUID().toString().replace("-", "").take(16))
         put("clientudid", java.util.UUID.randomUUID().toString())
@@ -138,7 +145,7 @@ class CloudAccountClient internal constructor(http: OkHttpClient, private val ap
         val wireBody=if(gzip && body!=null) java.io.ByteArrayOutputStream().apply {
             java.util.zip.GZIPOutputStream(this).use { it.write(body) }
         }.toByteArray() else body
-        val signed=Signer(device=device).sign(apiBase.resolve(path)!!.toString(),device+params,wireBody)
+        val signed=Signer(device=device).sign(apiBase.resolve(path)!!.toString(),VendorConstants.queryDevice(device)+params,wireBody)
         val request=Request.Builder().url(signed.url).header("Cookie",appRequestCookie(credentials))
         signed.headers.forEach { (k,v)->request.header(k,v) }
         if(wireBody!=null) request.post(wireBody.toRequestBody("application/json; charset=utf-8".toMediaType()).oneShot())
