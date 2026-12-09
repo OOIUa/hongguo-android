@@ -32,6 +32,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -160,6 +161,48 @@ class LandscapePlayerLockTest {
                 assertTrue(player.playWhenReady)
             }
         }
+    }
+
+    @Test fun landscapeDoubleTapTogglesPlaybackWithoutRevealingHiddenControls() {
+        rotate(landscape = true)
+        val toggle = compose.onNodeWithTag("player_toggle")
+        val topBar = compose.onNodeWithTag("player_top_bar")
+        val seek = compose.onNodeWithTag("player_seek")
+        val resume = compose.onNodeWithTag("player_resume")
+        fun assertControlsHidden() {
+            topBar.assertDoesNotExist()
+            seek.assertDoesNotExist()
+            resume.assertDoesNotExist()
+        }
+
+        topBar.assertIsDisplayed()
+        compose.mainClock.advanceTimeBy(6_500L)
+        assertControlsHidden()
+
+        toggle.performTouchInput { doubleClick(center) }
+        compose.waitUntil(5_000) { compose.runOnIdle { !player.playWhenReady } }
+        assertControlsHidden()
+
+        toggle.performTouchInput { doubleClick(center) }
+        compose.waitUntil(5_000) { compose.runOnIdle { player.playWhenReady } }
+        assertControlsHidden()
+
+        toggle.performTouchInput { doubleClick(center) }
+        compose.waitUntil(5_000) { compose.runOnIdle { !player.playWhenReady } }
+        assertControlsHidden()
+        toggle.performTouchInput { click(center) }
+        compose.mainClock.advanceTimeBy(ViewConfiguration.getDoubleTapTimeout() + 250L)
+        topBar.assertIsDisplayed()
+        seek.assertIsDisplayed()
+        compose.runOnIdle { assertFalse(player.playWhenReady) }
+
+        compose.runOnIdle { player.play() }
+        compose.waitUntil(5_000) { compose.runOnIdle { player.isPlaying } }
+        compose.mainClock.advanceTimeBy(6_500L)
+        assertControlsHidden()
+        compose.runOnIdle { player.pause() }
+        topBar.assertIsDisplayed()
+        resume.assertIsDisplayed()
     }
 
     @Test fun lockedGesturesLeaveTransportAloneAndOnlyRevealUnlock() {

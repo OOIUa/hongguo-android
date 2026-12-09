@@ -345,12 +345,18 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
         playbackFailed = state.playbackError != null,
         pageSettled = selectedPageSettled && !pager.isScrollInProgress,
     )
+    var keepCleanOnPause by remember(activeVideo?.requestId, landscape) { mutableStateOf(false) }
     val togglePlayback = {
         playback.player?.let {
             if (it.playbackState == Player.STATE_ENDED) { it.seekTo(0); it.play() }
             else if (it.playWhenReady) it.pause() else it.play()
         }
         Unit
+    }
+    val togglePlaybackFromVideo = {
+        keepCleanOnPause = landscape && cleanScreen &&
+            playback.player?.let { it.playWhenReady && it.playbackState != Player.STATE_ENDED } == true
+        togglePlayback()
     }
     // As in the official app: drag sideways across the picture to move the progress, the time shows in the middle,
     // and the jump happens on release. It shares the seek bar's state, so the bar follows and the pager stays still.
@@ -451,7 +457,8 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
     // ending with nothing playing next. Pinching while already paused stays clean, since this only runs on a change.
     val endedForGood = playback.ended && !(state.autoPlayNext && selected + 1 < detail.episodes.size)
     LaunchedEffect(playback.playWhenReady, endedForGood, state.playbackError) {
-        if (!playback.playWhenReady || endedForGood || state.playbackError != null) cleanScreen = false
+        if ((!playback.playWhenReady && !keepCleanOnPause) || endedForGood || state.playbackError != null) cleanScreen = false
+        keepCleanOnPause = false
     }
     LaunchedEffect(activeVideo?.requestId, playback.playWhenReady, playback.ended, sheetOpen) {
         if (activeVideo == null || !playback.playWhenReady || playback.ended || sheetOpen) doubleSpeedHeld = false
@@ -696,12 +703,12 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                     // when enabled. Once a long press starts, moving keeps the temporary speed until release.
                     if (!showComments && !touchLocked) PlayerInteractionLayer(modifier = Modifier.fillMaxSize().testTag("player_toggle"),
                         enabled = !sheetOpen && !inPip, onTap = { cleanScreen = !cleanScreen },
-                        onDoubleTap = { togglePlayback() },
+                        onDoubleTap = { togglePlaybackFromVideo() },
                         onHoldSpeedChange = { holding ->
                             // Holding a paused video must not resume it or change the saved speed.
                             doubleSpeedHeld = holding && playback.isPlaying && !sheetOpen
                         }, tapLabel = if (playback.playWhenReady && !playback.ended) "暂停" else "播放",
-                        onAccessibilityClick = togglePlayback,
+                        onAccessibilityClick = togglePlaybackFromVideo,
                         accessibilityActions = listOf(
                             (if (cleanScreen) "显示控制栏" else "隐藏控制栏") to { cleanScreen = !cleanScreen },
                         ), onSeekDrag = seekDrag,
