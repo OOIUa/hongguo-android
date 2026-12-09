@@ -77,6 +77,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (TvMode.redirectFromPhoneIfNeeded(this)) return
+        OfflineDownloadManager.get(this)
         applyThemeWindow(storedThemePalette())
         setContent {
             val model: HongguoViewModel = viewModel()
@@ -137,6 +138,8 @@ class MainActivity : ComponentActivity() {
                         state.tab == AppTab.PLAYBACK_SETTINGS -> model.closePlaybackSettings()
                         state.tab == AppTab.ACCOUNT_SETTINGS -> model.closeAccountSettings()
                         state.tab == AppTab.STORAGE_SETTINGS -> model.closeStorageSettings()
+                        state.tab == AppTab.DOWNLOAD_SETTINGS -> model.closeDownloadSettings()
+                        state.tab == AppTab.DOWNLOADS -> model.closeDownloadManager()
                         state.tab == AppTab.ABOUT -> model.closeAbout()
                         state.tab in setOf(AppTab.HISTORY, AppTab.FAVORITES) -> model.closeLibrary()
                         state.tab in setOf(AppTab.PLAY_HISTORY, AppTab.LOCAL_FAVORITES) -> model.closeMyLibrary()
@@ -151,6 +154,7 @@ class MainActivity : ComponentActivity() {
                     val showNav = !feedCommentsOpen && !showDetailPage && state.tab !in setOf(
                         AppTab.SEARCH, AppTab.RANK, AppTab.NEW_DRAMA_CALENDAR, AppTab.ACCOUNT, AppTab.SETTINGS, AppTab.THEME_STYLE,
                         AppTab.PLAYBACK_SETTINGS, AppTab.ACCOUNT_SETTINGS, AppTab.STORAGE_SETTINGS, AppTab.ABOUT, AppTab.PLAY_HISTORY, AppTab.LOCAL_FAVORITES,
+                        AppTab.DOWNLOADS, AppTab.DOWNLOAD_SETTINGS,
                     )
                     // 液态玻璃: the bar floats as a liquid-glass capsule and the page runs underneath it.
                     val floatingNav = showNav && state.navBarStyle == NavBarStyle.GLASS
@@ -283,6 +287,7 @@ class MainActivity : ComponentActivity() {
                                     onPlayback = { model.selectTab(AppTab.PLAYBACK_SETTINGS) },
                                     onAccount = { model.selectTab(AppTab.ACCOUNT_SETTINGS) },
                                     onStorage = { model.selectTab(AppTab.STORAGE_SETTINGS) },
+                                    onDownloads = model::openDownloadSettings,
                                     onBack = model::closeSettings)
                                 AppTab.THEME_STYLE -> ThemeStyleScreen(tabState, model, model::closeThemeStyle)
                                 AppTab.PLAYBACK_SETTINGS -> PlaybackSettingsScreen(tabState, model, model::closePlaybackSettings)
@@ -293,6 +298,9 @@ class MainActivity : ComponentActivity() {
                                     onOpenAccount = { model.selectTab(AppTab.ACCOUNT) },
                                     onBack = model::closeAccountSettings)
                                 AppTab.STORAGE_SETTINGS -> StorageSettingsScreen(updateState, updateModel, model::closeStorageSettings)
+                                AppTab.DOWNLOADS -> DownloadManagerScreen(model.downloadManager, state.activeDownloadId,
+                                    onPlay = model::playDownload, onBack = model::closeDownloadManager)
+                                AppTab.DOWNLOAD_SETTINGS -> DownloadSettingsScreen(model.downloadManager, model::closeDownloadSettings)
                                 AppTab.ABOUT -> AboutSoftwareScreen(updateState, updateModel, model::closeAbout)
                                 AppTab.PLAY_HISTORY -> PlayHistoryScreen(tabState, model)
                                 AppTab.LOCAL_FAVORITES -> LocalFavoritesScreen(tabState, model)

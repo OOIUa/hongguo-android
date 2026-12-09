@@ -196,7 +196,7 @@ internal fun EpisodePlayerScreen(state: HongguoUiState, model: HongguoViewModel,
         val original = activity.requestedOrientation
         onDispose { activity.requestedOrientation = original }
     }
-    key(detail.id) {
+    key(detail.id, state.offlinePlayback) {
         EpisodePager(
             state = state,
             model = model,
@@ -667,7 +667,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                 if (isVideoPage && activeVideo != null && playback.player != null) {
                     // 弹幕在画面之上、透明交互层之下：开关和设置都不影响单击、双击与横滑手势。
                     // 位置只跟顶栏和状态栏有关，竖屏从标题下方开始，横屏贴顶部，底部信息区不受影响。
-                    if (state.danmaku.enabled && !inPip) {
+                    if (!state.offlinePlayback && state.danmaku.enabled && !inPip) {
                         // 弹幕带按页面高度取占比，从顶栏下方开始铺：竖屏放横向视频时上方是黑边，
                         // 弹幕就落在这块空区里，不会被框进画面里一条窄带；横屏无顶栏，直接贴顶。
                         BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -740,7 +740,12 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                     state.preparing || (activeVideo != null && playback.player == null) || (playback.isBuffering && playback.playWhenReady) -> if (loadingAllowed) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(13.dp)) {
                             CircularProgressIndicator(Modifier.size(32.dp), color = Color.White, strokeWidth = 2.dp)
-                            Text(if (state.preparing) preparationLabel(state.preparationStage) else "正在缓冲", color = Color.White.copy(alpha = .85f), fontSize = 12.sp,
+                            val loadingText = when {
+                                state.preparing && state.offlinePlayback -> "正在读取下载文件"
+                                state.preparing -> preparationLabel(state.preparationStage)
+                                else -> "正在缓冲"
+                            }
+                            Text(loadingText, color = Color.White.copy(alpha = .85f), fontSize = 12.sp,
                                 modifier = Modifier.testTag("media_status"))
                             if (state.preparing && !touchLocked) TextButton(onClick = model::closePlayer) { Text(if (state.playerReturnsToDetail) "返回详情" else "返回", color = Color.White.copy(alpha = .75f)) }
                         }
@@ -857,7 +862,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                     enabled = !favoriteBusy && active,
                     onClick = { model.toggleFavorite(card) },
                 )
-                PlayerRailAction(
+                if (!state.offlinePlayback) PlayerRailAction(
                     text = formatRailCount(currentEpisodeCommentCount, "评论"),
                     icon = AppIcons.Comment,
                     label = "本集评论",
@@ -938,9 +943,11 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                             modifier = Modifier.size(26.dp))
                     }
                     Spacer(Modifier.weight(1f))
-                    DanmakuControl(enabled = state.danmaku.enabled, onToggle = { model.setDanmakuEnabled(!state.danmaku.enabled) },
-                        onSettings = { showDanmaku = true })
-                    qualityButton()
+                    if (!state.offlinePlayback) {
+                        DanmakuControl(enabled = state.danmaku.enabled, onToggle = { model.setDanmakuEnabled(!state.danmaku.enabled) },
+                            onSettings = { showDanmaku = true })
+                        qualityButton()
+                    }
                     TextButton(onClick = { showSpeed = !showSpeed; if (showSpeed) showQuality = false }, modifier = Modifier.testTag("player_speed")
                         .onGloballyPositioned { speedAnchor = it.boundsInRoot() }
                         .semantics { contentDescription = "播放速度，当前${playbackSpeedLabel(state.playbackSpeed)}" }) {

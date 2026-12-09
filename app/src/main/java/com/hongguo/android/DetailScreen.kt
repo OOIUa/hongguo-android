@@ -42,6 +42,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.platform.LocalView
@@ -131,6 +132,7 @@ private fun CinemaDetailContent(
     var summaryExpanded by rememberSaveable(card.id) { mutableStateOf(false) }
     var posterPreviewOpen by rememberSaveable(card.id) { mutableStateOf(false) }
     var reviewsOpen by rememberSaveable(card.id) { mutableStateOf(false) }
+    var downloadPickerOpen by rememberSaveable(card.id) { mutableStateOf(false) }
     // Adaptive portrait ratio matching the poster's intrinsic ratio (defaults to 3:4 = 0.75f).
     var posterRatio by remember(coverUrl) { mutableFloatStateOf(0.75f) }
 
@@ -154,6 +156,7 @@ private fun CinemaDetailContent(
                     range = -1
                 },
                 onPlay = model::playEpisode,
+                onDownload = { downloadPickerOpen = true },
             )
         }
     }
@@ -427,6 +430,9 @@ private fun CinemaDetailContent(
             initialPage = state.reviewFirstPage, onDismiss = { reviewsOpen = false },
             pageLoader = { offset -> model.loadSeriesReviews(card.id, offset) },
         )
+        if (downloadPickerOpen && pageActive && detail.episodes.isNotEmpty()) {
+            DownloadEpisodePicker(detail, state.playbackQuality, model.downloadManager) { downloadPickerOpen = false }
+        }
     }
 
     if (posterPreviewOpen && coverUrl.isNotBlank()) {
@@ -600,6 +606,7 @@ private fun LazyListScope.detailEpisodes(
     onRange: (Int) -> Unit,
     onToggleSort: () -> Unit,
     onPlay: (Int) -> Unit,
+    onDownload: () -> Unit,
 ) {
     if (detail.episodes.isEmpty()) return
     val orderedIndices = if (reverseOrder) detail.episodes.indices.reversed() else detail.episodes.indices.toList()
@@ -649,6 +656,9 @@ private fun LazyListScope.detailEpisodes(
                     Icon(AppIcons.SwapVert, null, Modifier.size(14.dp), tint = Muted)
                     Text(if (reverseOrder) "倒序" else "正序", color = Muted, fontSize = 12.sp)
                 }
+            }
+            TextButton(onClick = onDownload, modifier = Modifier.testTag("detail_download")) {
+                Text("下载", color = AccentInk, maxLines = 1)
             }
         }
     }

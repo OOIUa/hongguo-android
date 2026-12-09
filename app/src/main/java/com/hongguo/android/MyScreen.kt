@@ -122,6 +122,7 @@ internal fun MyScreen(
         MyMainMenuCard(
             themeLabel = state.themeStyle.label,
             updateState = updateState,
+            onDownloads = model::openDownloadManager,
             onSettings = openSettings,
             onAbout = openAbout,
             onQuickUpdate = updateModel::checkForUpdates,
@@ -455,6 +456,7 @@ private fun BentoStatTile(
 private fun MyMainMenuCard(
     themeLabel: String,
     updateState: UpdateUiState,
+    onDownloads: () -> Unit,
     onSettings: () -> Unit,
     onAbout: () -> Unit,
     onQuickUpdate: () -> Unit,
@@ -470,6 +472,20 @@ private fun MyMainMenuCard(
             .border(1.dp, Line, shape),
     ) {
         Column {
+            SettingsHubRow(
+                title = "下载管理",
+                subtitle = "查看下载进度和已保存的视频",
+                pill = null,
+                icon = AppIcons.VideoLibrary,
+                iconBg = Cream,
+                iconTint = Ink,
+                tag = "my_downloads",
+                onClick = onDownloads,
+            )
+            HorizontalDivider(
+                color = Line.copy(alpha = 0.55f),
+                modifier = Modifier.padding(start = 64.dp, end = 16.dp),
+            )
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -621,7 +637,6 @@ internal fun PageHeader(title: String, backLabel: String, backTag: String, onBac
     }
 }
 
-/** 软件设置: 4 grouped destinations (外观设置 / 播放设置 / 账号设置 / 存储设置), no footer caption. */
 @Composable
 internal fun SystemSettingsScreen(
     state: HongguoUiState,
@@ -630,6 +645,7 @@ internal fun SystemSettingsScreen(
     onPlayback: () -> Unit,
     onAccount: () -> Unit,
     onStorage: () -> Unit,
+    onDownloads: () -> Unit,
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -707,6 +723,20 @@ internal fun SystemSettingsScreen(
                     tag = "settings_storage",
                     onClick = onStorage,
                 )
+                HorizontalDivider(
+                    color = Line.copy(alpha = 0.55f),
+                    modifier = Modifier.padding(start = 68.dp, end = 16.dp),
+                )
+                SettingsHubRow(
+                    title = "下载设置",
+                    subtitle = "设置视频保存目录和文件格式",
+                    pill = null,
+                    icon = AppIcons.VideoLibrary,
+                    iconBg = SoftOrange,
+                    iconTint = AccentInk,
+                    tag = "settings_downloads",
+                    onClick = onDownloads,
+                )
             }
         }
     }
@@ -716,7 +746,7 @@ internal fun SystemSettingsScreen(
 private fun SettingsHubRow(
     title: String,
     subtitle: String,
-    pill: String,
+    pill: String?,
     icon: ImageVector,
     iconBg: Color,
     iconTint: Color,
@@ -745,15 +775,17 @@ private fun SettingsHubRow(
             Text(title, color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             Text(subtitle, color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Surface(shape = CircleShape, color = Cream) {
-            Text(
-                text = pill,
-                color = Ink,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-            )
+        if (pill != null) {
+            Surface(shape = CircleShape, color = Cream) {
+                Text(
+                    text = pill,
+                    color = Ink,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                )
+            }
         }
         Icon(AppIcons.ChevronRight, null, Modifier.size(18.dp), tint = Muted)
     }

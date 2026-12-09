@@ -21,6 +21,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.CancellationException
+import java.io.File
 import java.io.IOException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
@@ -269,6 +270,25 @@ class DramaRepository {
             return result
         } finally {
             if (!handedOff) allocated?.close()
+        }
+    }
+
+    internal suspend fun prepareOfflineSource(episode: Episode, seriesId: String, quality: String, target: File,
+                                              progress: (String, Long, Long) -> Unit) {
+        val context = currentCoroutineContext()
+        runInterruptible(Dispatchers.IO) {
+            val listener = object : Stream.Progress {
+                override fun update(stage: String, done: Long, total: Long) = progress(stage, done, total)
+                override fun isCancelled(): Boolean = !context.isActive || Thread.currentThread().isInterrupted
+            }
+            if (Stream.copyCachedForDownload(episode.id, quality, null, target.toPath(), listener)) return@runInterruptible
+            listener.update("resolving", 0, -1)
+            val track = AppSource.fetch(episode.id, quality, seriesId)
+            context.ensureActive()
+            if (track.publicDurationSeconds == null ||
+                !Stream.copyCachedForDownload(episode.id, quality, track.publicDurationSeconds, target.toPath(), listener)) {
+                Stream.prepareForDownload(track, target.toPath(), listener)
+            }
         }
     }
 

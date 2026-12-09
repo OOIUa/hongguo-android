@@ -155,17 +155,17 @@ private data class BackgroundMediaSelection(
 )
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-private fun acquireMediaSlot(video: PreparedVideo): ActiveMediaSlot? {
+private fun acquireMediaSlot(context: android.content.Context, video: PreparedVideo): ActiveMediaSlot? {
     val session = video.session
     var pinnedPath: String? = null
     if (session != null) {
         if (!session.retain()) return null
-    } else if (video.path.isNotBlank()) {
+    } else if (video.path.isNotBlank() && !video.path.startsWith("content://")) {
         Stream.pin(video.path)
         pinnedPath = video.path
     }
     return try {
-        ActiveMediaSlot(video, videoSourceHandleFor(video), pinnedPath)
+        ActiveMediaSlot(video, videoSourceHandleFor(video, context), pinnedPath)
     } catch (error: Throwable) {
         if (session != null) releaseSessionAsync(session)
         if (pinnedPath != null) Stream.unpin(pinnedPath)
@@ -289,7 +289,7 @@ internal fun rememberVideoPlayback(
             slots.queued = null
             releaseMediaSlot(existing)
         }
-        val acquired = runCatching { acquireMediaSlot(desired) }.getOrNull() ?: return
+        val acquired = runCatching { acquireMediaSlot(context, desired) }.getOrNull() ?: return
         slots.queued = acquired
         active.addMediaSource(acquired.handle.mediaSource)
     }
@@ -569,7 +569,7 @@ internal fun rememberVideoPlayback(
             else -> {
                 if (currentSlot != null) saveCurrentSlotPosition(active)
                 val newSlot = try {
-                    acquireMediaSlot(video) ?: return
+                    acquireMediaSlot(context, video) ?: return
                 } catch (_: Exception) {
                     model.onPlaybackError(video.episodeId, video.requestId, false)
                     return

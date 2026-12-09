@@ -1,11 +1,13 @@
 package com.hongguo.android
 
+import android.content.Context
 import android.net.Uri
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.datasource.BaseDataSource
+import androidx.media3.datasource.ContentDataSource
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSourceException
 import androidx.media3.datasource.DataSpec
@@ -144,7 +146,7 @@ class VideoSourceHandle internal constructor(
 
 /** The URI contains no upstream address, authorization data, or content identifier. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-fun videoSourceHandleFor(video: PreparedVideo): VideoSourceHandle {
+fun videoSourceHandleFor(video: PreparedVideo, context: Context? = null): VideoSourceHandle {
     val session = video.session
     val factory: DataSource.Factory
     val cancelReads: () -> Unit
@@ -157,10 +159,12 @@ fun videoSourceHandleFor(video: PreparedVideo): VideoSourceHandle {
         hasFailure = { progressive.failed }
         uri = Uri.parse("hongguo-progressive://local/video.mp4")
     } else {
-        factory = FileDataSource.Factory()
+        val contentUri = video.path.startsWith("content://")
+        factory = if (contentUri) DataSource.Factory { ContentDataSource(requireNotNull(context)) }
+            else FileDataSource.Factory()
         cancelReads = {}
         hasFailure = { false }
-        uri = Uri.fromFile(File(video.path))
+        uri = if (contentUri) Uri.parse(video.path) else Uri.fromFile(File(video.path))
     }
     val item = MediaItem.Builder()
         .setMediaId(video.requestId.toString())

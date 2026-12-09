@@ -206,10 +206,46 @@ public final class Stream {
         }
     }
 
+    /** Copy an already complete, validated cache hit into an unpublished app-owned staging file. */
+    public static boolean copyCachedForDownload(String vid, String quality, Double publicDuration, Path target,
+                                                Progress progress) throws IOException {
+        String hit = cachedPath(vid, quality, publicDuration);
+        if (hit == null) return false;
+        try {
+            copy(Paths.get(hit), target, progress);
+        } catch (java.nio.file.NoSuchFileException evicted) {
+            return false;
+        }
+        checkCancelled(progress);
+        try { validateMp4(target, true, publicDuration); }
+        catch (IOException invalid) { return false; }
+        return true;
+    }
+
+    /** Produce a complete file for offline use without adding another entry to the playback cache. */
+    public static void prepareForDownload(VideoTrack track, Path target, Progress progress) throws Exception {
+        boolean slot = false;
+        try {
+            update(progress, "waiting", 0, -1);
+            while (!(slot = PREPARATIONS.tryAcquire(200, TimeUnit.MILLISECONDS))) checkCancelled(progress);
+            checkCancelled(progress);
+            prepareTrack(track, target, progress, false);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw cancelled();
+        } finally {
+            if (slot) PREPARATIONS.release();
+        }
+    }
+
     // Package-private to allow synthetic media smoke tests without an upstream request.
     static String prepareTrack(VideoTrack track, Path out, Progress progress) throws Exception {
+        return prepareTrack(track, out, progress, true);
+    }
+
+    private static String prepareTrack(VideoTrack track, Path out, Progress progress, boolean cacheResult) throws Exception {
         Path dir = out.toAbsolutePath().normalize().getParent();
-        initializeCache(dir);
+        if (cacheResult) initializeCache(dir); else Files.createDirectories(dir);
         Path encrypted = null;
         Path raw = null;
         Path playable = null;
@@ -239,7 +275,7 @@ public final class Stream {
                 checkCancelled(progress);
                 moveAtomically(playable, out);
                 touch(out);
-                pruneCache(out);
+                if (cacheResult) pruneCache(out);
             }
             long size = Files.size(out);
             update(progress, "ready", size, size);
