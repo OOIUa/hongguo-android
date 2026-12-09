@@ -623,22 +623,35 @@ internal fun rememberVideoPlayback(
     LaunchedEffect(player, enabled, keepAliveInBackground) {
         val active = player ?: return@LaunchedEffect
         var lastSavedAt = 0L
-        while (enabled && player === active &&
-            (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) || keepAliveInBackground)) {
-            val currentVideo = slots.current?.video
-            if (currentVideo != null) {
-                val snapshot = videoSnapshot(active, active.playWhenReady || slots.gestureHold, holdForGesture)
-                if (snapshot.durationMs > 0) slots.currentDurationMs = snapshot.durationMs
-                ui = snapshot
-                val now = android.os.SystemClock.elapsedRealtime()
-                if (snapshot.isPlaying) model.onPlaybackBuffered(currentVideo.episodeId, currentVideo.requestId,
-                    snapshot.bufferedPositionMs - snapshot.positionMs, snapshot.durationMs - snapshot.positionMs)
-                if (now - lastSavedAt >= 2_000 && !snapshot.ended) {
-                    model.savePosition(currentVideo.episodeId, snapshot.positionMs, currentVideo.requestId, snapshot.durationMs)
-                    lastSavedAt = now
+        val watchTicker = WatchTimeTicker()
+        try {
+            while (enabled && player === active &&
+                (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) || keepAliveInBackground)) {
+                val currentVideo = slots.current?.video
+                if (currentVideo != null) {
+                    val snapshot = videoSnapshot(active, active.playWhenReady || slots.gestureHold, holdForGesture)
+                    if (snapshot.durationMs > 0) slots.currentDurationMs = snapshot.durationMs
+                    ui = snapshot
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    if (snapshot.isPlaying && !snapshot.isBuffering && !snapshot.ended) {
+                        val watched = watchTicker.advance(now)
+                        if (watched > 0L) model.recordWatchTime(watched)
+                    } else if (watchTicker.active) {
+                        watchTicker.reset()
+                        model.flushWatchStats()
+                    }
+                    if (snapshot.isPlaying) model.onPlaybackBuffered(currentVideo.episodeId, currentVideo.requestId,
+                        snapshot.bufferedPositionMs - snapshot.positionMs, snapshot.durationMs - snapshot.positionMs)
+                    if (now - lastSavedAt >= 2_000 && !snapshot.ended) {
+                        model.savePosition(currentVideo.episodeId, snapshot.positionMs, currentVideo.requestId, snapshot.durationMs)
+                        lastSavedAt = now
+                    }
                 }
+                delay(350)
             }
-            delay(350)
+        } finally {
+            // 关闭播放页或切后台时把最后几秒也落盘。
+            model.flushWatchStats()
         }
     }
     return ui

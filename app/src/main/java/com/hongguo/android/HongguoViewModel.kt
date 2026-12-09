@@ -185,6 +185,7 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
     private val repository = DramaRepository()
     internal val downloadManager by lazy { OfflineDownloadManager.get(application) }
     private val library = LibraryStore(application, loadImmediately = false)
+    internal val watchStats = WatchStatsStore(application)
     private val accounts = (application as HongguoApplication).accountRepository
     internal val episodeCommentAccount get() = accounts.state
     internal val episodeCommentOwner get() = accounts.ownerKey
@@ -912,6 +913,13 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
     fun reportPlayerPlaying(playing: Boolean) {
         playerCurrentlyPlaying = playing
     }
+
+    /** 各播放循环（全屏与试看）调用；暂停、缓冲时调用方不推进节拍。 */
+    internal fun recordWatchTime(millis: Long) {
+        if (millis > 0) watchStats.addMillis(millis)
+    }
+
+    internal fun flushWatchStats() = watchStats.flush()
 
     fun showPlayerNotice(text: String) {
         playerNoticeJob?.cancel()
@@ -2002,6 +2010,7 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
         detail.episodes.size, detail.summary)
 
     override fun onCleared() {
+        watchStats.flush()
         cancelSearch()
         cancelDetailAndMedia()
         homeJob?.cancel()

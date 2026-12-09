@@ -127,6 +127,9 @@ internal fun MyScreen(
         downloadSummary.completedCount > 0 -> "已下 ${downloadSummary.completedCount} 集"
         else -> null
     }
+    val heatmap: @Composable () -> Unit = {
+        WatchHeatmapCard(model.watchStats)
+    }
     val menu: @Composable (Modifier) -> Unit = { menuModifier ->
         MyMainMenuCard(
             themeLabel = state.themeStyle.label,
@@ -155,6 +158,7 @@ internal fun MyScreen(
                     Box(Modifier.onSizeChanged { accountCardHeight = with(density) { it.height.toDp() } }) {
                         accountCard()
                     }
+                    heatmap()
                     bento()
                 }
             },
@@ -179,6 +183,7 @@ internal fun MyScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         accountCard()
+        heatmap()
         bento()
         menu(Modifier)
     }
