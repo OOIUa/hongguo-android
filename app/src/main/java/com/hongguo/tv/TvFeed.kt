@@ -1,5 +1,6 @@
 package com.hongguo.tv
 
+import android.os.SystemClock
 import android.view.ViewGroup
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
@@ -110,6 +111,25 @@ private fun tvPreview(card: DramaCard?, model: HongguoViewModel, retry: Int): Tv
             player?.release()
             video?.session?.close()
             pinnedPath?.let { Stream.unpin(it) }
+        }
+    }
+    val tvPlayer = preview.player
+    LaunchedEffect(tvPlayer, active) {
+        if (tvPlayer == null || !active) return@LaunchedEffect
+        val ticker = WatchTimeTicker()
+        try {
+            while (true) {
+                if (tvPlayer.isPlaying && tvPlayer.playbackState != Player.STATE_BUFFERING && !preview.ended) {
+                    val watched = ticker.advance(SystemClock.elapsedRealtime())
+                    if (watched > 0L) model.recordWatchTime(watched)
+                } else if (ticker.active) {
+                    ticker.reset()
+                    model.flushWatchStats()
+                }
+                delay(350L)
+            }
+        } finally {
+            model.flushWatchStats()
         }
     }
     return preview

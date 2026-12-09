@@ -1,5 +1,6 @@
 package com.hongguo.android
 
+import android.os.SystemClock
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -154,13 +155,26 @@ internal fun rememberFeedPreview(card: DramaCard?, enabled: Boolean, model: Hong
             progress = 1f
             return@LaunchedEffect
         }
-        while (current != null && !ended) {
-            val duration = current.duration
-            val pos = current.currentPosition
-            if (duration > 0L && pos >= 0L) {
-                progress = (pos.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
+        val ticker = WatchTimeTicker()
+        try {
+            while (current != null && !ended) {
+                val duration = current.duration
+                val pos = current.currentPosition
+                if (duration > 0L && pos >= 0L) {
+                    progress = (pos.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
+                }
+                // 试看同样计入观看时长；暂停/缓冲不推进节拍，与全屏播放同一口径。
+                if (current.isPlaying && current.playbackState != Player.STATE_BUFFERING) {
+                    val watched = ticker.advance(SystemClock.elapsedRealtime())
+                    if (watched > 0L) model.recordWatchTime(watched)
+                } else if (ticker.active) {
+                    ticker.reset()
+                    model.flushWatchStats()
+                }
+                delay(250L)
             }
-            delay(250L)
+        } finally {
+            model.flushWatchStats()
         }
     }
     return FeedPreviewUi(
