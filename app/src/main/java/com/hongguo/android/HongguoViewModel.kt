@@ -1593,11 +1593,13 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
         } else if (state.value.firstFrameRendered) prefetchNext()
     }
 
+    private fun canPreloadNext(current: HongguoUiState): Boolean =
+        current.playerOpen && (playerForeground || current.backgroundPlayback) &&
+            current.autoPlayNext && current.preloadNext && !current.sleepTimer.blocksAutoAdvance && current.playbackError == null
+
     private fun prefetchNext() {
         val current = state.value
-        val allowAutoNext = current.autoPlayNext && !current.sleepTimer.blocksAutoAdvance
-        val activeForPrefetch = playerForeground || (current.backgroundPlayback && current.playerOpen)
-        if (!activeForPrefetch || !bufferReadyForPrefetch || !current.playerOpen || !current.preloadNext || !allowAutoNext || !current.firstFrameRendered || current.playbackError != null) return
+        if (!canPreloadNext(current) || !bufferReadyForPrefetch || !current.firstFrameRendered) return
         val requestId = current.video?.requestId ?: return
         val detail = current.detail ?: return
         val episode = detail.episodes.getOrNull(current.episodePosition + 1) ?: return
@@ -1620,8 +1622,7 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
         prepared: PreparedVideo,
     ): Boolean {
         val current = state.value
-        if (nextPreload !== preload || !playerForeground || !current.playerOpen ||
-            !current.autoPlayNext || !current.preloadNext || current.playbackError != null) return false
+        if (nextPreload !== preload || !canPreloadNext(current)) return false
         if (current.video?.requestId != forRequestId) return false
         val expectedNext = current.detail?.episodes?.getOrNull(current.episodePosition + 1) ?: return false
         if (expectedNext.id != episodeId) return false

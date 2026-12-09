@@ -5,10 +5,12 @@ import android.media.audiofx.DynamicsProcessing
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -37,6 +39,9 @@ import com.hongguo.api.service.Stream
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 /** Keep the selected track when the device's first advertised decoder fails to initialize. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
@@ -135,9 +140,19 @@ private class PlaybackSlots {
     var queued: ActiveMediaSlot? = null
     var currentDurationMs: Long = 0L
     var gestureHold: Boolean = false
+    var boundInBackground: Boolean = false
     val frameArmed = AtomicBoolean(false)
     val frameTargetRequestId = AtomicLong(-1L)
 }
+
+private data class BackgroundMediaSelection(
+    val video: PreparedVideo?,
+    val queued: PreparedVideo?,
+    val positionMs: Long,
+    val playWhenReady: Boolean,
+    val autoPlayNext: Boolean,
+    val preparing: Boolean,
+)
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 private fun acquireMediaSlot(video: PreparedVideo): ActiveMediaSlot? {
@@ -198,6 +213,7 @@ internal fun rememberVideoPlayback(
     var ui by remember { mutableStateOf(VideoPlaybackUi(positionMs = initialPositionMs.coerceAtLeast(0))) }
     var savedRequestId by remember { mutableStateOf<Long?>(null) }
     var lastPosition by remember { mutableStateOf(initialPositionMs.coerceAtLeast(0)) }
+    var handledSleepPauseToken by remember(model) { mutableIntStateOf(model.state.value.sleepTimerPauseToken) }
     var wantedPlaying by rememberSaveable(video?.requestId) { mutableStateOf(initialPlayWhenReady) }
     val latestWantedPlaying = rememberUpdatedState(wantedPlaying)
     val updateWantedPlaying = rememberUpdatedState<(Boolean) -> Unit> { wantedPlaying = it }
@@ -292,6 +308,7 @@ internal fun rememberVideoPlayback(
             val oldQueued = slots.queued
             slots.current = null
             slots.queued = null
+            slots.boundInBackground = false
             if (active != null && oldCurrent != null) {
                 val playIntent = active.playWhenReady || slots.gestureHold
                 updateWantedPlaying.value(playIntent)
@@ -310,6 +327,7 @@ internal fun rememberVideoPlayback(
             runCatching { oldCurrent?.handle?.cancelActiveReads() }
             runCatching { oldQueued?.handle?.cancelActiveReads() }
             if (active != null) {
+                model.reportPlayerPlaying(false)
                 frameListener?.let { runCatching { active.clearVideoFrameMetadataListener(it) } }
                 frameListener = null
                 active.pause()
@@ -395,6 +413,7 @@ internal fun rememberVideoPlayback(
 
                     override fun onIsPlayingChanged(isPlaying: Boolean) {
                         if (!isCurrent(active)) return
+                        model.reportPlayerPlaying(isPlaying)
                         val slot = slots.current ?: return
                         updateSnapshot(active)
                         if (slots.gestureHold) return
@@ -475,9 +494,11 @@ internal fun rememberVideoPlayback(
                 }
                 Lifecycle.Event.ON_STOP -> {
                     val active = player
+                    val current = model.state.value
+                    val changingEpisode = current.playerOpen && current.resumePlayWhenReady &&
+                        (current.preparing || current.video?.let { it.requestId != slots.current?.video?.requestId } == true)
                     val keepPlaying = latestKeepAlive.value && active != null &&
-                        (active.playWhenReady || slots.gestureHold) &&
-                        active.playbackState != Player.STATE_ENDED
+                        ((active.playWhenReady || slots.gestureHold) && active.playbackState != Player.STATE_ENDED || changingEpisode)
                     if (!keepPlaying) releasePlayer()
                 }
                 else -> Unit
@@ -488,11 +509,16 @@ internal fun rememberVideoPlayback(
         onDispose { lifecycle.removeObserver(observer); releasePlayer() }
     }
 
-    // Bind the current and optional queued-next episodes onto the single persistent ExoPlayer.
-    LaunchedEffect(player, video?.requestId, queuedNextVideo?.requestId, autoPlayNext) {
-        val active = player ?: return@LaunchedEffect
-        if (!isCurrent(active)) return@LaunchedEffect
+    fun bindMedia(
+        active: ExoPlayer,
+        video: PreparedVideo?,
+        queuedNextVideo: PreparedVideo?,
+        positionMs: Long,
+        playWhenReady: Boolean,
+        autoPlayNext: Boolean,
+    ) {
         if (video == null) {
+            if (slots.current == null) return
             slots.frameArmed.set(false)
             slots.frameTargetRequestId.set(-1L)
             val oldCurrent = slots.current
@@ -507,7 +533,7 @@ internal fun rememberVideoPlayback(
             releaseMediaSlot(oldCurrent)
             releaseMediaSlot(oldQueued)
             updateSnapshot(active)
-            return@LaunchedEffect
+            return
         }
         val currentSlot = slots.current
         val queuedSlot = slots.queued
@@ -519,7 +545,7 @@ internal fun rememberVideoPlayback(
             queuedSlot?.video?.requestId == video.requestId -> {
                 // Manual swipe or picker chose the already-queued next episode: jump directly inside the playlist.
                 if (currentSlot != null) saveCurrentSlotPosition(active)
-                val startPosition = if (savedRequestId == video.requestId) lastPosition else initialPositionMs.coerceAtLeast(0)
+                val startPosition = if (savedRequestId == video.requestId) lastPosition else positionMs.coerceAtLeast(0)
                 savedRequestId = video.requestId
                 lastPosition = startPosition
                 slots.current = queuedSlot
@@ -534,7 +560,7 @@ internal fun rememberVideoPlayback(
                     active.seekTo(0, startPosition)
                 }
                 active.setPlaybackSpeed(latestSpeed.value)
-                active.playWhenReady = latestWantedPlaying.value
+                active.playWhenReady = playWhenReady
                 armFirstFrame(active, video.requestId)
                 releaseMediaSlot(currentSlot)
                 syncQueuedSlot(active, queuedNextVideo, autoPlayNext)
@@ -543,12 +569,12 @@ internal fun rememberVideoPlayback(
             else -> {
                 if (currentSlot != null) saveCurrentSlotPosition(active)
                 val newSlot = try {
-                    acquireMediaSlot(video) ?: return@LaunchedEffect
+                    acquireMediaSlot(video) ?: return
                 } catch (_: Exception) {
                     model.onPlaybackError(video.episodeId, video.requestId, false)
-                    return@LaunchedEffect
+                    return
                 }
-                val startPosition = if (savedRequestId == video.requestId) lastPosition else initialPositionMs.coerceAtLeast(0)
+                val startPosition = if (savedRequestId == video.requestId) lastPosition else positionMs.coerceAtLeast(0)
                 savedRequestId = video.requestId
                 lastPosition = startPosition
                 slots.current = newSlot
@@ -559,13 +585,79 @@ internal fun rememberVideoPlayback(
                 active.setMediaSource(newSlot.handle.mediaSource, startPosition)
                 active.setPlaybackSpeed(latestSpeed.value)
                 active.prepare()
-                active.playWhenReady = latestWantedPlaying.value
+                active.playWhenReady = playWhenReady
                 armFirstFrame(active, video.requestId)
                 releaseMediaSlot(currentSlot)
                 releaseMediaSlot(queuedSlot)
                 syncQueuedSlot(active, queuedNextVideo, autoPlayNext)
                 updateSnapshot(active)
             }
+        }
+    }
+
+    LaunchedEffect(player, video?.requestId, queuedNextVideo?.requestId, autoPlayNext, lifecycle) {
+        val active = player ?: return@LaunchedEffect
+        if (!isCurrent(active) || !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return@LaunchedEffect
+        if (slots.boundInBackground) {
+            // After ON_START, wait for the visible pager to catch up with the source already playing.
+            val current = model.state.value
+            if (video?.requestId != current.video?.requestId ||
+                queuedNextVideo?.requestId != current.queuedNextVideo?.requestId ||
+                autoPlayNext != (current.autoPlayNext && !current.sleepTimer.blocksAutoAdvance)) return@LaunchedEffect
+            slots.boundInBackground = false
+        }
+        bindMedia(active, video, queuedNextVideo, initialPositionMs, latestWantedPlaying.value, autoPlayNext)
+    }
+
+    LaunchedEffect(player, model) {
+        val active = player ?: return@LaunchedEffect
+        model.state.map { it.sleepTimerPauseToken }.distinctUntilChanged().collect { token ->
+            if (token != handledSleepPauseToken && isCurrent(active)) {
+                handledSleepPauseToken = token
+                slots.gestureHold = false
+                active.pause()
+            }
+        }
+    }
+
+    LaunchedEffect(player, lifecycle, model, keepAliveInBackground) {
+        val active = player ?: return@LaunchedEffect
+        if (!keepAliveInBackground) return@LaunchedEffect
+        var handoffLock: PowerManager.WakeLock? = null
+
+        fun releaseHandoffLock() {
+            handoffLock?.let { if (it.isHeld) it.release() }
+            handoffLock = null
+        }
+
+        try {
+            // The stopped window no longer collects UI state. Feed the same player directly from the model.
+            combine(lifecycle.currentStateFlow, model.state) { lifecycleState, state ->
+                if (lifecycleState == Lifecycle.State.CREATED && state.playerOpen && state.backgroundPlayback) {
+                    BackgroundMediaSelection(state.video, state.queuedNextVideo, state.resumePositionMs,
+                        state.resumePlayWhenReady, state.autoPlayNext && !state.sleepTimer.blocksAutoAdvance, state.preparing)
+                } else null
+            }.distinctUntilChanged().collect { selection ->
+                if (!isCurrent(active) || lifecycle.currentState != Lifecycle.State.CREATED || selection == null) {
+                    releaseHandoffLock()
+                    return@collect
+                }
+                if (selection.preparing && selection.playWhenReady && handoffLock == null) {
+                    // ExoPlayer's wake lock is released between the old item ending and the new source buffering.
+                    handoffLock = context.getSystemService(PowerManager::class.java)
+                        ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "hongguo:episode-handoff")
+                        ?.apply {
+                            setReferenceCounted(false)
+                            acquire(60_000L)
+                        }
+                }
+                slots.boundInBackground = true
+                bindMedia(active, selection.video, selection.queued, selection.positionMs, selection.playWhenReady,
+                    selection.autoPlayNext)
+                if (!selection.preparing || !selection.playWhenReady) releaseHandoffLock()
+            }
+        } finally {
+            releaseHandoffLock()
         }
     }
 

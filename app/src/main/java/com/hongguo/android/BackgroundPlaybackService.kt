@@ -46,6 +46,7 @@ internal object BackgroundPlaybackBridge {
  */
 class BackgroundPlaybackService : Service() {
     private var mediaSession: MediaSession? = null
+    private var published: PlaybackNotification? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -78,31 +79,52 @@ class BackgroundPlaybackService : Service() {
             }
             ACTION_STOP -> {
                 BackgroundPlaybackBridge.dispatchStop()
+                stop()
                 stopSelf()
                 return START_NOT_STICKY
             }
-        }
-        val title = intent?.getStringExtra(EXTRA_TITLE).orEmpty().ifBlank { "红果独立版" }
-        val subtitle = intent?.getStringExtra(EXTRA_SUBTITLE).orEmpty()
-        val playing = intent?.getBooleanExtra(EXTRA_PLAYING, true) ?: true
-        val hasPrev = intent?.getBooleanExtra(EXTRA_HAS_PREV, false) ?: false
-        val hasNext = intent?.getBooleanExtra(EXTRA_HAS_NEXT, false) ?: false
-
-        updateMediaSession(title, subtitle, playing, hasPrev, hasNext)
-        val notification = buildNotification(title, subtitle, playing, hasPrev, hasNext)
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
-            } else {
-                startForeground(NOTIFICATION_ID, notification)
+            ACTION_SYNC -> {
+                val initial = pendingStart
+                pendingStart = null
+                val desired = requestedNotification
+                // A canceled request still has to enter the foreground before it can stop.
+                val notification = desired ?: initial ?: PlaybackNotification("红果独立版", "", false, false, false)
+                if (publish(notification, starting = true) && desired != null) {
+                    running = this
+                } else {
+                    stopSelf()
+                }
             }
-        } catch (_: Throwable) {
-            stopSelf()
         }
         return START_NOT_STICKY
     }
 
+    private fun publish(status: PlaybackNotification, starting: Boolean = false): Boolean {
+        if (!starting && published == status) return true
+        val (title, subtitle, playing, hasPrev, hasNext) = status
+        val notification = buildNotification(title, subtitle, playing, hasPrev, hasNext)
+        return try {
+            updateMediaSession(title, subtitle, playing, hasPrev, hasNext)
+            if (starting) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+                } else {
+                    startForeground(NOTIFICATION_ID, notification)
+                }
+            } else {
+                getSystemService(NotificationManager::class.java)?.notify(NOTIFICATION_ID, notification)
+            }
+            published = status
+            true
+        } catch (_: RuntimeException) {
+            if (running === this) running = null
+            stopSelf()
+            false
+        }
+    }
+
     override fun onDestroy() {
+        if (running === this) running = null
         mediaSession?.isActive = false
         mediaSession?.release()
         mediaSession = null
@@ -217,36 +239,46 @@ class BackgroundPlaybackService : Service() {
         manager.createNotificationChannel(channel)
     }
 
+    private data class PlaybackNotification(
+        val title: String,
+        val subtitle: String,
+        val playing: Boolean,
+        val hasPrev: Boolean,
+        val hasNext: Boolean,
+    )
+
     companion object {
         private const val CHANNEL_ID = "hongguo_background_playback"
         private const val NOTIFICATION_ID = 4801
+        private const val ACTION_SYNC = "com.hongguo.android.action.BG_SYNC"
         private const val ACTION_TOGGLE = "com.hongguo.android.action.BG_TOGGLE"
         private const val ACTION_NEXT = "com.hongguo.android.action.BG_NEXT"
         private const val ACTION_PREV = "com.hongguo.android.action.BG_PREV"
         private const val ACTION_STOP = "com.hongguo.android.action.BG_STOP"
-        private const val EXTRA_TITLE = "title"
-        private const val EXTRA_SUBTITLE = "subtitle"
-        private const val EXTRA_PLAYING = "playing"
-        private const val EXTRA_HAS_PREV = "has_prev"
-        private const val EXTRA_HAS_NEXT = "has_next"
+        // The playback owner and the service run on the main thread in the same process.
+        private var requestedNotification: PlaybackNotification? = null
+        private var pendingStart: PlaybackNotification? = null
+        private var running: BackgroundPlaybackService? = null
 
-        fun sync(context: Context, title: String, subtitle: String, playing: Boolean, hasPrev: Boolean, hasNext: Boolean) {
+        fun sync(context: Context, title: String, subtitle: String, playing: Boolean, hasPrev: Boolean, hasNext: Boolean, canStart: Boolean) {
+            val status = PlaybackNotification(title, subtitle, playing, hasPrev, hasNext)
+            requestedNotification = status
+            running?.let { service ->
+                service.publish(status)
+                return
+            }
+            if (!canStart || pendingStart != null) return
+            pendingStart = status
             val app = context.applicationContext
-            val intent = Intent(app, BackgroundPlaybackService::class.java).apply {
-                putExtra(EXTRA_TITLE, title)
-                putExtra(EXTRA_SUBTITLE, subtitle)
-                putExtra(EXTRA_PLAYING, playing)
-                putExtra(EXTRA_HAS_PREV, hasPrev)
-                putExtra(EXTRA_HAS_NEXT, hasNext)
-            }
-            runCatching {
-                app.startForegroundService(intent)
-            }
+            val intent = Intent(app, BackgroundPlaybackService::class.java).setAction(ACTION_SYNC)
+            runCatching { app.startForegroundService(intent) }.onFailure { pendingStart = null }
         }
 
-        fun stop(context: Context) {
-            val app = context.applicationContext
-            runCatching { app.stopService(Intent(app, BackgroundPlaybackService::class.java)) }
+        fun stop() {
+            requestedNotification = null
+            val service = running ?: return
+            running = null
+            service.stopSelf()
         }
     }
 }

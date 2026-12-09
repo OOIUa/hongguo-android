@@ -134,7 +134,10 @@ import com.hongguo.android.danmaku.DanmakuPrefs
 import androidx.media3.common.Player
 import android.widget.Toast
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import java.util.Locale
 
 @Composable
@@ -393,61 +396,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
         onTogglePlay = togglePlayback)
     // The small window shows only the picture.
     val inPip = pip.active
-    LaunchedEffect(playback.isPlaying) {
-        model.reportPlayerPlaying(playback.isPlaying)
-    }
-    LaunchedEffect(state.sleepTimerPauseToken) {
-        if (state.sleepTimerPauseToken > 0) {
-            playback.player?.pause()
-            BackgroundPlaybackService.stop(context)
-        }
-    }
-    val latestTogglePlayback by rememberUpdatedState(togglePlayback)
-    val latestModel by rememberUpdatedState(model)
-    val latestPlayer by rememberUpdatedState(playback.player)
-    DisposableEffect(active, context) {
-        if (!active) return@DisposableEffect onDispose {}
-        BackgroundPlaybackBridge.attach(object : BackgroundPlaybackBridge.Listener {
-            override fun onTogglePlay() = latestTogglePlayback()
-            override fun onNextEpisode() = latestModel.nextEpisode()
-            override fun onPreviousEpisode() = latestModel.previousEpisode()
-            override fun onStopBackground() {
-                latestPlayer?.pause()
-                BackgroundPlaybackService.stop(context)
-            }
-        })
-        onDispose {
-            BackgroundPlaybackBridge.attach(null)
-            BackgroundPlaybackService.stop(context)
-        }
-    }
-    LaunchedEffect(
-        active,
-        state.backgroundPlayback,
-        activeVideo?.requestId,
-        playback.isPlaying,
-        playback.playWhenReady,
-        selected,
-        state.sleepTimer.badgeText,
-    ) {
-        val shouldKeepService = active && state.backgroundPlayback && activeVideo != null &&
-            (playback.isPlaying || playback.playWhenReady)
-        if (shouldKeepService) {
-            val ep = detail.episodes.getOrNull(selected)
-            val sleepLabel = state.sleepTimer.badgeText?.let { " · 定时 $it" }.orEmpty()
-            val subtitle = "第 ${ep?.index ?: (selected + 1)} 集 / 共 ${detail.episodes.size} 集$sleepLabel"
-            BackgroundPlaybackService.sync(
-                context = context,
-                title = detail.title,
-                subtitle = subtitle,
-                playing = playback.isPlaying || playback.playWhenReady,
-                hasPrev = selected > 0,
-                hasNext = selected + 1 < detail.episodes.size,
-            )
-        } else {
-            BackgroundPlaybackService.stop(context)
-        }
-    }
+    SyncEpisodeBackgroundPlayback(model, active, playback, pager.isScrollInProgress && scrollSyncing == null, togglePlayback)
     val controlsTimeout = LocalAccessibilityManager.current?.calculateRecommendedTimeoutMillis(
         FullScreenControlsMillis, containsIcons = true, containsText = true, containsControls = true,
     ) ?: FullScreenControlsMillis
@@ -1277,6 +1226,111 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                     onDismiss = { showMore = false; moreSubview = PlayerMoreSubview.MAIN },
                 )
                 Spacer(Modifier.height(16.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun SyncEpisodeBackgroundPlayback(
+    model: HongguoViewModel,
+    active: Boolean,
+    playback: VideoPlaybackUi,
+    holdingForSwipe: Boolean,
+    onTogglePlayback: () -> Unit,
+) {
+    val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val latestPlayback by rememberUpdatedState(playback)
+    val latestHoldingForSwipe by rememberUpdatedState(holdingForSwipe)
+    val latestTogglePlayback by rememberUpdatedState(onTogglePlayback)
+    val playbackEvents = remember { MutableStateFlow(0L) }
+
+    DisposableEffect(active, model) {
+        if (!active) return@DisposableEffect onDispose {}
+        BackgroundPlaybackBridge.attach(object : BackgroundPlaybackBridge.Listener {
+            override fun onTogglePlay() {
+                if (model.state.value.preparing) model.cancelPreparation() else latestTogglePlayback()
+            }
+            override fun onNextEpisode() = model.nextEpisode()
+            override fun onPreviousEpisode() = model.previousEpisode()
+            override fun onStopBackground() {
+                if (model.state.value.preparing) model.cancelPreparation()
+                latestPlayback.player?.pause()
+                BackgroundPlaybackService.stop()
+            }
+        })
+        onDispose {
+            BackgroundPlaybackBridge.attach(null)
+            BackgroundPlaybackService.stop()
+        }
+    }
+
+    DisposableEffect(active, playback.player) {
+        val player = playback.player
+        if (!active || player == null) return@DisposableEffect onDispose {}
+        val listener = object : Player.Listener {
+            override fun onEvents(player: Player, events: Player.Events) { playbackEvents.update { it + 1L } }
+        }
+        player.addListener(listener)
+        playbackEvents.update { it + 1L }
+        onDispose {
+            player.removeListener(listener)
+            playbackEvents.update { it + 1L }
+        }
+    }
+
+    LaunchedEffect(active, model, lifecycle, context) {
+        if (!active) return@LaunchedEffect
+        var notifiedSeriesId: String? = null
+        var sleepTimerPauseToken = model.state.value.sleepTimerPauseToken
+        var stoppingForTimer = false
+        // The player and ViewModel keep updating after ON_STOP, when the screen's state collection is suspended.
+        combine(model.state, playbackEvents, lifecycle.currentStateFlow) { _, _, _ -> Unit }.collect {
+            val current = model.state.value
+            val detail = current.detail
+            val episode = detail?.episodes?.getOrNull(current.episodePosition)
+            val player = latestPlayback.player
+            if (current.sleepTimerPauseToken != sleepTimerPauseToken) {
+                sleepTimerPauseToken = current.sleepTimerPauseToken
+                stoppingForTimer = true
+            }
+            if (stoppingForTimer || !current.backgroundPlayback || !current.playerOpen || detail == null ||
+                episode == null || current.playbackError != null) {
+                notifiedSeriesId = null
+                BackgroundPlaybackService.stop()
+                if (player?.playWhenReady != true) stoppingForTimer = false
+                return@collect
+            }
+
+            val foreground = lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+            val requestId = current.video?.requestId
+            val currentMedia = requestId != null && player?.currentMediaItem?.mediaId == requestId.toString()
+            val requestedPlaying = player?.playWhenReady == true ||
+                (foreground && latestHoldingForSwipe && latestPlayback.playWhenReady)
+            val playing = currentMedia && requestedPlaying && player != null && player.playerError == null &&
+                (player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_BUFFERING)
+            val pausedInBackground = !foreground && currentMedia && !requestedPlaying &&
+                notifiedSeriesId == detail.id && player?.playbackState == Player.STATE_READY
+            if (playing || pausedInBackground) {
+                notifiedSeriesId = detail.id
+                val sleepLabel = current.sleepTimer.badgeText?.let { " · 定时 $it" }.orEmpty()
+                BackgroundPlaybackService.sync(
+                    context = context,
+                    title = detail.title,
+                    subtitle = "第 ${episode.index} 集 / 共 ${detail.episodes.size} 集$sleepLabel",
+                    playing = playing,
+                    hasPrev = current.episodePosition > 0,
+                    hasNext = current.episodePosition < detail.episodes.lastIndex,
+                    canStart = foreground,
+                )
+            } else {
+                // Keep the existing notification through the media handoff and change it when the next source is attached.
+                val awaitingMedia = current.resumePlayWhenReady && (current.preparing || (requestId != null && !currentMedia))
+                if (notifiedSeriesId != detail.id || !awaitingMedia) {
+                    notifiedSeriesId = null
+                    BackgroundPlaybackService.stop()
+                }
             }
         }
     }
