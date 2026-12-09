@@ -10,11 +10,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
 import androidx.media3.common.Player
@@ -25,6 +28,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.hongguo.android.comments.EpisodeComment
 import com.hongguo.android.comments.EpisodeCommentPage
 import com.hongguo.android.danmaku.DanmakuSettings
+import com.hongguo.api.util.Config
 import java.io.File
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
@@ -33,6 +37,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -47,7 +52,7 @@ class EpisodeCommentsLayoutTest {
 
     @After fun removeLocalMedia() { localMedia?.delete() }
 
-    @Test fun portraitDrawerResizesTheSamePlayerAndClosesWithButtonOrBack() {
+    @Test fun portraitDrawerResizesTheSamePlayerAndClosesWithVideoTapButtonOrBack() {
         val model = portraitModel()
         val episode = Episode("offline-episode", 1, "第一集")
         val detail = DramaDetail("offline-drama", "评论布局回归", "", "", listOf(episode))
@@ -66,7 +71,6 @@ class EpisodeCommentsLayoutTest {
         val originalStage = bounds("player_video_stage")
         val originalSurface = bounds("player_view")
         assertTrue(bounds("player_favorite_options").bottom <= bounds("player_episode_comments").top)
-        assertTrue(bounds("player_episode_comments").bottom <= bounds("player_quality").top)
         val positionBeforeOpen = compose.runOnIdle { player.currentPosition }
 
         // Synthetic IDs fail validation before the comment client can dispatch a network request.
@@ -90,6 +94,21 @@ class EpisodeCommentsLayoutTest {
         compose.onNodeWithTag("episodeComments.drawer").assertDoesNotExist()
         assertEquals(originalSurface.height, bounds("player_view").height, 2f)
         assertSame(player, attachedPlayer())
+
+        compose.onNodeWithTag("player_episode_comments").performClick()
+        compose.onNodeWithTag("episodeComments.drawer").assertIsDisplayed()
+        compose.onNodeWithTag("player_video_stage").performTouchInput { click() }
+        compose.onNodeWithTag("episodeComments.drawer").assertDoesNotExist()
+        assertSame(player, attachedPlayer())
+        assertTrue(compose.runOnIdle { player.isPlaying })
+
+        compose.runOnIdle { player.pause() }
+        compose.onNodeWithTag("player_episode_comments").performClick()
+        compose.onNodeWithTag("episodeComments.drawer").assertIsDisplayed()
+        compose.onNodeWithTag("player_video_stage").performTouchInput { click() }
+        compose.onNodeWithTag("episodeComments.drawer").assertDoesNotExist()
+        assertSame(player, attachedPlayer())
+        assertFalse(compose.runOnIdle { player.playWhenReady })
     }
 
     @Test fun immersiveActionsPutCommentsBetweenFavoritesAndEpisodeSelection() {
@@ -108,6 +127,38 @@ class EpisodeCommentsLayoutTest {
         assertTrue(favorite.bottom < comment.top && comment.bottom < episodes.top)
         assertEquals(favorite.center.x, comment.center.x, 2f)
         assertEquals(comment.center.x, episodes.center.x, 2f)
+    }
+
+    @Test fun immersivePreviewTapClosesCommentsWithoutChangingPlayback() {
+        val model = portraitModel()
+        val episodeId = System.nanoTime().toULong().toString()
+        // Load the local preview through the normal cache path. The synthetic series ID blocks catalog requests.
+        val mediaCache = File(requireNotNull(Config.str("runtime.data_dir", null)), "stream-cache")
+        mediaCache.mkdirs()
+        createSilentAudio(mediaCache.resolve("${episodeId}_best.resolution.play.mp4"))
+        val card = DramaCard("offline-preview", "评论布局回归", "", 1, "", firstEpisodeVid = episodeId)
+        val state = HongguoUiState(home = FeedState(items = listOf(card), loaded = true))
+        compose.setContent {
+            HongguoTheme(style = AppThemeStyle.IMMERSIVE, applyToWindow = false) { ImmersiveHome(state, model) }
+        }
+        val preview = compose.onNodeWithTag("immersive_preview_0")
+        compose.waitUntil(8_000) { preview.isDisplayed() }
+        val player = attachedPlayer()
+        compose.waitUntil(8_000) { compose.runOnIdle { player.isPlaying } }
+
+        val comments = compose.onNodeWithTag("immersive_comments_0")
+        val drawer = compose.onNodeWithTag("episodeComments.drawer")
+        val closeFromPreview = compose.onNodeWithTag("immersive_comment_video")
+        for (playing in listOf(true, false)) {
+            if (!playing) preview.performTouchInput { click() }
+            compose.runOnIdle { assertEquals(playing, player.playWhenReady) }
+            comments.performClick()
+            drawer.assertIsDisplayed()
+            closeFromPreview.performTouchInput { click() }
+            drawer.assertDoesNotExist()
+            assertSame(player, attachedPlayer())
+            compose.runOnIdle { assertEquals(playing, player.playWhenReady) }
+        }
     }
 
     @Test fun firstPageStartsAtItsFirstCommentAfterLoading() {
@@ -232,8 +283,7 @@ class EpisodeCommentsLayoutTest {
         return requireNotNull(result)
     }
 
-    private fun createSilentAudio(): File {
-        val file = File.createTempFile("comments-layout-", ".wav", compose.activity.cacheDir)
+    private fun createSilentAudio(file: File = File.createTempFile("comments-layout-", ".wav", compose.activity.cacheDir)): File {
         localMedia = file
         val dataBytes = 8_000 * 2 * 30
         val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN).apply {

@@ -16,6 +16,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.updateTransition
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -259,6 +260,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
     var showInfo by rememberSaveable(detail.id) { mutableStateOf(false) }
     var showDanmaku by rememberSaveable(detail.id) { mutableStateOf(false) }
     var showComments by rememberSaveable(detail.id) { mutableStateOf(false) }
+    val dismissComments = { showComments = false }
     var showMore by rememberSaveable(detail.id) { mutableStateOf(false) }
     var moreSubview by rememberSaveable(detail.id) { mutableStateOf(PlayerMoreSubview.MAIN) }
     var doubleSpeedHeld by remember(state.video?.requestId) { mutableStateOf(false) }
@@ -474,7 +476,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
         }
     }
     BackHandler(enabled = landscape && !touchLocked, onBack = onPlayerBack)
-    BackHandler(enabled = active && showComments && !inPip) { showComments = false }
+    BackHandler(enabled = active && showComments && !inPip, onBack = dismissComments)
     BackHandler(enabled = active && levelControl != null) { levelControl = null }
     LaunchedEffect(landscape) { cleanScreen = false }
     LaunchedEffect(landscape, touchLocked, sheetOpen, inPip) {
@@ -651,6 +653,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
 
     EpisodePlayerLayout(
         commentsVisible = showComments && active && !inPip,
+        onDismissComments = dismissComments,
         modifier = Modifier.clipToBounds().testTag("player_video_stage")
             .onGloballyPositioned {
                 playerOrigin = it.positionInRoot()
@@ -679,7 +682,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                 episodeNumber = episode.index,
                 accountKey = owner,
                 onLogin = onCommentsLogin,
-                onDismiss = { showComments = false },
+                onDismiss = dismissComments,
                 modifier = drawerModifier,
                 loadPage = { cursor -> model.loadEpisodeComments(detail.id, episode.id, cursor, expectedOwner = owner) },
                 sendComment = { text -> model.sendEpisodeComment(detail.id, episode.id, text, expectedOwner = owner) },
@@ -742,17 +745,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                     }
                     // A tap toggles controls and a double tap toggles playback. Swipe sideways to seek
                     // when enabled. Once a long press starts, moving keeps the temporary speed until release.
-                    if (showComments) {
-                        val playing = playback.playWhenReady && !playback.ended
-                        val label = if (playing) "暂停播放" else "继续播放"
-                        Box(Modifier.fillMaxSize().testTag("player_comment_video")
-                            .clickable(onClickLabel = label, role = Role.Button, onClick = togglePlayback)
-                            .semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
-                            if (!playing && state.firstFrameRendered) {
-                                RoundedPlayIcon(size = 48.dp)
-                            }
-                        }
-                    } else if (!touchLocked) PlayerInteractionLayer(modifier = Modifier.fillMaxSize().testTag("player_toggle"),
+                    if (!showComments && !touchLocked) PlayerInteractionLayer(modifier = Modifier.fillMaxSize().testTag("player_toggle"),
                         enabled = !sheetOpen && !inPip, onTap = { cleanScreen = !cleanScreen },
                         onDoubleTap = { togglePlayback() },
                         onHoldSpeedChange = { holding ->
@@ -1371,6 +1364,7 @@ private fun PortraitPlayerTopBar(
 @Composable
 private fun EpisodePlayerLayout(
     commentsVisible: Boolean,
+    onDismissComments: () -> Unit,
     modifier: Modifier,
     drawer: @Composable (Modifier) -> Unit,
     playback: @Composable BoxScope.() -> Unit,
@@ -1378,11 +1372,19 @@ private fun EpisodePlayerLayout(
     BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black).imePadding()
         .semantics { testTagsAsResourceId = true }) {
         val drawerHeight = episodeCommentsDrawerHeight(maxHeight)
+        val commentsTransition = updateTransition(commentsVisible, label = "episode_comments")
         Column(Modifier.fillMaxSize()) {
             // Resize the same video surface while the drawer opens and closes.
-            Box(Modifier.weight(1f).fillMaxWidth().then(modifier), content = playback)
-            AnimatedVisibility(
-                visible = commentsVisible,
+            Box(Modifier.weight(1f).fillMaxWidth().then(modifier)) {
+                playback()
+                if (commentsVisible || commentsTransition.currentState || commentsTransition.isRunning) {
+                    Box(Modifier.matchParentSize().testTag("player_comment_video")
+                        .clickable(interactionSource = null, indication = null, role = Role.Button, onClick = onDismissComments)
+                        .semantics { contentDescription = "关闭评论" })
+                }
+            }
+            commentsTransition.AnimatedVisibility(
+                visible = { it },
                 enter = expandVertically(expandFrom = Alignment.Top, animationSpec = tween(260)),
                 exit = shrinkVertically(shrinkTowards = Alignment.Top, animationSpec = tween(220)),
             ) {

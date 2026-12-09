@@ -159,7 +159,8 @@ internal fun ImmersiveHome(
             onDispose { reportCommentsVisibility(false) }
         }
     }
-    BackHandler(enabled = commentsVisible) { commentsRequested = false }
+    val dismissComments = { commentsRequested = false }
+    BackHandler(enabled = commentsVisible, onBack = dismissComments)
 
     BoxWithConstraints(
         Modifier.fillMaxSize().background(Color.Black)
@@ -233,6 +234,7 @@ internal fun ImmersiveHome(
                         ImmersiveFeedPage(card, page, state.chaseFavorites.any { it.entry.card.id == card.id }, watchedEpisode, model,
                             preview.takeIf { it.cardId == card.id }, railClearance, drawerOpen,
                             if (drawerOpen) Modifier.fillMaxWidth().height(previewHeight) else Modifier.fillMaxSize(),
+                            onDismissComments = dismissComments,
                             onOpenComments = {
                                 if (previewEnabled && pager.settledPage == page && !pager.isScrollInProgress) {
                                     preview.hold(false)
@@ -269,7 +271,7 @@ internal fun ImmersiveHome(
                         model = model,
                         accountModel = accountModel,
                         onLogin = onCommentsLogin,
-                        onDismiss = { commentsRequested = false },
+                        onDismiss = dismissComments,
                         modifier = Modifier.align(Alignment.BottomCenter).offset(y = drawerHeight - revealHeight)
                             .fillMaxWidth().height(drawerHeight),
                     )
@@ -394,7 +396,8 @@ private fun ImmersiveEpisodeComments(
 @Composable
 private fun ImmersiveFeedPage(card: DramaCard, page: Int, favorite: Boolean, watchedEpisode: Int?,
                               model: HongguoViewModel, preview: FeedPreviewUi?, railClearance: Dp,
-                              commentsVisible: Boolean, modifier: Modifier, onOpenComments: () -> Unit) {
+                              commentsVisible: Boolean, modifier: Modifier,
+                              onDismissComments: () -> Unit, onOpenComments: () -> Unit) {
     val playing = preview?.player
     val wide = isWideLayout()
     val chromeAlpha by animateFloatAsState(if (preview?.holding == true) 0.14f else 1f, tween(200), label = "immersive_chrome_alpha")
@@ -406,6 +409,12 @@ private fun ImmersiveFeedPage(card: DramaCard, page: Int, favorite: Boolean, wat
         if (preview?.rendered != true) PosterImage(card.cover, Modifier.fillMaxSize())
         if (playing != null) VideoSurface(VideoPlaybackUi(player = playing, isPlaying = !preview.paused),
             Modifier.fillMaxSize().alpha(if (preview.rendered) 1f else 0f))
+        if (commentsVisible) {
+            Box(Modifier.fillMaxSize().testTag("immersive_comment_video")
+                .clickable(interactionSource = null, indication = null, role = Role.Button, onClick = onDismissComments)
+                .semantics { contentDescription = "关闭评论" })
+            return@BoxWithConstraints
+        }
         // Tap pauses / resumes and holding either side plays at 2×, as in the full player; the buttons drawn above
         // keep their own clicks and a vertical drag still belongs to the pager.
         if (playing != null) PlayerInteractionLayer(Modifier.fillMaxSize().testTag("immersive_preview_$page"),
@@ -432,7 +441,6 @@ private fun ImmersiveFeedPage(card: DramaCard, page: Int, favorite: Boolean, wat
                 Icon(AppIcons.Play, "已暂停", Modifier.size(36.dp), tint = Color.White.copy(alpha = .94f))
             }
         }
-        if (commentsVisible) return@BoxWithConstraints
         Box(Modifier.fillMaxWidth().height(topScrim).background(Brush.verticalGradient(
             listOf(Color.Black.copy(alpha = .52f), Color.Transparent))))
         Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(bottomScrim).background(Brush.verticalGradient(
