@@ -1,5 +1,6 @@
 name: BUG
 description: 反馈遇到的问题和错误
+title: "[BUG] "
 body:
   - type: textarea
     id: problem

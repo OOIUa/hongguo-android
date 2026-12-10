@@ -1,5 +1,6 @@
 name: "建议\u200B\u200B" # 用零宽空格满足 GitHub 的长度校验。
 description: 建议如何改进目前已有功能或界面
+title: "[建议] "
 body:
   - type: input
     id: feature-or-page

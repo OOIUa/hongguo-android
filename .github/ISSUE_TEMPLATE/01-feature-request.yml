@@ -1,5 +1,6 @@
 name: 新功能
 description: 希望新增的功能
+title: "[新功能] "
 body:
   - type: textarea
     id: requested-feature

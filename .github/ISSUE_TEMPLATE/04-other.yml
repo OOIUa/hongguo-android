@@ -1,5 +1,6 @@
 name: "其他\u200B\u200B" # 用零宽空格满足 GitHub 的长度校验。
 description: 其他类型反馈提交
+title: "[其他] "
 body:
   - type: textarea
     id: feedback
