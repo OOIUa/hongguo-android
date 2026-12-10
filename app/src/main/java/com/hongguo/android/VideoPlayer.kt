@@ -1,8 +1,6 @@
 package com.hongguo.android
 
 import android.content.Context
-import android.media.audiofx.DynamicsProcessing
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
@@ -43,7 +41,12 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
-/** Keep the selected track when the device's first advertised decoder fails to initialize. */
+/**
+ * Keep the selected track when the device's first advertised decoder fails to initialize.
+ * Both feed preview and full-screen playback share this audio pipeline without session-level
+ * DynamicsProcessing (which declares EFFECT_FLAG_VOLUME_CTRL and overrides mixer volume scaling
+ * inconsistently on Android 15+/ColorOS AIDL audio HALs).
+ */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal fun createVideoPlayer(context: Context, loadControl: DefaultLoadControl): ExoPlayer {
     val app = context.applicationContext
@@ -59,55 +62,6 @@ internal fun createVideoPlayer(context: Context, loadControl: DefaultLoadControl
         .setAudioAttributes(audioAttributes, true)
         .setHandleAudioBecomingNoisy(true)
         .build()
-}
-
-/**
- * Soft peak limiter attached to the player's audio session on API 28+.
- * Prevents digital peak clipping ("微破损") on phone speakers without applying aggressive
- * compression that would pump dialogue volume up and down.
- */
-@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-private class PlaybackAudioStabilizer {
-    private var effect: DynamicsProcessing? = null
-    private var boundSessionId: Int = C.AUDIO_SESSION_ID_UNSET
-
-    fun attach(audioSessionId: Int) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
-        if (audioSessionId == C.AUDIO_SESSION_ID_UNSET || audioSessionId == 0) return
-        if (audioSessionId == boundSessionId && effect != null) return
-        release()
-        boundSessionId = audioSessionId
-        effect = runCatching {
-            val config = DynamicsProcessing.Config.Builder(
-                DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
-                /* channelCount = */ 2,
-                /* preEqInUse = */ false, 0,
-                /* mbcInUse = */ false, 0,
-                /* postEqInUse = */ false, 0,
-                /* limiterInUse = */ true,
-            ).build()
-            DynamicsProcessing(0, audioSessionId, config).apply {
-                val limiter = DynamicsProcessing.Limiter(
-                    /* inUse = */ true,
-                    /* enabled = */ true,
-                    /* linkGroup = */ 0,
-                    /* attackTime = */ 3f,
-                    /* releaseTime = */ 60f,
-                    /* ratio = */ 10f,
-                    /* threshold = */ -1.5f,
-                    /* postGain = */ 0f,
-                )
-                setLimiterAllChannelsTo(limiter)
-                enabled = true
-            }
-        }.getOrNull()
-    }
-
-    fun release() {
-        runCatching { effect?.release() }
-        effect = null
-        boundSessionId = C.AUDIO_SESSION_ID_UNSET
-    }
 }
 
 internal data class VideoPlaybackUi(
@@ -296,7 +250,6 @@ internal fun rememberVideoPlayback(
 
     DisposableEffect(lifecycle, enabled) {
         var frameListener: VideoFrameMetadataListener? = null
-        val audioStabilizer = PlaybackAudioStabilizer()
 
         fun releasePlayer() {
             val active = player
@@ -335,8 +288,6 @@ internal fun rememberVideoPlayback(
                     ui = ui.copy(player = null, isPlaying = false, isBuffering = false, positionMs = lastPosition)
                 }
             } finally {
-                // Keep the limiter attached while ExoPlayer stops the audio track.
-                audioStabilizer.release()
                 releaseMediaSlot(oldCurrent)
                 releaseMediaSlot(oldQueued)
             }
@@ -466,10 +417,6 @@ internal fun rememberVideoPlayback(
                         if (isCurrent(active)) updateSnapshot(active)
                     }
 
-                    override fun onAudioSessionIdChanged(audioSessionId: Int) {
-                        if (isCurrent(active)) audioStabilizer.attach(audioSessionId)
-                    }
-
                     override fun onRenderedFirstFrame() {
                         if (!isCurrent(active)) return
                         val slot = slots.current ?: return
@@ -477,18 +424,13 @@ internal fun rememberVideoPlayback(
                         model.onFirstFrame(slot.video.episodeId, slot.video.requestId)
                     }
                 })
-                audioStabilizer.attach(active.audioSessionId)
                 active.setPlaybackSpeed(latestSpeed.value)
                 player = active
                 updateSnapshot(active)
             } catch (_: Exception) {
                 player = null
                 frameListener = null
-                try {
-                    created?.release()
-                } finally {
-                    audioStabilizer.release()
-                }
+                created?.release()
                 ui = ui.copy(player = null, isPlaying = false, isBuffering = false)
                 video?.let { model.onPlaybackError(it.episodeId, it.requestId, false) }
             }
