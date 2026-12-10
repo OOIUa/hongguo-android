@@ -188,7 +188,8 @@ internal fun ImmersiveHome(
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = Color.White)
-                    Text("正在查找新推荐…", Modifier.padding(start = 12.dp), color = Color.White.copy(alpha = .8f), fontSize = 14.sp)
+                    val loadingLabel = if (state.homeFeed == HomeFeed.LIVE_ACTION) "正在加载真人剧…" else "正在查找新推荐…"
+                    Text(loadingLabel, Modifier.padding(start = 12.dp), color = Color.White.copy(alpha = .8f), fontSize = 14.sp)
                 }
             }
             items.isEmpty() -> Column(Modifier.align(Alignment.Center).padding(24.dp),
@@ -290,31 +291,40 @@ internal fun ImmersiveHome(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(onClick = model::refreshHome, modifier = Modifier.testTag("immersive_refresh")) {
-                Icon(AppIcons.Refresh, "刷新推荐", tint = Color.White.copy(alpha = 0.92f))
+                val refreshLabel = if (state.homeFeed == HomeFeed.LIVE_ACTION) "刷新真人剧" else "刷新推荐"
+                Icon(AppIcons.Refresh, refreshLabel, tint = Color.White.copy(alpha = 0.92f))
             }
 
             Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
                 val tabs = rememberTabIndicator()
                 Row(
-                    modifier = Modifier.slidingIndicator(
-                        state = tabs,
-                        selected = state.homeFeed,
-                        color = CoralGlow,
-                        width = 18.dp,
-                        height = 2.8.dp,
-                        bottom = 3.dp,
-                    ),
-                    horizontalArrangement = Arrangement.spacedBy(24.dp),
+                    modifier = Modifier.horizontalScroll(rememberScrollState(Int.MAX_VALUE))
+                        .slidingIndicator(
+                            state = tabs,
+                            selected = state.homeFeed,
+                            color = CoralGlow,
+                            width = 18.dp,
+                            height = 2.8.dp,
+                            bottom = 3.dp,
+                        ),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    listOf(HomeFeed.LATEST to "最新", HomeFeed.COMIC to "漫剧", HomeFeed.GUESS to "推荐").forEach { (feed, label) ->
+                    HomeFeedOrder.forEach { feed ->
+                        val label = when (feed) {
+                            HomeFeed.LATEST -> "最新"
+                            HomeFeed.LIVE_ACTION -> "真人剧"
+                            HomeFeed.COMIC -> "漫剧"
+                            else -> "推荐"
+                        }
                         val selected = state.homeFeed == feed
                         val color by animatedTabColor(selected, Color.White, Color.White.copy(alpha = 0.60f))
                         Box(
                             modifier = Modifier
                                 .tabAnchor(tabs, feed)
+                                .revealSelectedHomeFeed(selected)
                                 .quietSelectable(selected) { model.selectHomeFeed(feed) }
-                                .height(40.dp)
+                                .heightIn(min = 40.dp)
                                 .padding(horizontal = 2.dp)
                                 .testTag("immersive_feed_${feed.name.lowercase()}"),
                             contentAlignment = Alignment.Center,

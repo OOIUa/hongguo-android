@@ -8,6 +8,8 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -134,8 +136,17 @@ internal fun animatedTabSize(selected: Boolean, on: TextUnit, off: TextUnit): Te
     return size.sp
 }
 
-/** Canonical left-to-right channel order across all three Home layouts: 最新/新剧 · 漫剧 · 推荐. */
-internal val HomeFeedOrder = listOf(HomeFeed.LATEST, HomeFeed.COMIC, HomeFeed.GUESS)
+/** Left-to-right order shared by the home tabs and horizontal swipes. */
+internal val HomeFeedOrder = listOf(HomeFeed.LATEST, HomeFeed.LIVE_ACTION, HomeFeed.COMIC, HomeFeed.GUESS)
+
+@Composable
+internal fun Modifier.revealSelectedHomeFeed(selected: Boolean): Modifier {
+    val requester = remember { BringIntoViewRequester() }
+    LaunchedEffect(selected) {
+        if (selected) requester.bringIntoView()
+    }
+    return bringIntoViewRequester(requester)
+}
 
 /** Returns the adjacent home channel for a horizontal swipe (`deltaX > 0` drags right -> previous tab). */
 internal fun adjacentHomeFeed(current: HomeFeed, deltaX: Float): HomeFeed? {

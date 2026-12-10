@@ -100,7 +100,8 @@ internal fun CardsHome(state: HongguoUiState, model: HongguoViewModel) {
             if (state.home.loaded && !state.home.loading && items.isEmpty() && state.home.error == null)
                 item(span = StaggeredGridItemSpan.FullLine) { EmptyPrompt("这一页暂时没有剧集", "可以刷新，或切换上方频道。") }
             if (rest.isNotEmpty()) item(span = StaggeredGridItemSpan.FullLine) {
-                Text("猜你想看", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Black, modifier = Modifier.padding(start = 4.dp, top = 4.dp))
+                val heading = if (state.homeFeed == HomeFeed.LIVE_ACTION) "更多剧集" else "猜你想看"
+                Text(heading, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Black, modifier = Modifier.padding(start = 4.dp, top = 4.dp))
             }
             staggeredItemsIndexed(rest, key = { _, card -> card.id }) { index, card ->
                 WaterfallCard(card, "cards_result_${index + 5}",
@@ -165,14 +166,21 @@ private fun CardsHomeChannels(state: HongguoUiState, model: HongguoViewModel) {
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState(Int.MAX_VALUE)).padding(horizontal = 4.dp)
         .slidingIndicator(tabs, state.homeFeed, Orange, width = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.Bottom) {
-        listOf(HomeFeed.LATEST to "新剧", HomeFeed.COMIC to "漫剧", HomeFeed.GUESS to "推荐").forEach { (feed, label) ->
+        HomeFeedOrder.forEach { feed ->
+            val label = when (feed) {
+                HomeFeed.LATEST -> "新剧"
+                HomeFeed.LIVE_ACTION -> "真人剧"
+                HomeFeed.COMIC -> "漫剧"
+                else -> "推荐"
+            }
             val selected = state.homeFeed == feed
             val color by animatedTabColor(selected, Ink, Muted)
-            Column(Modifier.tabAnchor(tabs, feed).quietSelectable(selected) { model.selectHomeFeed(feed) }
+            Column(Modifier.tabAnchor(tabs, feed).revealSelectedHomeFeed(selected)
+                .quietSelectable(selected) { model.selectHomeFeed(feed) }
                 .heightIn(min = 48.dp).testTag("cards_feed_${feed.name.lowercase()}"),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.Bottom)) {
                 Text(label, color = color, fontSize = animatedTabSize(selected, 19.sp, 15.sp),
-                    fontWeight = if (selected) FontWeight.Black else FontWeight.Medium)
+                    fontWeight = if (selected) FontWeight.Black else FontWeight.Medium, maxLines = 1)
                 Spacer(Modifier.height(3.dp))
             }
         }
@@ -198,7 +206,12 @@ private fun CardsHomeContinue(entry: LibraryEntry, model: HongguoViewModel) {
 private fun CardsHomeRanking(state: HongguoUiState, ranked: List<DramaCard>, model: HongguoViewModel) {
     Surface(color = CardSurface, shape = RoundedCornerShape(14.dp), modifier = Modifier.testTag("cards_ranking")) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
-            Text(when (state.homeFeed) { HomeFeed.LATEST -> "新剧榜"; HomeFeed.COMIC -> "漫剧榜"; else -> "为你推荐" },
+            Text(when (state.homeFeed) {
+                HomeFeed.LATEST -> "新剧榜"
+                HomeFeed.LIVE_ACTION -> "真人剧"
+                HomeFeed.COMIC -> "漫剧榜"
+                else -> "为你推荐"
+            },
                 color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Black, modifier = Modifier.padding(bottom = 2.dp))
             ranked.forEachIndexed { index, card ->
                 Row(Modifier.fillMaxWidth().clickable { model.openDrama(card) }.heightIn(min = 52.dp)

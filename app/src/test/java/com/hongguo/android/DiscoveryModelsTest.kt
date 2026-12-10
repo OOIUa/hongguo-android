@@ -6,6 +6,13 @@ import org.junit.Test
 import java.io.IOException
 
 class DiscoveryModelsTest {
+    @Test fun liveActionIsReachableBySwipingFromLatestAndComics() {
+        assertEquals(HomeFeed.LIVE_ACTION, adjacentHomeFeed(HomeFeed.LATEST, -1f))
+        assertEquals(HomeFeed.LIVE_ACTION, adjacentHomeFeed(HomeFeed.COMIC, 1f))
+        assertEquals(HomeFeed.COMIC, adjacentHomeFeed(HomeFeed.LIVE_ACTION, -1f))
+        assertEquals(HomeFeed.LATEST, adjacentHomeFeed(HomeFeed.LIVE_ACTION, 1f))
+    }
+
     @Test fun selectorTypesUseRealIdsAndFemaleZeroIsNotTheAllOption() {
         val rows = listOf(
             mapOf("type" to "category_dim_theme", "row_name" to "题材", "items" to listOf(

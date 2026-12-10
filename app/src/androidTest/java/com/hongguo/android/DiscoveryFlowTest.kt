@@ -2,13 +2,17 @@ package com.hongguo.android
 
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -71,32 +75,62 @@ class DiscoveryFlowTest {
         assertEquals("short_play", model.state.value.browseApplied.genre)
         assertNull(model.state.value.category.error)
     }
+
+    @Test fun liveActionHomeChannelLoadsAndPaginatesFromTheTopBar() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("live") == "true")
+        val model = compose.runOnIdle { ViewModelProvider(compose.activity)[HongguoViewModel::class.java] }
+        val previousTheme = model.state.value.themeStyle
+        try {
+            compose.runOnIdle { model.setThemeStyle(AppThemeStyle.WARM) }
+            compose.onNodeWithTag("home_feed_live_action").performClick().assertIsSelected()
+            compose.waitUntil(45_000) { model.state.value.home.loaded && !model.state.value.home.loading }
+            val first = model.state.value.home
+            assertEquals(HomeFeed.LIVE_ACTION, model.state.value.homeFeed)
+            assertNull(first.error)
+            assertTrue("Live action catalog must load titles and offer another page", first.items.isNotEmpty() && first.hasMore)
+            compose.runOnIdle { model.loadMoreHome() }
+            compose.waitUntil(45_000) { !model.state.value.home.loadingMore }
+            val extended = model.state.value.home
+            assertNull(extended.error)
+            assertTrue(extended.nextOffset > first.nextOffset)
+            assertTrue(extended.items.size > first.items.size)
+            assertEquals(extended.items.map { it.id }.distinct().size, extended.items.size)
+        } finally {
+            compose.runOnIdle { model.setThemeStyle(previousTheme) }
+        }
+    }
 }
 
 @RunWith(AndroidJUnit4::class)
 class HomeChannelsTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
-    @Test fun everyPhoneThemeOffersLatestComicsAndRecommendations() {
+    @Test fun everyPhoneThemeShowsTheLiveActionChannelAndItsSelectedState() {
         val theme = mutableStateOf(AppThemeStyle.WARM)
-        val state = HongguoUiState()
+        val state = mutableStateOf(HongguoUiState(home = FeedState(loaded = true)))
         lateinit var model: HongguoViewModel
         compose.runOnIdle { model = ViewModelProvider(compose.activity)[HongguoViewModel::class.java] }
         compose.setContent {
             HongguoTheme(style = theme.value, applyToWindow = false) {
                 when (theme.value) {
-                    AppThemeStyle.WARM -> HomeScreen(state, model)
-                    AppThemeStyle.IMMERSIVE -> ImmersiveHome(state, model)
-                    AppThemeStyle.CARDS -> CardsHome(state, model)
+                    AppThemeStyle.WARM -> HomeScreen(state.value, model)
+                    AppThemeStyle.IMMERSIVE -> ImmersiveHome(state.value, model)
+                    AppThemeStyle.CARDS -> CardsHome(state.value, model)
                 }
             }
         }
         for ((style, prefix) in listOf(AppThemeStyle.WARM to "home", AppThemeStyle.IMMERSIVE to "immersive", AppThemeStyle.CARDS to "cards")) {
-            compose.runOnIdle { theme.value = style }
+            compose.runOnIdle {
+                theme.value = style
+                state.value = state.value.copy(homeFeed = HomeFeed.GUESS)
+            }
             compose.onNodeWithTag("${prefix}_feed_latest").assertExists()
             compose.onNodeWithTag("${prefix}_feed_comic").assertExists()
             compose.onNodeWithTag("${prefix}_feed_guess").assertIsSelected()
             compose.onNodeWithTag("${prefix}_feed_recommend").assertDoesNotExist()
+            compose.onNodeWithTag("${prefix}_feed_live_action").assertIsDisplayed().assertTextEquals("真人剧")
+            compose.runOnIdle { state.value = state.value.copy(homeFeed = HomeFeed.LIVE_ACTION) }
+            compose.onNodeWithTag("${prefix}_feed_live_action").assertIsSelected()
         }
     }
 }

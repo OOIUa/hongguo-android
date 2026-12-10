@@ -105,11 +105,17 @@ private fun HomeFeedTabs(state: HongguoUiState, model: HongguoViewModel) {
         Row(Modifier.weight(1f).horizontalScroll(rememberScrollState(Int.MAX_VALUE))
             .slidingIndicator(tabs, state.homeFeed, Orange, width = 32.dp, height = 2.dp),
             horizontalArrangement = Arrangement.spacedBy(22.dp)) {
-            listOf(HomeFeed.LATEST to "最新短剧", HomeFeed.COMIC to "漫剧榜单", HomeFeed.GUESS to "推荐")
-                .forEach { (feed, label) ->
-                    CatalogTextTab(label, state.homeFeed == feed, "home_feed_${feed.name.lowercase(Locale.ROOT)}",
-                        Modifier.tabAnchor(tabs, feed)) { model.selectHomeFeed(feed) }
+            HomeFeedOrder.forEach { feed ->
+                val label = when (feed) {
+                    HomeFeed.LATEST -> "最新短剧"
+                    HomeFeed.LIVE_ACTION -> "真人剧"
+                    HomeFeed.COMIC -> "漫剧榜单"
+                    else -> "推荐"
                 }
+                val selected = state.homeFeed == feed
+                CatalogTextTab(label, selected, "home_feed_${feed.name.lowercase(Locale.ROOT)}",
+                    Modifier.tabAnchor(tabs, feed).revealSelectedHomeFeed(selected)) { model.selectHomeFeed(feed) }
+            }
         }
         IconButton(onClick = model::refreshHome, enabled = !state.home.loading,
             modifier = Modifier.size(36.dp).testTag("home_refresh")) {

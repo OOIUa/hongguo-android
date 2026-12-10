@@ -101,8 +101,13 @@ class DramaRepository {
             val start = offset.coerceAtLeast(0)
             val seen = DiscoveryMapper.seenTail(seenIds)
             when (feed) {
-                HomeFeed.RECOMMEND -> {
-                    val page = Client.browsePage("short_play", mapOf("sort" to "hot_score", "limit" to "18"), seen, start)
+                HomeFeed.RECOMMEND, HomeFeed.LIVE_ACTION -> {
+                    val page = Client.browsePage(
+                        "short_play",
+                        mapOf("sort" to "hot_score", "limit" to DiscoveryMapper.PAGE_SIZE.toString()),
+                        seen,
+                        start,
+                    )
                     DiscoveryMapper.page(page.items, page.hasMore, page.nextSkip, start, seen)
                 }
                 HomeFeed.GUESS -> throw IllegalStateException("猜你喜欢由账号推荐流分页加载")
