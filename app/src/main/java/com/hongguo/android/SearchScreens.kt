@@ -39,6 +39,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -80,6 +81,10 @@ internal fun SearchScreen(state: HongguoUiState, model: HongguoViewModel, trendi
     val play: (DramaCard) -> Unit = { keyboard?.hide(); focus.clearFocus(); model.playDrama(it) }
     val pickKeyword: (String) -> Unit = { keyboard?.hide(); focus.clearFocus(); model.pickSuggestion(it) }
     val list = rememberLazyListState()
+    // 联想词插入列表顶部会让 LazyColumn 保持原锚点、内容看起来下移；出现时回到顶部。
+    LaunchedEffect(state.suggestions.isNotEmpty(), state.searching) {
+        if (state.suggestions.isNotEmpty() && !state.searching) list.scrollToItem(0)
+    }
     LoadAheadEffect(
         FeedState(
             items = state.results,
