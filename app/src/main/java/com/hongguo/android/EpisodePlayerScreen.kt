@@ -23,6 +23,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.MutatePriority
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -842,11 +843,11 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                         // The small window shows only the picture, or a small spinner while the next one loads.
                         inPip -> if (isVideoPage && loadingAllowed && (state.preparing || playback.player == null || (playback.isBuffering && playback.playWhenReady)))
                             CircularProgressIndicator(Modifier.size(24.dp), color = Color.White, strokeWidth = 2.dp)
-                        // Neighbouring episodes carry their number, so a manual swipe visibly brings the next one in.
-                        !isVideoPage -> EpisodePlaceholder(detail.episodes[page].index, detail.title)
-                        // While manually sliding to an episode that has no picture yet, show its number rather than an empty frame.
+                        // Neighbouring pages show a quiet spinner while a manual swipe brings the next one in.
+                        !isVideoPage -> EpisodePlaceholder(detail.episodes[page].index)
+                        // While manually sliding to an episode that has no picture yet, show loading rather than an empty frame.
                         pager.isScrollInProgress && !state.lastTransitionAutomatic -> if (activeVideo == null || playback.player == null)
-                            EpisodePlaceholder(detail.episodes[page].index, detail.title)
+                            EpisodePlaceholder(detail.episodes[page].index)
                         // Only the picture while it can show; loading with no picture and errors still appear.
                         chromeHidden && !state.preparing && activeVideo != null && playback.player != null && state.playbackError == null -> Unit
                         state.playbackError != null -> Column(Modifier.padding(horizontal = 34.dp), horizontalAlignment = Alignment.CenterHorizontally,
@@ -858,12 +859,13 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                         state.preparing || (activeVideo != null && playback.player == null) || (playback.isBuffering && playback.playWhenReady) -> if (loadingAllowed) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(13.dp)) {
                                 CircularProgressIndicator(Modifier.size(32.dp), color = Color.White, strokeWidth = 2.dp)
+                                // 切集只显示加载图标；离线读取和播中缓冲才保留文字说明。
                                 val loadingText = when {
                                     state.preparing && state.offlinePlayback -> "正在读取下载文件"
-                                    state.preparing -> preparationLabel(state.preparationStage)
+                                    state.preparing -> null
                                     else -> "正在缓冲"
                                 }
-                                Text(loadingText, color = Color.White.copy(alpha = .85f), fontSize = 12.sp,
+                                if (loadingText != null) Text(loadingText, color = Color.White.copy(alpha = .85f), fontSize = 12.sp,
                                     modifier = Modifier.testTag("media_status"))
                                 if (state.preparing && !touchLocked) TextButton(onClick = model::closePlayer) { Text(if (state.playerReturnsToDetail) "返回详情" else "返回", color = Color.White.copy(alpha = .75f)) }
                             }
@@ -927,6 +929,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
         if (!touchLocked) AnimatedVisibility(!chromeHidden, Modifier.align(Alignment.TopCenter), enter = fadeIn(tween(180)), exit = fadeOut(tween(180))) {
             if (landscape) {
                 PlayerTopBar(episodeIndex = visibleEpisode.index, episodeCount = detail.episodes.size,
+                    switching = state.preparing || pager.isScrollInProgress,
                     statusBarInsets = WindowInsets(0, 0, 0, 0),
                     onBack = onPlayerBack,
                     onShowEpisodes = { showEpisodes = true },
@@ -940,6 +943,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
             } else {
                 PortraitPlayerTopBar(
                     episodeIndex = visibleEpisode.index,
+                    switching = state.preparing || pager.isScrollInProgress,
                     sleepBadge = state.sleepTimer.badgeText,
                     backgroundPlayback = state.backgroundPlayback,
                     onBack = onPlayerBack,
@@ -1502,6 +1506,7 @@ private fun SyncEpisodeBackgroundPlayback(
 @Composable
 private fun PortraitPlayerTopBar(
     episodeIndex: Int,
+    switching: Boolean = false,
     sleepBadge: String?,
     backgroundPlayback: Boolean,
     onBack: () -> Unit,
@@ -1527,7 +1532,8 @@ private fun PortraitPlayerTopBar(
         ) {
             Icon(AppIcons.ChevronLeft, null, tint = Color.White, modifier = Modifier.size(32.dp))
         }
-        Text(
+        // 切集中不显示目标集数：加载图标已经表达了过渡状态，数字反而抢眼。
+        if (!switching) Text(
             "第 $episodeIndex 集",
             color = Color.White,
             fontSize = 16.sp,
@@ -1663,6 +1669,27 @@ private fun EpisodeChooser(detail: DramaDetail, selected: Int, modifier: Modifie
         val cachedNote = if (downloadedEpisodeIds.isNotEmpty()) " · 已缓存 ${downloadedEpisodeIds.size} 集" else ""
         Text("共 ${detail.episodes.size} 集 · 当前第 ${detail.episodes[selected].index} 集$cachedNote", color = Color.White.copy(alpha = .65f), fontSize = 12.sp)
         val grid = rememberLazyGridState(initialFirstVisibleItemIndex = (selected / 5) * 5)
+        // 长剧选集分段：沿用详情页选集区的集数区间过滤（每 30 集一段），短剧不显示。
+        val ranges = remember(detail.episodes) { detail.episodes.indices.chunked(30) }
+        var range by remember(detail.id) { mutableStateOf(-1) }
+        val currentRange = if (range in ranges.indices) range
+            else ranges.indexOfFirst { selected in it }.coerceAtLeast(0)
+        LaunchedEffect(range) { if (range >= 0) grid.scrollToItem(ranges[range].first()) }
+        if (ranges.size > 1) {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                ranges.forEachIndexed { i, indices ->
+                    val active = i == currentRange
+                    Text("${detail.episodes[indices.first()].index}-${detail.episodes[indices.last()].index}",
+                        color = if (active) Orange else Color.White.copy(alpha = .6f),
+                        fontSize = 13.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                        modifier = Modifier.clip(RoundedCornerShape(9.dp))
+                            .clickable { range = i }
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                            .testTag("player_episode_range_$i"))
+                }
+            }
+        }
         LazyVerticalGrid(columns = GridCells.Fixed(5), state = grid,
             modifier = (if (maxGridHeight != null) Modifier.heightIn(max = maxGridHeight) else Modifier.weight(1f, fill = false))
                 .fillMaxWidth().testTag("player_episode_list"),
@@ -1717,6 +1744,8 @@ internal fun PlayerTopBar(
     showSystemStatus: Boolean = false,
     /** Opens the More settings side panel in landscape full screen. */
     onMore: (() -> Unit)? = null,
+    /** 切集中隐藏「第 X 集」标签：加载图标已经表达了过渡状态。 */
+    switching: Boolean = false,
 ) {
     val safeInsets = statusBarInsets.union(cutoutInsets).only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
     Column(modifier.fillMaxWidth().testTag("player_top_bar")
@@ -1741,7 +1770,8 @@ internal fun PlayerTopBar(
                     }
                     Spacer(Modifier.width(10.dp))
                 }
-                Text("第 $episodeIndex 集 / 共 $episodeCount 集", color = Color.White, fontSize = labelSize,
+                // 切集中不显示目标集数：加载图标已经表达了过渡状态，数字反而抢眼。
+                if (!switching) Text("第 $episodeIndex 集 / 共 $episodeCount 集", color = Color.White, fontSize = labelSize,
                     fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
             }
             if (showSystemStatus) {
@@ -1861,24 +1891,15 @@ private const val EpisodeSlideMillis = 320
 private const val EpisodeSwitchLoadingDelayMillis = 300L
 private const val FullScreenControlsMillis = 4_000L
 
+/** 换集占位：只显示一个安静的加载图标，不再显示「第 X 集」的集数与剧名（tag 保留集号便于测试定位）。 */
 @Composable
-private fun EpisodePlaceholder(index: Int, title: String) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp),
-        modifier = Modifier.padding(horizontal = 40.dp).testTag("episode_placeholder_$index")) {
-        Text("第 $index 集", color = Color.White.copy(alpha = .78f), fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-        Text(title, color = Color.White.copy(alpha = .45f), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
+private fun EpisodePlaceholder(index: Int) {
+    CircularProgressIndicator(
+        Modifier.size(28.dp).testTag("episode_placeholder_$index"),
+        color = Color.White.copy(alpha = .85f), strokeWidth = 2.5.dp)
 }
 
 private fun playerTime(positionMs: Long): String {
     val seconds = positionMs.coerceAtLeast(0) / 1000
     return String.format(Locale.ROOT, "%02d:%02d", seconds / 60, seconds % 60)
-}
-
-internal fun preparationLabel(stage: String): String = when {
-    stage.contains("download", true) || stage.contains("下载") -> "正在缓冲本集视频"
-    stage.contains("decrypt", true) || stage == "processing" || stage.contains("解密") -> "正在准备画面"
-    stage.contains("remux", true) || stage.contains("strip", true) || stage.contains("封装") -> "即将开始播放"
-    stage == "ready" || stage == "cached" -> "即将开始播放"
-    else -> "正在加载视频"
 }
