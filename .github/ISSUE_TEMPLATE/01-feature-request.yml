@@ -1,0 +1,22 @@
+name: 新功能
+description: 希望新增的功能
+body:
+  - type: textarea
+    id: requested-feature
+    attributes:
+      label: 想新增什么？
+      description: 描述你希望红果独立版提供的功能。
+    validations:
+      required: true
+  - type: textarea
+    id: use-case
+    attributes:
+      label: 会在什么场景下使用？
+      description: 说说你想完成什么，以及目前是怎么做的。
+    validations:
+      required: true
+  - type: textarea
+    id: references
+    attributes:
+      label: 参考或补充
+      description: 可附截图、示意图或类似功能的链接。

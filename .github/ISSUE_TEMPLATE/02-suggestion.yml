@@ -1,0 +1,22 @@
+name: "建议\u200B\u200B" # 用零宽空格满足 GitHub 的长度校验。
+description: 建议如何改进目前已有功能或界面
+body:
+  - type: input
+    id: feature-or-page
+    attributes:
+      label: 想改进哪个现有功能或页面？
+      description: 写明功能名称或进入路径。
+    validations:
+      required: true
+  - type: textarea
+    id: current-experience
+    attributes:
+      label: 现在哪里用起来不方便？
+      description: 描述你遇到的问题。
+    validations:
+      required: true
+  - type: textarea
+    id: proposed-improvement
+    attributes:
+      label: 希望怎么改？
+      description: 可以说说你期望的操作方式或结果。

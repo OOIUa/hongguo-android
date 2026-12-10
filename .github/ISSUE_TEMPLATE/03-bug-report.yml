@@ -1,0 +1,43 @@
+name: BUG
+description: 反馈遇到的问题和错误
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 问题描述
+      description: 简要说明发生了什么。
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction-steps
+    attributes:
+      label: 复现步骤
+      description: 从哪个页面开始，依次做了哪些操作？
+    validations:
+      required: true
+  - type: textarea
+    id: actual-and-expected-results
+    attributes:
+      label: 实际结果与预期结果
+      description: 分别说明实际发生了什么、原本期望发生什么。
+      placeholder: |
+        实际结果：
+        预期结果：
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: 环境信息
+      description: 填写红果 App 版本、设备型号和 Android 版本。知道 versionCode 也可以附上。
+      placeholder: |
+        红果 App 版本：
+        设备型号：
+        Android 版本：
+    validations:
+      required: true
+  - type: textarea
+    id: attachments
+    attributes:
+      label: 截图、录屏或日志
+      description: 如有相关材料，可以附在这里。

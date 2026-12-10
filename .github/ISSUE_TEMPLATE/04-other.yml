@@ -1,0 +1,15 @@
+name: "其他\u200B\u200B" # 用零宽空格满足 GitHub 的长度校验。
+description: 其他类型反馈提交
+body:
+  - type: textarea
+    id: feedback
+    attributes:
+      label: 你想反馈什么？
+      description: 可用于使用疑问或其他与红果独立版有关的事项。
+    validations:
+      required: true
+  - type: textarea
+    id: additional-information
+    attributes:
+      label: 补充信息
+      description: 如有相关截图、链接或 Issue 编号，可以附上。
