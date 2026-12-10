@@ -85,7 +85,7 @@ class LibraryStore internal constructor(
             val next = transform(current)
             if (next == current) return
             // One preference value commits both lists together; apply updates its memory synchronously.
-            preferences.edit().putString(snapshotKey, LibraryCodec.encode(next)).apply()
+            preferences.edit().putString(snapshotKey, LibraryCodec.encodeNormalized(next)).apply()
             mutableState.value = next
         }
     }

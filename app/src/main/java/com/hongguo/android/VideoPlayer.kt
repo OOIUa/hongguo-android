@@ -633,8 +633,9 @@ internal fun rememberVideoPlayback(
                 val now = android.os.SystemClock.elapsedRealtime()
                 if (snapshot.isPlaying) model.onPlaybackBuffered(currentVideo.episodeId, currentVideo.requestId,
                     snapshot.bufferedPositionMs - snapshot.positionMs, snapshot.durationMs - snapshot.positionMs)
-                if (now - lastSavedAt >= 2_000 && !snapshot.ended) {
-                    model.savePosition(currentVideo.episodeId, snapshot.positionMs, currentVideo.requestId, snapshot.durationMs)
+                if (snapshot.isPlaying && now - lastSavedAt >= 2_000 && !snapshot.ended) {
+                    model.savePosition(currentVideo.episodeId, snapshot.positionMs, currentVideo.requestId, snapshot.durationMs,
+                        periodic = true)
                     lastSavedAt = now
                 }
             }

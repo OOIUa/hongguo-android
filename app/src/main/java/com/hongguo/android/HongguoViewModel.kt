@@ -12,6 +12,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.SupervisorJob
@@ -39,6 +40,15 @@ import com.hongguo.android.danmaku.DanmakuPrefs
 import com.hongguo.android.danmaku.DanmakuSettings
 
 internal val mediaCleanup = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+@OptIn(ExperimentalCoroutinesApi::class)
+internal val libraryPersistence = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+
+private const val PERIODIC_CHECKPOINT_INTERVAL_MS = 10_000L
+private const val PERIODIC_CLOUD_REPORT_INTERVAL_MS = 15_000L
+
+internal fun isPeriodicSaveDue(lastAtMs: Long, nowMs: Long, intervalMs: Long): Boolean =
+    lastAtMs == 0L || nowMs < lastAtMs || nowMs - lastAtMs >= intervalMs
 
 internal fun releaseSessionAsync(session: com.hongguo.api.service.ProgressiveMedia.Session?) {
     if (session == null) return
@@ -258,8 +268,14 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
         var rendered: Boolean = false,
         var watchState: EpisodeWatchState = EpisodeWatchState.WATCHING,
         var durationMs: Long = 0,
+        var lastPositionMs: Long = 0,
+        var hasObservedPosition: Boolean = false,
+        var hasPendingPersist: Boolean = false,
+        var lastCheckpointAt: Long = 0,
+        var lastCloudReportAt: Long = 0,
     )
     private val accountPlaybacks = LinkedHashMap<Long, AccountPlayback>()
+    private val episodePositionCache = HashMap<String, Long>()
     private var lastRenderedRequest: Long? = null
     private data class AccountLibrary(
         val owner: String?, val history: List<LibraryEntry>, val favorites: List<LibraryEntry>,
@@ -419,17 +435,23 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
                     AccountLibrary(it.profile?.id, it.history, it.favorites, it.historyError, it.favoritesError)
                 }.distinctUntilChanged()
                 combine(library.state, personal, accountLibrary) { device, scoped, account ->
+                    Triple(device, scoped, account)
+                }.collectLatest { (device, scoped, account) ->
                     if (account.owner == owner && accounts.state.value.profile?.id == owner) {
-                        val history = LibraryCodec.mergedHistory(device, scoped, account.history)
-                        val chaseFavorites = LibraryCodec.mergedFavorites(device.favorites, if (owner == null) emptyList() else account.favorites)
-                        mutableState.update {
-                            it.copy(favorites = device.favorites, chaseFavorites = chaseFavorites,
-                                chaseFavoritesError = account.favoritesError.takeIf { owner != null }, history = history,
-                                historyOwnerId = owner, historyError = account.historyError,
-                                libraryError = device.storageError ?: scoped?.storageError)
+                        val (history, chaseFavorites) = withContext(Dispatchers.Default) {
+                            LibraryCodec.mergedHistory(device, scoped, account.history) to
+                                LibraryCodec.mergedFavorites(device.favorites, if (owner == null) emptyList() else account.favorites)
+                        }
+                        if (accounts.state.value.profile?.id == owner) {
+                            mutableState.update {
+                                it.copy(favorites = device.favorites, chaseFavorites = chaseFavorites,
+                                    chaseFavoritesError = account.favoritesError.takeIf { owner != null }, history = history,
+                                    historyOwnerId = owner, historyError = account.historyError,
+                                    libraryError = device.storageError ?: scoped?.storageError)
+                            }
                         }
                     }
-                }.collect {}
+                }
             }
         }
         viewModelScope.launch {
@@ -1326,8 +1348,11 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
             )
         }
         if (downloadId == null) {
-            library.refreshCard(cardFor(detail))
-            if (historyOwner != null) library.forHistoryOwner(historyOwner).refreshCard(cardFor(detail))
+            val cardSnapshot = cardFor(detail)
+            libraryPersistence.launch {
+                library.refreshCard(cardSnapshot)
+                if (historyOwner != null) library.forHistoryOwner(historyOwner).refreshCard(cardSnapshot)
+            }
         }
         startEpisode(selected, resumeOverrideMs = position, downloadId = downloadId)
         if (downloadId == null) loadRelatedWorks(card.id, version)
@@ -1399,8 +1424,11 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
                         playerReturnsToDetail = if (shouldAutoPlay) it.playerReturnsToDetail else true,
                     )
                 }
-                library.refreshCard(cardFor(detail))
-                if (historyOwner != null) library.forHistoryOwner(historyOwner).refreshCard(cardFor(detail))
+                val cardSnapshot = cardFor(detail)
+                libraryPersistence.launch {
+                    library.refreshCard(cardSnapshot)
+                    if (historyOwner != null) library.forHistoryOwner(historyOwner).refreshCard(cardSnapshot)
+                }
                 if (shouldAutoPlay) {
                     playEpisode(selected, resumeOverrideMs = checkpoint?.positionMs)
                 }
@@ -1459,7 +1487,7 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
         discardPrefetch()
         preferences.edit { putString("playback_quality", quality) }
         mutableState.update { it.copy(playbackQuality = quality) }
-        playEpisode(current.episodePosition, resumeOverrideMs = positionMs.takeIf { it >= 0 } ?: current.resumePositionMs,
+        playEpisode(current.episodePosition, resumeOverrideMs = positionMs.takeIf { it >= 0 } ?: currentResumePositionMs(current),
             playWhenReady = playWhenReady)
     }
 
@@ -1516,8 +1544,9 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
             offline = current.offlinePlayback)
         while (accountPlaybacks.size > 16) accountPlaybacks.remove(accountPlaybacks.keys.first())
         val checkpoint = visibleHistoryFor(detail.id, historyOwner)?.let { historyResume(detail.episodes, it) }
+        val positionKey = "${resumeKey(historyOwner, detail.id)}.${episode.id}.position"
         val savedPosition = if (restart || automatic) 0 else resumeOverrideMs ?: checkpoint?.takeIf { it.episodePosition == position }?.positionMs
-            ?: preferences.getLong("${resumeKey(historyOwner, detail.id)}.${episode.id}.position", 0)
+            ?: episodePositionCache[positionKey] ?: preferences.getLong(positionKey, 0)
         mutableState.update {
             it.copy(episodePosition = position, preparing = readyVideo == null, video = readyVideo, activeDownloadId = local?.id,
                 queuedNextVideo = null, preparationStage = if (current.offlinePlayback) "正在读取下载文件" else "正在获取片源",
@@ -1597,7 +1626,7 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
     fun retryPlayback() {
         val current = state.value
         if (current.episodePosition >= 0) {
-            playEpisode(current.episodePosition, resumeOverrideMs = current.resumePositionMs,
+            playEpisode(current.episodePosition, resumeOverrideMs = currentResumePositionMs(current),
                 playWhenReady = current.resumePlayWhenReady)
         }
     }
@@ -1614,6 +1643,7 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
      * back on that page (or 继续播放) reopens the player where it was. Anything else that leaves the page releases it.
      */
     fun showDetailFromPlayer() {
+        flushPendingPlaybackPosition()
         val current = state.value
         if (current.selectedCard == null || current.detail == null) return closePlayer()
         current.video?.let { accounts.flushProgress(accountPlaybacks[it.requestId]?.owner) }
@@ -1627,6 +1657,7 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun closePlayer() {
+        flushPendingPlaybackPosition()
         setSleepTimerOff(silent = true)
         playerCurrentlyPlaying = false
         val current = state.value
@@ -1671,6 +1702,7 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
         if (active && !playerForeground) prefetchAttemptedFor = -1
         playerForeground = active
         if (!active) {
+            flushPendingPlaybackPosition()
             state.value.video?.let { accounts.flushProgress(accountPlaybacks[it.requestId]?.owner) }
             if (state.value.backgroundPlayback && state.value.playerOpen) {
                 return
@@ -1683,7 +1715,7 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
                 mutableState.update { it.copy(preparing = false, preparationStage = "", playbackStatus = "返回后继续播放") }
             }
         } else if (resumePreparationOnForeground && state.value.playerOpen && state.value.video == null) {
-            playEpisode(state.value.episodePosition, resumeOverrideMs = state.value.resumePositionMs, playWhenReady = state.value.resumePlayWhenReady)
+            playEpisode(state.value.episodePosition, resumeOverrideMs = currentResumePositionMs(state.value), playWhenReady = state.value.resumePlayWhenReady)
         } else if (state.value.firstFrameRendered) prefetchNext()
     }
 
@@ -1765,10 +1797,16 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
 
         val nextEntry = LibraryEntry(cardFor(detail), nextEpisode.id, nextEpisode.index)
         val store = library.forHistoryOwner(historyOwner)
-        accountPlaybacks[nextRequestId] = AccountPlayback(nextEntry, historyOwner, store, uploadOwner, rendered = true)
+        val now = System.currentTimeMillis()
+        accountPlaybacks[nextRequestId] = AccountPlayback(
+            nextEntry, historyOwner, store, uploadOwner, rendered = true,
+            lastCheckpointAt = now, lastCloudReportAt = now,
+        )
         while (accountPlaybacks.size > 16) accountPlaybacks.remove(accountPlaybacks.keys.first())
         lastRenderedRequest = nextRequestId
-        store.recordPlayback(nextEntry.card, nextEpisode.id, nextEpisode.index, 0L)
+        libraryPersistence.launch {
+            store.recordPlayback(nextEntry.card, nextEpisode.id, nextEpisode.index, 0L)
+        }
 
         mutableState.update {
             it.copy(
@@ -1887,9 +1925,15 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
         if (playback.historyOwner != accounts.state.value.profile?.id) return
         if (!playback.rendered) {
             playback.rendered = true
+            val now = System.currentTimeMillis()
+            playback.lastCheckpointAt = now
+            playback.lastCloudReportAt = now
             lastRenderedRequest = requestId
             val entry = playback.entry
-            playback.store.recordPlayback(entry.card, episodeId, entry.episodeIndex, state.value.resumePositionMs)
+            val startPos = if (playback.hasObservedPosition) playback.lastPositionMs else state.value.resumePositionMs
+            libraryPersistence.launch {
+                playback.store.recordPlayback(entry.card, episodeId, entry.episodeIndex, startPos)
+            }
         }
         mutableState.update { it.copy(firstFrameRendered = true) }
         prefetchNext()
@@ -1941,8 +1985,38 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    private fun currentResumePositionMs(current: HongguoUiState): Long {
+        val playback = current.video?.let { accountPlaybacks[it.requestId] }
+        return if (playback != null && playback.hasObservedPosition) playback.lastPositionMs else current.resumePositionMs
+    }
+
+    private fun flushPendingPlaybackPosition() {
+        val video = state.value.video ?: return
+        val playback = accountPlaybacks[video.requestId] ?: return
+        if (!playback.hasPendingPersist) return
+        savePosition(playback.entry.episodeId, playback.lastPositionMs, video.requestId, playback.durationMs, force = true)
+    }
+
+    private fun persistResumePrefsAsync(
+        key: String,
+        episodeId: String,
+        resumePos: Long,
+        updateSeriesEpisode: Boolean,
+        episodeIndex: Int,
+    ) {
+        episodePositionCache["$key.$episodeId.position"] = resumePos
+        libraryPersistence.launch {
+            val editor = preferences.edit().putLong("$key.$episodeId.position", resumePos)
+            if (updateSeriesEpisode) {
+                editor.putString("$key.episode", episodeId).putInt("$key.index", episodeIndex)
+            }
+            editor.apply()
+        }
+    }
+
     fun savePosition(episodeId: String, positionMs: Long, requestId: Long? = null,
-                     durationMs: Long = 0, force: Boolean = false, completed: Boolean = false) {
+                     durationMs: Long = 0, force: Boolean = false, completed: Boolean = false,
+                     periodic: Boolean = false) {
         val current = state.value
         val id = requestId ?: current.video?.requestId ?: return
         val playback = accountPlaybacks[id] ?: return
@@ -1959,24 +2033,55 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
                 return
             }
             if (!isCurrentVideo(episodeId, id) || !playback.watchState.canResumeAt(position, playback.durationMs)) return
-            playback.store.recordPlayback(entry.card, episodeId, entry.episodeIndex, position)
+            libraryPersistence.launch {
+                playback.store.recordPlayback(entry.card, episodeId, entry.episodeIndex, position)
+            }
         }
         playback.watchState = if (completed) EpisodeWatchState.COMPLETED else EpisodeWatchState.WATCHING
+        val resumePos = if (completed) 0 else position
+        playback.lastPositionMs = resumePos
+        playback.hasObservedPosition = true
         val key = resumeKey(playback.historyOwner, entry.card.id)
-        val editor = preferences.edit().putLong("$key.$episodeId.position", if (completed) 0 else position)
         val selected = current.detail?.episodes?.getOrNull(current.episodePosition)
-        if (selected?.id == episodeId && current.detail?.id == entry.card.id) {
-            editor.putString("$key.episode", episodeId).putInt("$key.index", entry.episodeIndex)
+        val updateSeriesEpisode = selected?.id == episodeId && current.detail?.id == entry.card.id
+
+        if (periodic && !force && !completed) {
+            // Avoid blocking the UI thread with full LibraryStore JSON serialization or triggering
+            // root-level Compose recompositions every 2s during active playback.
+            playback.hasPendingPersist = true
+            episodePositionCache["$key.$episodeId.position"] = resumePos
+            val now = System.currentTimeMillis()
+            if (isPeriodicSaveDue(playback.lastCheckpointAt, now, PERIODIC_CHECKPOINT_INTERVAL_MS)) {
+                playback.lastCheckpointAt = now
+                persistResumePrefsAsync(key, episodeId, resumePos, updateSeriesEpisode, entry.episodeIndex)
+            }
+            if (!playback.offline && isPeriodicSaveDue(playback.lastCloudReportAt, now, PERIODIC_CLOUD_REPORT_INTERVAL_MS)) {
+                playback.lastCloudReportAt = now
+                accounts.reportProgress(
+                    entry.copy(positionMs = position, completed = false, updatedAt = now),
+                    playback.durationMs, false, playback.owner)
+            }
+            return
         }
-        editor.apply()
-        playback.store.updatePosition(entry.card, episodeId, entry.episodeIndex, position, completed)
-        if (!playback.offline && (!completed || playback.durationMs > 0)) accounts.reportProgress(
-            entry.copy(positionMs = position, completed = completed, updatedAt = System.currentTimeMillis()),
-            playback.durationMs, force, playback.owner)
-        if (isCurrentVideo(episodeId, id)) mutableState.update { it.copy(resumePositionMs = if (completed) 0 else position) }
+
+        playback.hasPendingPersist = false
+        val now = System.currentTimeMillis()
+        playback.lastCheckpointAt = now
+        persistResumePrefsAsync(key, episodeId, resumePos, updateSeriesEpisode, entry.episodeIndex)
+        libraryPersistence.launch {
+            playback.store.updatePosition(entry.card, episodeId, entry.episodeIndex, position, completed)
+        }
+        if (!playback.offline && (!completed || playback.durationMs > 0)) {
+            playback.lastCloudReportAt = now
+            accounts.reportProgress(
+                entry.copy(positionMs = position, completed = completed, updatedAt = now),
+                playback.durationMs, force, playback.owner)
+        }
+        if (isCurrentVideo(episodeId, id)) mutableState.update { it.copy(resumePositionMs = resumePos) }
     }
 
     fun backToSearch() {
+        flushPendingPlaybackPosition()
         pendingLibrary = null
         pendingAutoPlay = false
         cancelDetailAndMedia()
@@ -2002,6 +2107,7 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
         detail.episodes.size, detail.summary)
 
     override fun onCleared() {
+        flushPendingPlaybackPosition()
         cancelSearch()
         cancelDetailAndMedia()
         homeJob?.cancel()

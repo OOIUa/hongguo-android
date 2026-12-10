@@ -232,4 +232,16 @@ class LibraryCodecTest {
         val laterWatch = entry("new", 120)
         assertEquals(listOf(laterWatch), LibraryCodec.mergedHistory(guest, reopened, cloud + laterWatch))
     }
+
+    @Test fun encodeNormalizedMatchesEncodeAndPeriodicSaveThrottlesProperly() {
+        val snapshot = LibraryCodec.normalize(LibrarySnapshot(
+            favorites = listOf(entry("fav", 50)),
+            history = listOf(entry("hist", 80, "ep2", 2, 12_000)),
+        ))
+        assertEquals(LibraryCodec.encode(snapshot), LibraryCodec.encodeNormalized(snapshot))
+        assertTrue(isPeriodicSaveDue(0L, 1_000L, 10_000L))
+        assertFalse(isPeriodicSaveDue(1_000L, 5_000L, 10_000L))
+        assertTrue(isPeriodicSaveDue(1_000L, 11_000L, 10_000L))
+        assertTrue(isPeriodicSaveDue(5_000L, 4_000L, 10_000L))
+    }
 }

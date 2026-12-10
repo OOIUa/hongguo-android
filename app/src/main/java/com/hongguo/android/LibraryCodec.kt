@@ -65,9 +65,10 @@ object LibraryCodec {
             historyHiddenThrough = hidden, historyClearedThrough = cleared))
     }
 
-    fun encode(snapshot: LibrarySnapshot): String {
-        val clean = normalize(snapshot)
-        return Json.stringify(linkedMapOf<String, Any>(
+    fun encode(snapshot: LibrarySnapshot): String = encodeNormalized(normalize(snapshot))
+
+    internal fun encodeNormalized(clean: LibrarySnapshot): String =
+        Json.stringify(linkedMapOf<String, Any>(
             "version" to 1,
             "favorites" to clean.favorites.map(::entryObject),
             "history" to clean.history.map(::entryObject),
@@ -75,7 +76,6 @@ object LibraryCodec {
             if (clean.historyHiddenThrough.isNotEmpty()) put("history_hidden_through", clean.historyHiddenThrough)
             clean.historyClearedThrough?.let { put("history_cleared_through", it) }
         })
-    }
 
     /** Stable newest-first order, most recent duplicate wins, and each list has its own limit. */
     fun normalize(snapshot: LibrarySnapshot): LibrarySnapshot {
@@ -194,15 +194,22 @@ object LibraryCodec {
         val cardId = id(card.id) ?: return current
         val episode = id(episodeId) ?: return current
         val index = episodeIndex.coerceAtLeast(0)
+        var changed = false
         fun update(entry: LibraryEntry, history: Boolean): LibraryEntry =
             if (entry.card.id == cardId && entry.episodeId == episode &&
                 (entry.episodeIndex == index || entry.episodeIndex == 0 || index == 0)) {
                 val position = positionMs.coerceAtLeast(0)
                 if (entry.completed || (entry.positionMs == position && !completed)) entry
-                else entry.copy(positionMs = position, completed = completed,
-                    updatedAt = if (history && now != null) maxOf(entry.updatedAt, now) else entry.updatedAt)
+                else {
+                    changed = true
+                    entry.copy(positionMs = position, completed = completed,
+                        updatedAt = if (history && now != null) maxOf(entry.updatedAt, now) else entry.updatedAt)
+                }
             } else entry
-        return normalize(current.copy(favorites = current.favorites.map { update(it, false) }, history = current.history.map { update(it, true) }))
+        val nextFavorites = current.favorites.map { update(it, false) }
+        val nextHistory = current.history.map { update(it, true) }
+        if (!changed) return current
+        return normalize(current.copy(favorites = nextFavorites, history = nextHistory))
     }
 
     internal fun deleteHistory(snapshot: LibrarySnapshot, cardId: String): LibrarySnapshot {

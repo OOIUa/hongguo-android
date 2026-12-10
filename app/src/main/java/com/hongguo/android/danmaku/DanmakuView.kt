@@ -63,6 +63,7 @@ internal class DanmakuView(
         var bitmap: Bitmap? = null,
         var padLeft: Float = 0f,
         var padTop: Float = 0f,
+        var bitmapAttempted: Boolean = false,
     ) {
         fun recycleBitmap() {
             val bmp = bitmap
@@ -70,6 +71,7 @@ internal class DanmakuView(
                 bitmap = null
                 if (!bmp.isRecycled) bmp.recycle()
             }
+            bitmapAttempted = false
         }
     }
 
@@ -86,6 +88,7 @@ internal class DanmakuView(
     private var renderPosMs = 0.0
     private var renderPosInitialized = false
     private var lastFrameNanos = 0L
+    private var bitmapsBuiltThisFrame = 0
     private var running = false
     private var dirty = false
     private var pxPerMs = 0f
@@ -326,9 +329,21 @@ internal class DanmakuView(
         item.padTop = padTop
     }
 
+    private fun buildItemBitmapWithinBudget(item: Active) {
+        if (item.bitmap != null || item.bitmapAttempted) return
+        if (bitmapsBuiltThisFrame >= MAX_BITMAPS_PER_FRAME) return
+        if (active.size > MAX_CACHED_BITMAPS) return
+        buildItemBitmap(item)
+        item.bitmapAttempted = true
+        bitmapsBuiltThisFrame++
+    }
+
     private fun rebuildAllBitmaps() {
+        bitmapsBuiltThisFrame = 0
         for (i in 0 until active.size) {
-            buildItemBitmap(active[i])
+            val item = active[i]
+            item.recycleBitmap()
+            buildItemBitmapWithinBudget(item)
         }
     }
 
@@ -431,6 +446,7 @@ internal class DanmakuView(
             kept.add(next)
         }
         kept.sortByDescending { x(it, position) }
+        bitmapsBuiltThisFrame = 0
         for (i in 0 until kept.size) {
             val item = kept[i]
             val track = (0 until tracks).firstOrNull { candidate ->
@@ -438,8 +454,8 @@ internal class DanmakuView(
             }
             if (track != null) {
                 item.track = track
-                if (item.bitmap == null) buildItemBitmap(item)
                 active.add(item)
+                if (item.bitmap == null) buildItemBitmapWithinBudget(item)
             } else {
                 item.recycleBitmap()
             }
@@ -598,6 +614,7 @@ internal class DanmakuView(
         val loader = loader ?: return
         if (width == 0) return
         if (width != laidOutWidth || height != laidOutHeight) relayout()
+        bitmapsBuiltThisFrame = 0
 
         val playerPos = positionProvider().coerceAtLeast(0L)
         val playing = playingProvider()
@@ -666,6 +683,17 @@ internal class DanmakuView(
             }
         }
 
+        // Spread bitmap rasterization across frames so a burst of entering comments never blows a 120Hz frame budget.
+        if (bitmapsBuiltThisFrame < MAX_BITMAPS_PER_FRAME) {
+            for (i in 0 until active.size) {
+                if (bitmapsBuiltThisFrame >= MAX_BITMAPS_PER_FRAME) break
+                val item = active[i]
+                if (item.bitmap == null && !item.bitmapAttempted) {
+                    buildItemBitmapWithinBudget(item)
+                }
+            }
+        }
+
         // Drive every VSync frame smoothly whenever comments are flying during playback.
         if (playing && active.isNotEmpty()) dirty = true
 
@@ -717,8 +745,8 @@ internal class DanmakuView(
                     track = track,
                     anchorMs = anchor,
                 )
-                buildItemBitmap(item)
                 active.add(item)
+                buildItemBitmapWithinBudget(item)
                 nextTrack = (track + 1) % tracks
                 return
             }
@@ -865,6 +893,7 @@ internal class DanmakuView(
         private const val HARD_SYNC_DRIFT_MS = 280.0
         private const val PAUSE_SYNC_THRESHOLD_MS = 60.0
         private const val MAX_CACHED_BITMAPS = 48
+        private const val MAX_BITMAPS_PER_FRAME = 2
         private const val MAX_BITMAP_WIDTH = 2048
         private const val MAX_BITMAP_HEIGHT = 256
     }
