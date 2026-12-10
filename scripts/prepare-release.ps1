@@ -53,7 +53,7 @@ try {
         sha256 = (Get-FileHash -LiteralPath (Join-Path $output $apkName) -Algorithm SHA256).Hash.ToLowerInvariant()
         sizeBytes = (Get-Item -LiteralPath (Join-Path $output $apkName)).Length
         minSdk = $minimum
-        notes = "### 新增`n- 新增首页「真人剧」频道，支持在沉浸模式与卡片模式下直接切换浏览真人短剧（#73）。`n- 新增取消预约功能，支持在预约列表、新剧日历及相关作品中取消已预约剧集（#89）。`n`n### 修复`n- 修复从推荐页进入全屏播放时，部分 Android 15/16 设备外放音量明显大于系统设定音量且与推荐页不一致的问题（#82）。`n- 修复从播放页退出时偶发音频爆音的问题（#71、#90）。"
+        notes = "### 优化`n- 优化片单页「收藏 / 历史」标签切换动画，支持左右滑动切换及调整标签顺序（首位同时作为默认进入标签）。`n`n### 修复`n- 修复播放期间每约 2 秒触发主线程片单持久化与界面重组，以及高刷下多条弹幕同帧建图导致弹幕一卡一卡的问题（#95）。"
         publishedAt = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
     }
     $utf8 = New-Object System.Text.UTF8Encoding($false)
