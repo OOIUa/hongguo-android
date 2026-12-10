@@ -5,6 +5,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.espresso.Espresso.pressBack
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -99,5 +102,45 @@ class NavigationFlowTest {
         compose.runOnIdle { assertEquals(AccountSection.FAVORITES, account.state.value.selectedSection) }
         compose.onNodeWithTag("account_back").performScrollTo().performClick()
         compose.onNodeWithTag("my_screen").assertExists()
+    }
+
+    @Test fun librarySupportsHorizontalSwipeAndCustomTabOrder() {
+        val model = compose.runOnIdle { ViewModelProvider(compose.activity)[HongguoViewModel::class.java] }
+        val originalOrder = model.state.value.libraryTabOrder
+        try {
+            compose.runOnIdle { model.setLibraryTabOrder(LibraryTabOrder.FAVORITES_FIRST) }
+            compose.onNodeWithTag("nav_favorites").performClick()
+            compose.onNodeWithTag("favorites_list").assertExists()
+
+            // Swipe left moves from 收藏 to 历史; swipe right returns to 收藏.
+            compose.onNodeWithTag("library_pager").performTouchInput { swipeLeft() }
+            compose.onNodeWithTag("history_list").assertExists()
+            compose.runOnIdle { assertEquals(AppTab.HISTORY, model.state.value.tab) }
+
+            compose.onNodeWithTag("library_pager").performTouchInput { swipeRight() }
+            compose.onNodeWithTag("favorites_list").assertExists()
+            compose.runOnIdle { assertEquals(AppTab.FAVORITES, model.state.value.tab) }
+
+            // Reorder tabs to put 历史 first via the top-right entry.
+            compose.onNodeWithTag("library_tab_order").performClick()
+            compose.onNodeWithTag("library_order_history_first").performClick()
+            compose.runOnIdle {
+                assertEquals(LibraryTabOrder.HISTORY_FIRST, model.state.value.libraryTabOrder)
+                assertEquals(AppTab.FAVORITES, model.state.value.tab)
+            }
+            compose.onNodeWithTag("favorites_list").assertExists()
+
+            // Re-entering 片单 now defaults to 历史, and swiping left moves to 收藏.
+            compose.onNodeWithTag("nav_mine").performClick()
+            compose.onNodeWithTag("nav_favorites").performClick()
+            compose.onNodeWithTag("history_list").assertExists()
+            compose.runOnIdle { assertEquals(AppTab.HISTORY, model.state.value.tab) }
+
+            compose.onNodeWithTag("library_pager").performTouchInput { swipeLeft() }
+            compose.onNodeWithTag("favorites_list").assertExists()
+            compose.runOnIdle { assertEquals(AppTab.FAVORITES, model.state.value.tab) }
+        } finally {
+            compose.runOnIdle { model.setLibraryTabOrder(originalOrder) }
+        }
     }
 }

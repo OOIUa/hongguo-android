@@ -86,6 +86,26 @@ internal object ThemePreferences {
     const val CURRENT_ONBOARDING_VERSION = 2
     /** 底栏样式; absent until the user picks one, so the device default can still apply. */
     const val NAV_BAR_STYLE = "nav_bar_style"
+    /** 片单页顶部「收藏 / 历史」标签顺序；首位同时决定进入片单时的默认标签。 */
+    const val LIBRARY_TAB_ORDER = "library_tab_order"
+}
+
+/** 片单页顶部「收藏 / 历史」标签的先后顺序；首位同时作为进入片单页时的默认标签。 */
+enum class LibraryTabOrder(val key: String, val tabs: List<AppTab>) {
+    FAVORITES_FIRST("favorites_first", listOf(AppTab.FAVORITES, AppTab.HISTORY)),
+    HISTORY_FIRST("history_first", listOf(AppTab.HISTORY, AppTab.FAVORITES));
+
+    val defaultTab: AppTab get() = tabs.first()
+
+    fun indexOf(tab: AppTab): Int = tabs.indexOf(tab).takeIf { it >= 0 } ?: 0
+
+    fun tabAt(index: Int): AppTab = tabs[index.coerceIn(0, tabs.lastIndex)]
+
+    fun toggled(): LibraryTabOrder = if (this == FAVORITES_FIRST) HISTORY_FIRST else FAVORITES_FIRST
+
+    companion object {
+        fun fromKey(key: String?): LibraryTabOrder = entries.firstOrNull { it.key == key } ?: FAVORITES_FIRST
+    }
 }
 
 /** Bottom bar look, chosen in 我的 › 设置. */

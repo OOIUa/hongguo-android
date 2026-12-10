@@ -1,5 +1,8 @@
 package com.hongguo.android
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -16,44 +19,61 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.hongguo.account.AccountState
 import com.hongguo.account.AccountViewModel
 import java.util.Locale
+import kotlin.math.abs
+import kotlinx.coroutines.launch
 
 @Composable
 internal fun LibraryScreen(state: HongguoUiState, model: HongguoViewModel, accountModel: AccountViewModel) {
@@ -61,6 +81,7 @@ internal fun LibraryScreen(state: HongguoUiState, model: HongguoViewModel, accou
 }
 
 /** 三套手机主题共用的收藏和观看历史页。 */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun CinemaChaseScreen(
     state: HongguoUiState,
@@ -68,16 +89,19 @@ internal fun CinemaChaseScreen(
     accountModel: AccountViewModel,
     rootTag: String = "library_screen",
 ) {
-    val history = state.tab == AppTab.HISTORY
+    val activeTab = if (state.tab == AppTab.HISTORY) AppTab.HISTORY else AppTab.FAVORITES
+    val history = activeTab == AppTab.HISTORY
     val kind = if (history) "history" else "favorites"
+    val order = state.libraryTabOrder
     val activeEntries = if (history) state.history else state.chaseFavorites.map { it.entry }
     val canManage = activeEntries.isNotEmpty() || (!history && state.history.isNotEmpty())
 
-    var managing by rememberSaveable(state.tab, state.historyOwnerId) { mutableStateOf(false) }
+    var managing by rememberSaveable(activeTab, state.historyOwnerId) { mutableStateOf(false) }
     var confirmClear by rememberSaveable(kind, state.historyOwnerId) { mutableStateOf(false) }
+    var showTabOrderSheet by rememberSaveable { mutableStateOf(false) }
     val account by accountModel.state.collectAsStateWithLifecycle()
     val owner = accountModel.ownerKey
-    var accountAction by rememberSaveable(state.tab) { mutableStateOf<Pair<String, String>?>(null) }
+    var accountAction by rememberSaveable(activeTab) { mutableStateOf<Pair<String, String>?>(null) }
     LaunchedEffect(canManage) { if (!canManage) managing = false }
     LaunchedEffect(owner) {
         if (owner != null && accountAction?.first != owner) accountAction = null
@@ -86,9 +110,59 @@ internal fun CinemaChaseScreen(
         if (!history) model.backfillPlaceholderFavoritesIfNeeded()
     }
 
-    val historyById = state.history.associateBy { it.card.id }
+    val pagerState = rememberPagerState(
+        initialPage = order.indexOf(activeTab),
+        pageCount = { order.tabs.size },
+    )
+    val scope = rememberCoroutineScope()
+    var appliedOrder by remember { mutableStateOf(order) }
+    var lastSyncedTab by remember { mutableStateOf(activeTab) }
+    val latestActiveTab by rememberUpdatedState(activeTab)
+    val latestOrder by rememberUpdatedState(order)
+    val latestAppliedOrder by rememberUpdatedState(appliedOrder)
+
+    LaunchedEffect(activeTab, order) {
+        lastSyncedTab = activeTab
+        val targetPage = order.indexOf(activeTab)
+        if (appliedOrder != order) {
+            if (pagerState.currentPage != targetPage || pagerState.currentPageOffsetFraction != 0f) {
+                pagerState.scrollToPage(targetPage)
+            }
+            appliedOrder = order
+        } else if (pagerState.currentPage != targetPage || pagerState.currentPageOffsetFraction != 0f) {
+            pagerState.animateScrollToPage(
+                page = targetPage,
+                animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow),
+            )
+        }
+    }
+
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.settledPage to pagerState.isScrollInProgress }
+            .collect { (settled, scrolling) ->
+                if (scrolling || appliedOrder != latestOrder) return@collect
+                val expectedPage = latestOrder.indexOf(latestActiveTab)
+                if (settled != expectedPage && latestActiveTab == lastSyncedTab) {
+                    val swipedTab = latestOrder.tabAt(settled)
+                    lastSyncedTab = swipedTab
+                    model.selectTab(swipedTab)
+                }
+            }
+    }
+
+    val rawPagerPosition by remember(pagerState) {
+        derivedStateOf {
+            (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, 1f)
+        }
+    }
+    val pagerPosition = if (appliedOrder != order) order.indexOf(activeTab).toFloat() else rawPagerPosition
+
+    val historyById = remember(state.history) { state.history.associateBy { it.card.id } }
     val wide = isWideLayout()
     val columns = if (wide) 6 else 3
+    val tabs = rememberTabIndicator()
+    val favoritesListState = rememberLazyListState()
+    val historyListState = rememberLazyListState()
 
     Column(Modifier.fillMaxSize().testTag(rootTag)) {
         Row(
@@ -96,60 +170,168 @@ internal fun CinemaChaseScreen(
                 .fillMaxWidth()
                 .padding(start = 16.dp, end = 8.dp, top = if (wide) 0.dp else 8.dp, bottom = if (wide) 4.dp else 6.dp),
             verticalAlignment = Alignment.Bottom,
-            horizontalArrangement = Arrangement.spacedBy(20.dp),
         ) {
-            val chaseColor by animatedTabColor(!history, Ink, Muted)
-            val historyColor by animatedTabColor(history, Ink, Muted)
-
-            Text(
-                text = "收藏",
-                color = chaseColor,
-                fontSize = animatedTabSize(!history, 24.sp, 15.sp),
-                fontWeight = if (!history) FontWeight.Black else FontWeight.Medium,
+            Row(
                 modifier = Modifier
-                    .quietSelectable(!history) { model.selectTab(AppTab.FAVORITES) }
-                    .heightIn(min = 44.dp)
-                    .wrapContentHeight(Alignment.Bottom)
-                    .testTag("library_favorites"),
-            )
-            Text(
-                text = "历史",
-                color = historyColor,
-                fontSize = animatedTabSize(history, 24.sp, 15.sp),
-                fontWeight = if (history) FontWeight.Black else FontWeight.Medium,
-                modifier = Modifier
-                    .quietSelectable(history) { model.selectTab(AppTab.HISTORY) }
-                    .heightIn(min = 44.dp)
-                    .wrapContentHeight(Alignment.Bottom)
-                    .testTag("library_history"),
-            )
-            Spacer(Modifier.weight(1f))
-
-            if (managing && history && activeEntries.isNotEmpty()) {
-                TextButton(
-                    onClick = { confirmClear = true },
-                    modifier = Modifier.testTag("clear_$kind"),
-                ) {
-                    Text("清空", color = AccentInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    .pagerSlidingIndicator(
+                        state = tabs,
+                        keys = order.tabs,
+                        position = {
+                            if (latestAppliedOrder != latestOrder) {
+                                latestOrder.indexOf(latestActiveTab).toFloat()
+                            } else {
+                                (pagerState.currentPage + pagerState.currentPageOffsetFraction)
+                                    .coerceIn(0f, (latestOrder.tabs.lastIndex).coerceAtLeast(0).toFloat())
+                            }
+                        },
+                        color = Orange,
+                        width = 20.dp,
+                        height = 3.dp,
+                    ),
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(20.dp),
+            ) {
+                order.tabs.forEachIndexed { index, tab ->
+                    val isFavorites = tab == AppTab.FAVORITES
+                    val selected = activeTab == tab
+                    val fraction = (1f - abs(pagerPosition - index)).coerceIn(0f, 1f)
+                    val labelColor = lerp(Muted, Ink, fraction)
+                    val labelSize = (16f + (24f - 16f) * fraction).sp
+                    Text(
+                        text = if (isFavorites) "收藏" else "历史",
+                        color = labelColor,
+                        fontSize = labelSize,
+                        fontWeight = if (fraction >= 0.5f) FontWeight.Black else FontWeight.Medium,
+                        modifier = Modifier
+                            .tabAnchor(tabs, tab)
+                            .quietSelectable(selected) {
+                                if (activeTab != tab) {
+                                    model.selectTab(tab)
+                                } else if (pagerState.currentPage != index || pagerState.currentPageOffsetFraction != 0f) {
+                                    scope.launch {
+                                        pagerState.animateScrollToPage(
+                                            page = index,
+                                            animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow),
+                                        )
+                                    }
+                                }
+                            }
+                            .heightIn(min = 44.dp)
+                            .padding(bottom = 8.dp)
+                            .wrapContentHeight(Alignment.Bottom)
+                            .testTag(if (isFavorites) "library_favorites" else "library_history"),
+                    )
                 }
             }
-            if (canManage) {
-                TextButton(
-                    onClick = { managing = !managing },
-                    modifier = Modifier.testTag("library_manage"),
-                ) {
-                    Text(
-                        text = if (managing) "完成" else "管理",
-                        color = if (managing) AccentInk else Muted,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                    )
+            Spacer(Modifier.weight(1f))
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(bottom = 2.dp),
+            ) {
+                if (!managing) {
+                    TextButton(
+                        onClick = { showTabOrderSheet = true },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        modifier = Modifier
+                            .semantics { contentDescription = "调整标签顺序" }
+                            .testTag("library_tab_order"),
+                    ) {
+                        Icon(AppIcons.SwapHoriz, contentDescription = null, tint = Muted, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("顺序", color = Muted, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    }
+                }
+                if (managing && history && activeEntries.isNotEmpty()) {
+                    TextButton(
+                        onClick = { confirmClear = true },
+                        modifier = Modifier.testTag("clear_$kind"),
+                    ) {
+                        Text("清空", color = AccentInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                if (canManage) {
+                    TextButton(
+                        onClick = { managing = !managing },
+                        modifier = Modifier.testTag("library_manage"),
+                    ) {
+                        Text(
+                            text = if (managing) "完成" else "管理",
+                            color = if (managing) AccentInk else Muted,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
                 }
             }
         }
 
-        val itemPrefix = if (history) "history" else "favorite"
-        val error = state.libraryError ?: if (history) state.historyError else state.chaseFavoritesError
+        HorizontalPager(
+            state = pagerState,
+            key = { page -> order.tabAt(page) },
+            beyondViewportPageCount = 0,
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .testTag("library_pager"),
+        ) { page ->
+            val pageTab = order.tabAt(page)
+            val pageHistory = pageTab == AppTab.HISTORY
+            CinemaChasePage(
+                state = state,
+                model = model,
+                account = account,
+                accountModel = accountModel,
+                owner = owner,
+                history = pageHistory,
+                managing = managing && pageTab == activeTab,
+                columns = columns,
+                historyById = historyById,
+                listState = if (pageHistory) historyListState else favoritesListState,
+                accountAction = if (pageHistory) null else accountAction,
+                onAccountAction = { accountAction = it },
+                onConfirmClearFavorites = { confirmClear = true },
+            )
+        }
+    }
+
+    if (confirmClear) LocalClearDialog(history, model) { confirmClear = false }
+    if (showTabOrderSheet) {
+        LibraryTabOrderSheet(
+            current = order,
+            onDismiss = { showTabOrderSheet = false },
+            onSelect = { nextOrder ->
+                showTabOrderSheet = false
+                if (nextOrder != order) {
+                    model.setLibraryTabOrder(nextOrder)
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun CinemaChasePage(
+    state: HongguoUiState,
+    model: HongguoViewModel,
+    account: AccountState,
+    accountModel: AccountViewModel,
+    owner: String?,
+    history: Boolean,
+    managing: Boolean,
+    columns: Int,
+    historyById: Map<String, LibraryEntry>,
+    listState: LazyListState,
+    accountAction: Pair<String, String>?,
+    onAccountAction: (Pair<String, String>?) -> Unit,
+    onConfirmClearFavorites: () -> Unit,
+) {
+    val kind = if (history) "history" else "favorites"
+    val itemPrefix = if (history) "history" else "favorite"
+    val activeEntries = if (history) state.history else state.chaseFavorites.map { it.entry }
+    val error = state.libraryError ?: if (history) state.historyError else state.chaseFavoritesError
+
+    Column(Modifier.fillMaxSize()) {
         accountAction?.takeIf { owner == null || it.first == owner }?.let { (_, id) ->
             val busy = id in account.favoriteBusyIds
             val uncertain = id in account.favoriteUncertainIds
@@ -158,7 +340,7 @@ internal fun CinemaChaseScreen(
                 uncertain -> account.message ?: "本次收藏变更尚未确认。"
                 else -> account.message
             }
-            if (message != null) Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+            if (message != null) Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
                 AccountNotice(message, when {
                     busy -> null
                     uncertain -> "核对状态"
@@ -167,13 +349,14 @@ internal fun CinemaChaseScreen(
                     if (uncertain) {
                         if (owner != null && owner == accountModel.ownerKey) accountModel.resolveFavorite(id)
                     } else {
-                        accountAction = null
+                        onAccountAction(null)
                         accountModel.consumeMessage()
                     }
                 }, enabled = !busy && (!uncertain || owner != null), tag = "chase_favorite_feedback")
             }
         }
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
@@ -226,7 +409,7 @@ internal fun CinemaChaseScreen(
                     if (managing && history) {
                         Text("从本设备移除", color = AccentInk, fontSize = 11.sp)
                     } else if (managing && state.historyOwnerId == null && state.favorites.isNotEmpty()) {
-                        TextButton(onClick = { confirmClear = true }, modifier = Modifier.testTag("clear_favorites")) {
+                        TextButton(onClick = onConfirmClearFavorites, modifier = Modifier.testTag("clear_favorites")) {
                             Text("清空", color = AccentInk, fontSize = 12.sp)
                         }
                     }
@@ -310,7 +493,7 @@ internal fun CinemaChaseScreen(
                                 } else {
                                     if (favorite.inAccount && owner != null) {
                                         accountModel.consumeMessage()
-                                        accountAction = owner to entry.card.id
+                                        onAccountAction(owner to entry.card.id)
                                     }
                                     model.removeFavorite(entry.card)
                                 }
@@ -322,8 +505,141 @@ internal fun CinemaChaseScreen(
             }
         }
     }
+}
 
-    if (confirmClear) LocalClearDialog(history, model) { confirmClear = false }
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LibraryTabOrderSheet(
+    current: LibraryTabOrder,
+    onDismiss: () -> Unit,
+    onSelect: (LibraryTabOrder) -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = CardSurface,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(start = 20.dp, end = 20.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "调整标签顺序",
+                    color = Ink,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = "设置顶部「收藏」与「历史」的排列顺序，排在首位的标签将作为进入片单时的默认页面。",
+                    color = Muted,
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp,
+                )
+            }
+
+            LibraryTabOrder.entries.forEach { option ->
+                LibraryTabOrderOption(
+                    order = option,
+                    selected = current == option,
+                    onClick = { onSelect(option) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LibraryTabOrderOption(
+    order: LibraryTabOrder,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val favoritesFirst = order == LibraryTabOrder.FAVORITES_FIRST
+    val firstLabel = if (favoritesFirst) "收藏" else "历史"
+    val secondLabel = if (favoritesFirst) "历史" else "收藏"
+    val subtitle = if (favoritesFirst) "默认展示「收藏」，左滑切换到历史" else "默认展示「历史」，左滑切换到收藏"
+    val tag = "library_order_${order.key}"
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        color = if (selected) SoftOrange else Canvas,
+        border = BorderStroke(1.dp, if (selected) AccentBorder else Line),
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics { this.selected = selected }
+            .testTag(tag),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    LibraryOrderStepPill(index = 1, label = firstLabel, primary = true)
+                    Icon(AppIcons.ChevronRight, contentDescription = null, tint = Muted, modifier = Modifier.size(14.dp))
+                    LibraryOrderStepPill(index = 2, label = secondLabel, primary = false)
+                }
+                Text(
+                    text = subtitle,
+                    color = if (selected) AccentInk else Muted,
+                    fontSize = 12.sp,
+                )
+            }
+            if (selected) {
+                Box(
+                    modifier = Modifier
+                        .size(24.dp)
+                        .clip(CircleShape)
+                        .background(Orange),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(AppIcons.Check, contentDescription = "已选择", tint = OnOrange, modifier = Modifier.size(14.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LibraryOrderStepPill(index: Int, label: String, primary: Boolean) {
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = if (primary) Orange.copy(alpha = 0.14f) else CardSurface,
+        border = if (primary) null else BorderStroke(1.dp, Line),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = index.toString(),
+                color = if (primary) AccentInk else Muted,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                text = label,
+                color = if (primary) Ink else Muted,
+                fontSize = 13.sp,
+                fontWeight = if (primary) FontWeight.Bold else FontWeight.Medium,
+            )
+        }
+    }
 }
 
 @Composable

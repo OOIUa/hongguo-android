@@ -77,6 +77,26 @@ class AppThemeStyleTest {
         }
     }
 
+    @Test
+    fun libraryTabOrderPersistsStableKeysAndResolvesDefaultTab() {
+        assertEquals(listOf("favorites_first", "history_first"), LibraryTabOrder.entries.map { it.key })
+        LibraryTabOrder.entries.forEach { assertEquals(it, LibraryTabOrder.fromKey(it.key)) }
+        assertEquals(LibraryTabOrder.FAVORITES_FIRST, LibraryTabOrder.fromKey(null))
+        assertEquals(LibraryTabOrder.FAVORITES_FIRST, LibraryTabOrder.fromKey("unknown"))
+
+        assertEquals(AppTab.FAVORITES, LibraryTabOrder.FAVORITES_FIRST.defaultTab)
+        assertEquals(0, LibraryTabOrder.FAVORITES_FIRST.indexOf(AppTab.FAVORITES))
+        assertEquals(1, LibraryTabOrder.FAVORITES_FIRST.indexOf(AppTab.HISTORY))
+        assertEquals(AppTab.HISTORY, LibraryTabOrder.FAVORITES_FIRST.tabAt(1))
+        assertEquals(LibraryTabOrder.HISTORY_FIRST, LibraryTabOrder.FAVORITES_FIRST.toggled())
+
+        assertEquals(AppTab.HISTORY, LibraryTabOrder.HISTORY_FIRST.defaultTab)
+        assertEquals(0, LibraryTabOrder.HISTORY_FIRST.indexOf(AppTab.HISTORY))
+        assertEquals(1, LibraryTabOrder.HISTORY_FIRST.indexOf(AppTab.FAVORITES))
+        assertEquals(AppTab.FAVORITES, LibraryTabOrder.HISTORY_FIRST.tabAt(1))
+        assertEquals(LibraryTabOrder.FAVORITES_FIRST, LibraryTabOrder.HISTORY_FIRST.toggled())
+    }
+
     private fun contrast(a: Color, b: Color): Double {
         val la = a.luminance() + .05
         val lb = b.luminance() + .05

@@ -38,6 +38,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.sin
 
 /**
@@ -108,6 +110,40 @@ internal fun Modifier.slidingIndicator(state: TabIndicatorState, selected: Any, 
         drawRoundRect(color, topLeft = Offset(left + (tabWidth - w) / 2f, size.height - h - bottom.toPx()),
             size = Size(w, h), cornerRadius = CornerRadius(h / 2f))
     }
+}
+
+/**
+ * Short underline that tracks a pager's live fractional position inside [drawBehind],
+ * gliding continuously under the finger during swipes and stretching gently mid-transition.
+ */
+internal fun Modifier.pagerSlidingIndicator(
+    state: TabIndicatorState,
+    keys: List<Any>,
+    position: () -> Float,
+    color: Color,
+    width: Dp? = 18.dp,
+    height: Dp = 3.dp,
+    bottom: Dp = 0.dp,
+): Modifier = drawBehind {
+    if (keys.isEmpty()) return@drawBehind
+    val p = position().coerceIn(0f, keys.lastIndex.toFloat())
+    val fromIndex = floor(p).toInt().coerceIn(0, keys.lastIndex)
+    val toIndex = ceil(p).toInt().coerceIn(0, keys.lastIndex)
+    val fromBounds = state.bounds[keys[fromIndex]] ?: return@drawBehind
+    val toBounds = state.bounds[keys[toIndex]] ?: fromBounds
+    val frac = (p - fromIndex).coerceIn(0f, 1f)
+    val left = fromBounds.first + (toBounds.first - fromBounds.first) * frac
+    val tabWidth = fromBounds.second + (toBounds.second - fromBounds.second) * frac
+    val stretch = sin(PI * frac).toFloat()
+    val base = width?.toPx() ?: tabWidth
+    val w = base * (1f + .7f * stretch)
+    val h = height.toPx()
+    drawRoundRect(
+        color = color,
+        topLeft = Offset(left + (tabWidth - w) / 2f, size.height - h - bottom.toPx()),
+        size = Size(w, h),
+        cornerRadius = CornerRadius(h / 2f),
+    )
 }
 
 /** Filled capsule behind the selected segment of a segmented control, sliding between segments. */

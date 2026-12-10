@@ -167,6 +167,7 @@ data class HongguoUiState(
     val themeStyle: AppThemeStyle = AppThemeStyle.IMMERSIVE,
     val themeMode: ThemeMode? = null,
     val navBarStyle: NavBarStyle = NavBarStyle.CLASSIC,
+    val libraryTabOrder: LibraryTabOrder = LibraryTabOrder.FAVORITES_FIRST,
     val themeOnboardingPending: Boolean = false,
     /** Confirmation after the first-launch picker; cleared only once the snackbar has been shown. */
     val themeHint: String? = null,
@@ -222,6 +223,7 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
         themeMode = ThemeMode.stored(preferences.getString(ThemePreferences.MODE, null),
             preferences.getBoolean(ThemePreferences.DARK_FOLLOWS_SYSTEM, false)),
         navBarStyle = NavBarStyle.resolve(preferences.getString(ThemePreferences.NAV_BAR_STYLE, null), SystemRom.isHyperOs),
+        libraryTabOrder = LibraryTabOrder.fromKey(preferences.getString(ThemePreferences.LIBRARY_TAB_ORDER, null)),
         themeOnboardingPending = !preferences.getBoolean(ThemePreferences.ONBOARDING_DONE, false) ||
             preferences.getInt(ThemePreferences.ONBOARDING_VERSION, 1) < ThemePreferences.CURRENT_ONBOARDING_VERSION))
     val state = mutableState.asStateFlow()
@@ -561,6 +563,8 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun selectTab(tab: AppTab) = navigate(tab, rememberOrigin = true)
+
+    fun openLibraryTab() = selectTab(state.value.libraryTabOrder.defaultTab)
 
     private fun navigate(tab: AppTab, rememberOrigin: Boolean) {
         val enteringSearchFresh = rememberOrigin && tab == AppTab.SEARCH && state.value.tab != AppTab.SEARCH
@@ -1049,6 +1053,10 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
     fun setNavBarStyle(style: NavBarStyle) {
         preferences.edit { putString(ThemePreferences.NAV_BAR_STYLE, style.key) }
         mutableState.update { it.copy(navBarStyle = style) }
+    }
+    fun setLibraryTabOrder(order: LibraryTabOrder) {
+        preferences.edit { putString(ThemePreferences.LIBRARY_TAB_ORDER, order.key) }
+        mutableState.update { it.copy(libraryTabOrder = order) }
     }
     fun setThemeMode(mode: ThemeMode) {
         preferences.edit { putString(ThemePreferences.MODE, mode.key) }

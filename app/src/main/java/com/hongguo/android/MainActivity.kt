@@ -188,10 +188,13 @@ class MainActivity : ComponentActivity() {
                     val glassOverVideo = floatingNav && feedDark && previewSurfaceVisible
                     // The scaffold also paints the safe areas outside the feed's padded bounds.
                     val screenCanvas = if (feedDark) Color.Black else Canvas
+                    val selectNavTab: (AppTab) -> Unit = { tab ->
+                        if (tab == AppTab.FAVORITES) model.openLibraryTab() else model.selectTab(tab)
+                    }
                     Row(Modifier.fillMaxSize()) {
                     if (wide && showNav && !floatingNav) {
                         HongguoTheme(layout, dark = dark || feedDark, applyToWindow = false) {
-                            AppNavigationRail(state.tab, model::selectTab, layout)
+                            AppNavigationRail(state.tab, selectNavTab, layout)
                         }
                     }
                     Box(Modifier.weight(1f).fillMaxHeight()) {
@@ -199,7 +202,7 @@ class MainActivity : ComponentActivity() {
                         snackbarHost = { SnackbarHost(snackbar, Modifier.testTag("app_snackbar")
                             .padding(start = railClearance, bottom = if (glassBottom) 76.dp else 0.dp)) }, bottomBar = {
                         if (showNav && !floatingNav && !wide) HongguoTheme(layout, dark = dark || feedDark, applyToWindow = false) {
-                            AppNavigation(state.tab, model::selectTab, style = layout)
+                            AppNavigation(state.tab, selectNavTab, style = layout)
                         }
                     }) { insets ->
                         val direction = LocalLayoutDirection.current
@@ -219,10 +222,17 @@ class MainActivity : ComponentActivity() {
                         CompositionLocalProvider(LocalNavClearance provides navClearance) {
                         // A detail page keeps drawing its last state while it slides out after 返回.
                         val lastDetail = remember { LastDetailState() }
+                        var lastLibraryTab by remember { mutableStateOf(state.libraryTabOrder.defaultTab) }
                         SideEffect {
                             if (showDetailPage) state.selectedCard?.let { lastDetail.key = "detail_${it.id}"; lastDetail.state = state }
+                            if (state.tab == AppTab.FAVORITES || state.tab == AppTab.HISTORY) lastLibraryTab = state.tab
                         }
-                        val screenKey = if (showDetailPage) "detail_${state.selectedCard!!.id}" else "tab_${state.tab.name}"
+                        // Favorites and History share one page host so switching tabs animates inside CinemaChaseScreen.
+                        val screenKey = when {
+                            showDetailPage -> "detail_${state.selectedCard!!.id}"
+                            state.tab == AppTab.HISTORY -> "tab_${AppTab.FAVORITES.name}"
+                            else -> "tab_${state.tab.name}"
+                        }
                         Column(Modifier.fillMaxSize()
                             .then(if (floatingNav && !glassOverVideo) Modifier.glassBackdropSource(backdrop).background(screenCanvas) else Modifier)
                             .padding(pagePadding).semantics { testTagsAsResourceId = true }) {
@@ -251,7 +261,10 @@ class MainActivity : ComponentActivity() {
                             else if (key.startsWith("detail_")) Unit
                             else {
                             val keyTab = AppTab.valueOf(key.removePrefix("tab_"))
-                            val tabState = if (state.tab == keyTab) state else state.copy(tab = keyTab)
+                            val resolvedTab = if (keyTab == AppTab.FAVORITES) {
+                                if (state.tab == AppTab.FAVORITES || state.tab == AppTab.HISTORY) state.tab else lastLibraryTab
+                            } else keyTab
+                            val tabState = if (state.tab == resolvedTab) state else state.copy(tab = resolvedTab)
                             when (keyTab) {
                                 AppTab.HOME -> when (layout) {
                                     AppThemeStyle.IMMERSIVE -> HongguoTheme(layout, dark = true, applyToWindow = false) {
@@ -347,7 +360,7 @@ class MainActivity : ComponentActivity() {
                                 .padding(start = GlassRailMargin, top = GlassRailMargin, bottom = GlassRailMargin)
                                 .size(GlassRailWidth, 256.dp)
                             else Modifier.align(Alignment.BottomCenter)
-                            AppNavigation(state.tab, model::selectTab, placement,
+                            AppNavigation(state.tab, selectNavTab, placement,
                                 style = layout, backdrop = backdrop, vertical = glassRail, overVideo = glassOverVideo)
                         }
                         }

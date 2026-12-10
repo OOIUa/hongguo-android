@@ -608,6 +608,17 @@ internal object AppIcons {
         }
     }
 
+    val SwapHoriz: ImageVector by lazy {
+        icon("SwapHoriz") {
+            strokePath(width = 1.85f) {
+                moveTo(5.4f, 8.4f); lineTo(18.4f, 8.4f)
+                moveTo(15.2f, 5.2f); lineTo(18.4f, 8.4f); lineTo(15.2f, 11.6f)
+                moveTo(18.6f, 15.6f); lineTo(5.6f, 15.6f)
+                moveTo(8.8f, 12.4f); lineTo(5.6f, 15.6f); lineTo(8.8f, 18.8f)
+            }
+        }
+    }
+
     val MoreVert: ImageVector by lazy {
         icon("MoreVert") {
             fillPath {
