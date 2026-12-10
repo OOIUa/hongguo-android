@@ -89,7 +89,14 @@ data class CloudLike(val series: Series,val likedAt: Long)
 /** Counters of the signed-in account; null when the platform does not report one. */
 data class CloudStats(val follows: Int? = null, val fans: Int? = null, val likes: Int? = null, val signature: String = "")
 
-data class CloudReservation(val series: Series,val online: Boolean,val publishAt: Long,val publishText: String="")
+data class CloudReservation(
+    val series: Series,
+    val online: Boolean,
+    val publishAt: Long,
+    val publishText: String = "",
+    /** Deletion uses the reservation item key, which can differ from the playback series ID. */
+    val itemId: String = "",
+)
 
 class CloudAccountClient internal constructor(
     http: OkHttpClient,
@@ -348,35 +355,55 @@ class CloudAccountClient internal constructor(
     }
     /** Protocol reference: charlie901208/HGTV feat/phone-login, accountReserves.
      * Keep the two upstream categories separate; an unpublished series is never playable.
-     * Paginates up to 100 items and backfills missing upcoming release times from the official search card.
+     * A regular shelf refresh fetches up to 100 items. Confirmation reads every page or throws.
      */
-    fun reservations(credentials: AccountCredentials,online: Boolean): List<CloudReservation> {
+    fun reservations(credentials: AccountCredentials, online: Boolean, requireComplete: Boolean = false): List<CloudReservation> {
         val collected = ArrayList<CloudReservation>()
         val seen = LinkedHashSet<String>()
         val pageSize = 20
-        for (page in 0 until 5) {
-            val offset = page * pageSize
+        val pageLimit = if (requireComplete) 50 else 5
+        var offset = 0
+        var page = 0
+        var sessionId = ""
+        while (page < pageLimit) {
             val raw = try {
                 json(credentials,"/reading/user/subscribe/list/v0/",mapOf(
                     "offset" to offset.toString(),"limit" to pageSize.toString(),"is_online" to online.toString(),"tab_type" to "13",
-                    "subscribe_order_type" to "0","swipe_type" to "0","need_calendar_schema" to "false","subscribe_offset" to offset.toString()))
+                    "subscribe_order_type" to "0","swipe_type" to "0","need_calendar_schema" to "false","subscribe_offset" to offset.toString()) +
+                    sessionId.takeIf { it.isNotEmpty() }?.let { mapOf("session_id" to it) }.orEmpty())
             } catch (problem: AccountProtocolException) {
-                if (page == 0 || problem.requiresLogin) throw problem
+                if (requireComplete || page == 0 || problem.requiresLogin) throw problem
                 break
             } catch (error: IOException) {
-                if (page == 0) throw error
+                if (requireComplete || page == 0) throw error
                 break
             }
+            val data = raw.optJSONObject("data") ?: throw IOException("预约数据格式已变化，请稍后重试")
+            val count = reservationItems(data).length()
             val pageRows = parseReservations(raw, online)
+            if (requireComplete && count != pageRows.size) throw IOException("预约列表中有无法核对的条目")
             var added = 0
             for (row in pageRows) {
-                if (seen.add(row.series.id)) {
+                if (seen.add(row.itemId.ifBlank { row.series.id })) {
                     collected.add(row)
                     added++
                 }
             }
-            if (pageRows.size < pageSize || added == 0) break
+            val hasMore = data.opt("has_more") as? Boolean
+            if (requireComplete && data.has("has_more") && !data.isNull("has_more") && hasMore == null) {
+                throw IOException("预约列表分页格式已变化")
+            }
+            if (hasMore == false || (hasMore == null && count < pageSize)) break
+            val nextOffset = data.optInt("next_offset", -1)
+            if (added == 0 || (hasMore == true && nextOffset <= offset)) {
+                if (requireComplete) throw IOException("预约列表分页未完整返回")
+                break
+            }
+            sessionId = data.str("session_id").ifEmpty { sessionId }
+            offset = if (nextOffset > offset) nextOffset else offset + pageSize
+            page++
         }
+        if (requireComplete && page == pageLimit) throw IOException("预约列表分页未完整返回")
         val rows = collected.toList()
         if (!online) {
             var enriched = 0
@@ -411,6 +438,19 @@ class CloudAccountClient internal constructor(
             .put("subscribe_source",0).toString().toByteArray()
         json(credentials,"/reading/bookapi/search/uncover_subscribe/v1/",body=body,gzip=true)
     }
+
+    fun cancelReservation(credentials: AccountCredentials, reservation: CloudReservation) {
+        require(reservation.itemId.isNotBlank()) { "预约记录缺少可取消的编号" }
+        val body = JSONObject().put("item_id", JSONArray().put(reservation.itemId))
+            .put("all_select", false).put("not_del_item_id", JSONArray())
+            .put("is_online", reservation.online).put("tab_type", 13)
+        val data = json(credentials, RESERVATION_DELETE_PATH, body = body.toString().toByteArray())
+            .optJSONObject("data")
+        if (data != null && data.has("del_fail_list") && !data.isNull("del_fail_list")) {
+            val failures = data.optJSONArray("del_fail_list") ?: throw IOException("取消预约结果格式已变化")
+            if (failures.length() > 0) throw AccountProtocolException("红果未取消这项预约", businessRefusal = true)
+        }
+    }
     fun upload(credentials: AccountCredentials,progress: CloudProgress,episodeCount: Int) {
         require(progress.series.id.matches(Regex("[0-9]{1,30}")) && progress.episodeId.matches(Regex("[0-9]{1,30}")))
         require(progress.episodeIndex in 0 until Int.MAX_VALUE) { "分集位置无效" }
@@ -424,6 +464,7 @@ class CloudAccountClient internal constructor(
         json(credentials,"/reading/bookapi/read_progress/upload/v1/",body=body)
     }
     companion object {
+        private const val RESERVATION_DELETE_PATH = "/reading/user/subscribe/delete/v0/"
         private const val FAVORITE_DETAIL_LIMIT = 200
         private const val DETAIL_BATCH_SIZE = 20
         private const val DEFAULT_RESPONSE_LIMIT = 2 * 1024 * 1024
@@ -498,19 +539,28 @@ class CloudAccountClient internal constructor(
             if(rows.length()>0 && result.isEmpty()) throw IOException("账户收藏条目格式已变化")
             return result.sortedByDescending { it.collectedAt }.distinctBy { it.series.id }
         }
-        fun parseReservations(raw: JSONObject,online: Boolean): List<CloudReservation> {
-            val data=raw.optJSONObject("data") ?: throw IOException("预约数据格式已变化，请稍后重试")
+        private fun reservationItems(data: JSONObject): JSONArray {
             // A null list is the upstream's empty category; missing/non-array data is an error.
             if(!data.has("subscribe_items")) throw IOException("预约列表格式已变化，请稍后重试")
-            val rows=if(data.isNull("subscribe_items")) JSONArray() else data.optJSONArray("subscribe_items")
+            return if(data.isNull("subscribe_items")) JSONArray() else data.optJSONArray("subscribe_items")
                 ?: throw IOException("预约列表格式已变化，请稍后重试")
+        }
+
+        fun parseReservations(raw: JSONObject,online: Boolean): List<CloudReservation> {
+            val data=raw.optJSONObject("data") ?: throw IOException("预约数据格式已变化，请稍后重试")
+            val rows=reservationItems(data)
             val result=rows.objects().mapNotNull { row ->
                 val video=row.optJSONObject("subscribe_data") ?: row.optJSONObject("video_data") ?: row
+                val itemId = when (val item = row.opt("item_id")) {
+                    is String -> item
+                    is Number -> item.toString()
+                    else -> ""
+                }
                 val seriesId=video.str("series_id").ifBlank { row.str("series_id") }.ifBlank { row.str("book_id") }
                 // Unpublished entries use a flat reservation item, without a playable series ID.
                 // Namespace that key so it can never be mistaken for a playback ID.
                 val id=if(seriesId.matches(Regex("[0-9]{1,30}"))) seriesId
-                    else if(!online && video===row && row.str("item_id").matches(Regex("[0-9]{1,30}"))) "reservation:"+row.str("item_id")
+                    else if(!online && video===row && itemId.matches(Regex("[0-9]{1,30}"))) "reservation:"+itemId
                     else return@mapNotNull null
                 val title=row.str("series_title").ifBlank { video.str("title") }.ifBlank { video.str("book_name") }.ifBlank { row.str("name") }
                 if(title.isBlank()) return@mapNotNull null
@@ -530,8 +580,8 @@ class CloudAccountClient internal constructor(
                     row.str("online_time_text"), video.str("online_time_text"),
                 ).firstOrNull { it.isNotBlank() }.orEmpty()
                 val series=Series(id,title,cleanUrl(cover),video.str("video_desc").ifBlank { row.str("abstract") }.ifBlank { row.str("item_desc") },if(online) episodeBadge(video).ifBlank { episodeBadge(row) }.ifBlank { "已上线" } else "待上线",video.str("category"))
-                CloudReservation(series,online,stamp,publishText)
-            }.distinctBy { it.series.id }
+                CloudReservation(series,online,stamp,publishText,itemId)
+            }
             if(rows.length()>0 && result.isEmpty()) throw IOException("预约条目格式已变化，请稍后重试")
             return result
         }

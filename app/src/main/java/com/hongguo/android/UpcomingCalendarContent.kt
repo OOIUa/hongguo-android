@@ -216,6 +216,7 @@ internal fun UpcomingCalendarContent(
         if (showMine) {
             UpcomingScheduleList(
                 account = account,
+                accountModel = accountModel,
                 onOpenDrama = model::openDrama,
                 onOpenAccount = { model.selectTab(AppTab.ACCOUNT) },
                 onRefresh = accountModel::refresh,
@@ -232,6 +233,11 @@ internal fun UpcomingCalendarContent(
                     OfficialUpcomingRow(
                         entry = entry,
                         showConnector = index < board.entries.lastIndex,
+                        reservationAction = {
+                            if (signedIn) account.reservationCard(entry.series.id)?.let {
+                                CancelReservationButton(it, account, accountModel)
+                            }
+                        },
                     )
                 }
                 when {
@@ -274,7 +280,11 @@ private fun UpcomingBoardTab(label: String, selected: Boolean, tag: String, onSe
 }
 
 @Composable
-private fun OfficialUpcomingRow(entry: UpcomingRankEntry, showConnector: Boolean) {
+private fun OfficialUpcomingRow(
+    entry: UpcomingRankEntry,
+    showConnector: Boolean,
+    reservationAction: @Composable () -> Unit,
+) {
     val series = entry.series
     val publishText = entry.expectedPublishText.ifBlank { "待公布上线时间" }
     val (topStamp, bottomStamp) = parseScheduleTearOff(publishText)
@@ -391,6 +401,7 @@ private fun OfficialUpcomingRow(entry: UpcomingRankEntry, showConnector: Boolean
                             }
                         }
                     }
+                    reservationAction()
                 }
             }
         }

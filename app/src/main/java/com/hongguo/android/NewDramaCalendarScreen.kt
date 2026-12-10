@@ -533,6 +533,7 @@ private fun CalendarFeaturedLeadCard(
 @Composable
 internal fun UpcomingScheduleList(
     account: com.hongguo.account.AccountState,
+    accountModel: AccountViewModel,
     onOpenDrama: (DramaCard) -> Unit,
     onOpenAccount: () -> Unit,
     onRefresh: () -> Unit,
@@ -623,6 +624,7 @@ internal fun UpcomingScheduleList(
                                 Text("全 ${entry.card.episodeCount} 集", color = Muted, fontSize = 11.sp)
                             }
                             Text("已上线 · 点击立即观看", color = StatusOk, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                            CancelReservationButton(entry.card, account, accountModel)
                         }
                         Surface(shape = CircleShape, color = Orange) {
                             Text(
@@ -673,6 +675,7 @@ internal fun UpcomingScheduleList(
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(entry.card.title, color = Ink, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             Text(label, color = AccentInk, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            CancelReservationButton(entry.card, account, accountModel)
                         }
                     }
                 }

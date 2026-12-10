@@ -268,18 +268,23 @@ internal fun LazyListScope.cloudLibraryItems(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             row.forEach { entry ->
-                AccountLibraryCell(
-                    entry = entry,
-                    section = selectedSection,
-                    canOpen = selectedSection != AccountSection.RESERVATIONS || entry.card.id in state.reservationOnlineIds,
-                    uncertain = entry.card.id in state.favoriteUncertainIds,
-                    favoriteBusy = entry.card.id in state.favoriteBusyIds,
-                    modifier = Modifier.weight(1f),
-                    onOpen = { onOpenLibrary(entry) },
-                    onRemove = { onRemove(entry) },
-                    onResolve = { accountModel.resolveFavorite(entry.card.id) },
-                    releaseText = state.reservationReleaseTexts[entry.card.id].orEmpty(),
-                )
+                Column(Modifier.weight(1f)) {
+                    AccountLibraryCell(
+                        entry = entry,
+                        section = selectedSection,
+                        canOpen = selectedSection != AccountSection.RESERVATIONS || entry.card.id in state.reservationOnlineIds,
+                        uncertain = entry.card.id in state.favoriteUncertainIds,
+                        favoriteBusy = entry.card.id in state.favoriteBusyIds,
+                        modifier = Modifier.fillMaxWidth(),
+                        onOpen = { onOpenLibrary(entry) },
+                        onRemove = { onRemove(entry) },
+                        onResolve = { accountModel.resolveFavorite(entry.card.id) },
+                        releaseText = state.reservationReleaseTexts[entry.card.id].orEmpty(),
+                    )
+                    if (selectedSection == AccountSection.RESERVATIONS) {
+                        CancelReservationButton(entry.card, state, accountModel)
+                    }
+                }
             }
             repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
         }

@@ -70,11 +70,19 @@ class AccountRepositoryTest {
         var reserveError: Exception? = null
         var afterReserve: (() -> Unit)? = null
         var reservationsError: Exception? = null
+        val cancelledReservations = mutableListOf<Pair<String, Boolean>>()
+        var completeCancellation = true
+        var afterCancellation: (() -> Unit)? = null
         override fun reserve(credentials: AccountCredentials, work: com.hongguo.account.protocol.RelatedWork) {
             reserveError?.let { throw it }
             reserved += work.series.id
             if (applyReserve) reservationsValue = reservationsValue + CloudReservation(work.series, false, 0)
             afterReserve?.invoke()
+        }
+        override fun cancelReservation(credentials: AccountCredentials, reservation: CloudReservation) {
+            cancelledReservations += reservation.itemId to reservation.online
+            if (completeCancellation) reservationsValue = reservationsValue.filterNot { it.itemId == reservation.itemId }
+            afterCancellation?.invoke()
         }
         var profileValue = CloudProfile(uid, "测试账号")
         var profileError: Exception? = null
@@ -220,6 +228,80 @@ class AccountRepositoryTest {
         val repo = repository(signedStore(), api); runCurrent()
         repo.reserve(upcomingWork, repo.ownerKey); runCurrent()
         assertTrue(api.reserved.isEmpty())
+    }
+
+    @Test fun cancellingAListedWorkUsesItsRawReservationIdentityAndRefreshesTheShelf() = runTest {
+        val itemId = "7500000000000000001"
+        val api = Gateway().apply { reservationsValue = listOf(CloudReservation(series, true, 0, itemId = itemId)) }
+        val store = signedStore(AccountCache(reservations = listOf(LibraryEntry(card))))
+        val repo = repository(store, api); runCurrent()
+
+        repo.cancelReservation(card, repo.ownerKey)
+        repo.cancelReservation(card, repo.ownerKey)
+        runCurrent()
+
+        assertEquals(listOf(itemId to true), api.cancelledReservations)
+        assertTrue(repo.state.value.reservations.isEmpty())
+        assertTrue(repo.state.value.reservationOnlineIds.isEmpty())
+        assertTrue(repo.state.value.reservationItemIds.isEmpty())
+        assertTrue(repo.state.value.reservationBusyIds.isEmpty())
+        assertEquals("已确认云端取消预约成功", repo.state.value.reservationResult?.message)
+        assertTrue(store.value.accounts.getValue(uid).reservations.isEmpty())
+    }
+
+    @Test fun aReservationThatMovesToTheOnlineListIsNotConfirmedCancelled() = runTest {
+        val itemId = "7500000000000000001"
+        val upcoming = series.copy(id = "reservation:$itemId")
+        val api = Gateway().apply {
+            reservationsValue = listOf(CloudReservation(upcoming, false, 0, itemId = itemId))
+            afterCancellation = { reservationsValue = listOf(CloudReservation(series, true, 0, itemId = itemId)) }
+        }
+        val repo = repository(signedStore(), api); runCurrent()
+
+        repo.cancelReservation(card.copy(id = upcoming.id), repo.ownerKey); runCurrent()
+
+        assertEquals(listOf(itemId to false), api.cancelledReservations)
+        assertEquals(series.id, repo.state.value.reservations.single().card.id)
+        assertTrue(repo.state.value.reservationResult!!.message.contains("未确认"))
+    }
+
+    @Test fun cancellationFindsTheSameItemWhenTheSeriesIdChangesBeforeTheWrite() = runTest {
+        val itemId = "7500000000000000001"
+        val api = Gateway().apply { reservationsValue = listOf(CloudReservation(series, false, 0, itemId = itemId)) }
+        val repo = repository(signedStore(), api); runCurrent()
+        val onlineSeries = series.copy(id = "7300000000000000002")
+        api.reservationsValue = listOf(CloudReservation(onlineSeries, true, 0, itemId = itemId))
+
+        repo.cancelReservation(card, repo.ownerKey); runCurrent()
+
+        assertEquals(listOf(itemId to true), api.cancelledReservations)
+        assertTrue(repo.state.value.reservations.isEmpty())
+        assertEquals("已确认云端取消预约成功", repo.state.value.reservationResult?.message)
+    }
+
+    @Test fun missingRawReservationIdPreventsASpeculativeWrite() = runTest {
+        val api = Gateway().apply { reservationsValue = listOf(CloudReservation(series, false, 0)) }
+        val repo = repository(signedStore(), api); runCurrent()
+
+        repo.cancelReservation(card, repo.ownerKey); runCurrent()
+
+        assertTrue(api.cancelledReservations.isEmpty())
+        assertEquals(series.id, repo.state.value.reservations.single().card.id)
+        assertTrue(repo.state.value.reservationResult!!.message.contains("编号"))
+    }
+
+    @Test fun cancellationDoesNotClearTheShelfWhenReadbackFails() = runTest {
+        val api = Gateway().apply {
+            reservationsValue = listOf(CloudReservation(series, false, 0, itemId = "7500000000000000001"))
+            afterCancellation = { reservationsError = IOException("page failed") }
+        }
+        val repo = repository(signedStore(), api); runCurrent()
+
+        repo.cancelReservation(card, repo.ownerKey); runCurrent()
+
+        assertEquals(1, api.cancelledReservations.size)
+        assertEquals(series.id, repo.state.value.reservations.single().card.id)
+        assertTrue(repo.state.value.reservationResult!!.message.contains("不确定"))
     }
 
     @Test fun refusedReadAfterAcknowledgedReservationDoesNotClaimTheWriteWasRefused() = runTest {

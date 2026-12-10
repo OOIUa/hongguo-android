@@ -6,8 +6,10 @@ import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.hongguo.account.ReservationResult
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
@@ -37,6 +39,26 @@ class ReservationResultUiTest(private val style: AppThemeStyle) {
         compose.onNodeWithTag("reservation_result_dismiss").performClick()
         compose.onNodeWithTag("reservation_result").assertDoesNotExist()
         compose.runOnIdle { assertNull(result.value) }
+    }
+
+    @Test fun reservationCancellationRequiresExplicitConfirmation() {
+        val visible = mutableStateOf(true)
+        var confirmed = 0
+        compose.setContent {
+            HongguoTheme(style, applyToWindow = false) {
+                if (visible.value) CancelReservationDialog("待上线作品", onDismiss = { visible.value = false }) {
+                    confirmed++
+                    visible.value = false
+                }
+            }
+        }
+        compose.onNodeWithText("保留预约").assertIsDisplayed().performClick()
+        compose.runOnIdle {
+            assertEquals(0, confirmed)
+            visible.value = true
+        }
+        compose.onNodeWithTag("reservation_cancel_confirm").assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals(1, confirmed) }
     }
 
     companion object {

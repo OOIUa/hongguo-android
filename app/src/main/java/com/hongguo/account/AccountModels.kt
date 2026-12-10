@@ -4,6 +4,7 @@ import com.hongguo.account.protocol.AccountCredentials
 import com.hongguo.account.protocol.CloudProfile
 import com.hongguo.account.protocol.CloudStats
 import com.hongguo.account.protocol.WebsiteProfile
+import com.hongguo.android.DramaCard
 import com.hongguo.android.LibraryEntry
 
 enum class AccountSessionStatus { SIGNED_OUT, RESTORING, NEEDS_VERIFICATION, LOGGED_IN, WEBSITE_ONLY }
@@ -32,6 +33,8 @@ data class AccountState(
     val stats: CloudStats? = null,
     val reservations: List<LibraryEntry> = emptyList(),
     val reservationOnlineIds: Set<String> = emptySet(),
+    /** Fresh item aliases keyed by the displayed card ID. Older snapshots need no migration. */
+    val reservationItemIds: Map<String, String> = emptyMap(),
     /** Platform release text of upcoming reservations, such as 预计11月21日上线, keyed by the entry's card id. */
     val reservationReleaseTexts: Map<String, String> = emptyMap(),
     val historyError: String? = null,
@@ -51,7 +54,11 @@ data class AccountState(
     val localClearFailed: Boolean = false,
     /** Fixed local stage/status and field names only; never cookies, tokens or raw responses. */
     val loginDiagnostic: String? = null,
-)
+) {
+    internal fun reservationCard(seriesId: String): DramaCard? = reservations.firstOrNull {
+        it.card.id.removePrefix("reservation:") == seriesId || reservationItemIds[it.card.id] == seriesId
+    }?.card
+}
 
 internal data class PendingProgress(val entry: LibraryEntry, val durationMs: Long, val revision: Long)
 internal data class FavoriteAttempt(val add: Boolean, val startedAt: Long)

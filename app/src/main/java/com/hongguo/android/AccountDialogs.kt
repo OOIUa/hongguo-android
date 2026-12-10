@@ -5,9 +5,15 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.sp
+import com.hongguo.account.AccountState
+import com.hongguo.account.AccountViewModel
 import com.hongguo.account.ReservationResult
 
 /** Owned by the app shell so scrolling or leaving a detail page cannot hide the result. */
@@ -24,6 +30,37 @@ internal fun ReservationResultDialog(result: ReservationResult?, onDismiss: (Res
             },
         )
     }
+}
+
+@Composable
+internal fun CancelReservationButton(card: DramaCard, account: AccountState, accountModel: AccountViewModel) {
+    val owner = accountModel.ownerKey
+    val busy = card.id.removePrefix("reservation:") in account.reservationBusyIds
+    var confirming by remember(card.id, owner) { mutableStateOf(false) }
+    TextButton(
+        onClick = { confirming = true },
+        enabled = owner != null && !busy,
+        modifier = Modifier.testTag("reservation_cancel_${card.id}"),
+    ) { Text(if (busy) "处理中…" else "取消预约", fontSize = 12.sp) }
+    if (confirming) {
+        CancelReservationDialog(card.title, onDismiss = { confirming = false }) {
+            confirming = false
+            accountModel.cancelReservation(card, expectedOwner = owner)
+        }
+    }
+}
+
+@Composable
+internal fun CancelReservationDialog(title: String, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("取消预约？") },
+        text = { Text("将在红果账号中取消《$title》的预约。") },
+        confirmButton = {
+            TextButton(onClick = onConfirm, modifier = Modifier.testTag("reservation_cancel_confirm")) { Text("取消预约") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("保留预约") } },
+    )
 }
 
 /** Explicit confirmations are tied to a specific account operation, never a whole list. */
