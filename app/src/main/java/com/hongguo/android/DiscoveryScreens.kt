@@ -44,8 +44,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -77,6 +79,8 @@ internal fun HomeScreen(state: HongguoUiState, model: HongguoViewModel) {
             emptyHint = "可以刷新，或切换上方内容类型。", onOpen = model::openDrama,
             onRetry = model::retryHome, onMore = model::loadMoreHome, skipLeading = 1,
             feedTabs = { HomeFeedTabs(state, model) },
+            recommendPreloadEnabled = state.homeFeed == HomeFeed.GUESS && state.preloadRecommend,
+            onPreloadRecommend = { card -> model.preloadRecommendedFirstEpisode(card, state.preloadRecommend) },
             header = {
                 item(key = "home_search", span = { GridItemSpan(maxLineSpan) }) {
                     CatalogSearchEntry("搜索剧名，发现好故事", "home_search") { model.selectTab(AppTab.SEARCH) }
@@ -344,6 +348,7 @@ private fun CatalogGrid(
     onOpen: (DramaCard) -> Unit, onRetry: () -> Unit, onMore: () -> Unit,
     canLoadMore: Boolean = true, columns: Int = 0, skipLeading: Int = 0,
     feedTabs: (@Composable () -> Unit)? = null, header: LazyGridScope.() -> Unit,
+    recommendPreloadEnabled: Boolean = false, onPreloadRecommend: ((DramaCard?) -> Unit)? = null,
 ) {
     val minimumCardWidth = if (LocalDensity.current.fontScale >= 1.5f) 184.dp else 148.dp
     val wide = isWideLayout()
@@ -355,6 +360,18 @@ private fun CatalogGrid(
     val results: @Composable () -> Unit = {
         LoadAheadEffect(feed, { grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 },
             { grid.layoutInfo.totalItemsCount }, canLoadMore, onMore)
+        // 网格滚动不进快照，先派生一个可观察的下标，effect 才收得到滚动通知。
+        // 触发器用最后可见下标：预热目标取决于最后可见的 key，向下滚动新卡片入屏时立即跟进。
+        val firstVisible = remember(grid) {
+            derivedStateOf { grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
+        }
+        // 按可见项的 key 反查「下一部」，不用数前面的 header 有几个。
+        RecommendPreloadEffect(
+            enabled = recommendPreloadEnabled && feed.items.isNotEmpty(),
+            previewingId = null,
+            visibleIndex = firstVisible,
+            nextCardAt = { _ -> nextRecommendedAfterVisibleKeys(feed.items, grid.layoutInfo.visibleItemsInfo.map { it.key }) },
+            onPreload = { card -> onPreloadRecommend?.invoke(card) })
         LazyVerticalGrid(columns = if (resultColumns > 0) GridCells.Fixed(resultColumns) else GridCells.Adaptive(minimumCardWidth), state = grid,
             modifier = Modifier.fillMaxSize().testTag("${tagPrefix}_results"),
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 24.dp).plusNavClearance(),

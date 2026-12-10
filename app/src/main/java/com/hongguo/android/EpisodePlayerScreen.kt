@@ -124,6 +124,7 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.unit.sp
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -1014,7 +1015,17 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
         val displayedPosition = seekFraction?.let { (duration * it).toLong() } ?: playback.positionMs
         val bufferedFraction = if (duration > 0) playback.bufferedPositionMs.toFloat() / duration else 0f
         val seekEnabled = duration > 0 && activeVideo != null && state.playbackError == null
-        val onSeekChanged: (Float) -> Unit = { seeking = true; seekFraction = it }
+        // 拖动即时 seek：进度条预览位置每偏离实际播放位置 0.5% 就 seek 一次，
+        // 快拖时画面紧贴拇指，慢调时不会触发 seek 风暴。
+        var lastSeekFraction by remember(activeVideo?.requestId) { mutableStateOf(0f) }
+        val onSeekChanged: (Float) -> Unit = {
+            seeking = true; seekFraction = it
+            val player = playback.player
+            if (player != null && duration > 0 && abs(it - lastSeekFraction) >= .005f) {
+                lastSeekFraction = it
+                player.seekTo((it * duration).toLong().coerceIn(0, duration))
+            }
+        }
         val onSeekFinished: () -> Unit = {
             val video = activeVideo
             if (video != null && duration > 0) {
@@ -1022,7 +1033,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                 playback.player?.seekTo(target)
                 model.savePosition(video.episodeId, target, video.requestId, duration)
             }
-            seeking = false; seekFraction = null
+            seeking = false; seekFraction = null; lastSeekFraction = 0f
         }
         val durationLabel = if (duration > 0) playerTime(duration) else "--:--"
 

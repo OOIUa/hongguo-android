@@ -31,6 +31,11 @@ internal class RecommendationHistory(
         return record.checkpoint?.takeIf { record.updatedAt in 1..time && time - record.updatedAt < CHECKPOINT_TTL_MS }
     }
 
+    /** Drop seen IDs and the checkpoint for one owner: the exhaustion fallback restarts a fresh round. */
+    @Synchronized fun clear(owner: String) {
+        load()[key(owner)] = Record(emptyList(), now(), null)
+    }
+
     @Synchronized fun remember(owner: String, ids: List<String>, checkpoint: GuessCheckpoint? = null) {
         val current = load()
         val ownerKey = key(owner)

@@ -980,6 +980,17 @@ internal fun PlaybackSettingsScreen(state: HongguoUiState, model: HongguoViewMod
                     modifier = Modifier.padding(horizontal = 16.dp),
                 )
                 SettingSwitch(
+                    title = "推荐预加载",
+                    subtitle = "滑动推荐流时提前准备下一部首集，关闭可节省流量",
+                    checked = state.preloadRecommend,
+                    tag = "settings_preload_recommend",
+                    onChange = model::setPreloadRecommend,
+                )
+                HorizontalDivider(
+                    color = Line.copy(alpha = 0.55f),
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+                SettingSwitch(
                     title = "返回桌面时自动进入画中画",
                     subtitle = "播放时按主页键或用手势返回桌面，可在小窗中继续观看",
                     checked = state.autoPictureInPicture,

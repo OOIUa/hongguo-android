@@ -81,6 +81,7 @@ import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -218,6 +219,14 @@ internal fun ImmersiveHome(
                         commentsCardId = null
                     }
                 }
+                // 提前预热下一部的首集；当前预览页已持有会话，传进去是为了跳过它。
+                val preloadIndex = remember(pager) { derivedStateOf { pager.settledPage } }
+                RecommendPreloadEffect(
+                    enabled = state.homeFeed == HomeFeed.GUESS && state.preloadRecommend,
+                    previewingId = settledCard?.id,
+                    visibleIndex = preloadIndex,
+                    nextCardAt = { index -> nextRecommendedCard(items, index) },
+                    onPreload = { card -> model.preloadRecommendedFirstEpisode(card, state.preloadRecommend) })
                 topHolding = preview.holding
                 if (onVideoSurfaceVisible != null && previewEnabled && preview.rendered && preview.player != null) {
                     DisposableEffect(onVideoSurfaceVisible) {
@@ -417,6 +426,9 @@ private fun ImmersiveFeedPage(card: DramaCard, page: Int, favorite: Boolean, wat
         val bottomScrim = if (wide) minOf(220.dp, maxHeight * .46f) else if (roomy) 236.dp else 196.dp
         // The cover stays until the first frame; then landscape episodes sit on black, not on their poster.
         if (preview?.rendered != true) PosterImage(card.cover, Modifier.fillMaxSize())
+        // 首帧前的安静转圈：两次取流尝试都失败（loading=false）后自动消失，不空转。
+        if (preview?.loading == true) CircularProgressIndicator(
+            Modifier.align(Alignment.Center).size(28.dp), strokeWidth = 2.5.dp, color = Color.White.copy(alpha = .85f))
         if (playing != null) VideoSurface(VideoPlaybackUi(player = playing, isPlaying = !preview.paused),
             Modifier.fillMaxSize().alpha(if (preview.rendered) 1f else 0f))
         if (commentsVisible) {

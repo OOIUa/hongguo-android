@@ -35,6 +35,8 @@ internal class FeedPreviewUi(
     val ended: Boolean,
     val holding: Boolean,
     val progress: Float,
+    /** 还没拿到首帧且没有失败：页面上据此显示一个安静的转圈，替代上一版的纯黑等待。 */
+    val loading: Boolean,
     val toggle: () -> Unit,
     /** Long-press anywhere on the picture: 2× while held; ignored while paused or ended. */
     val hold: (Boolean) -> Unit,
@@ -68,6 +70,7 @@ internal fun rememberFeedPreview(card: DramaCard?, enabled: Boolean, model: Hong
     var ended by remember(key) { mutableStateOf(false) }
     var holding by remember(key) { mutableStateOf(false) }
     var progress by remember(key) { mutableFloatStateOf(0f) }
+    var failed by remember(key) { mutableStateOf(false) }
 
     DisposableEffect(key) {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -118,11 +121,12 @@ internal fun rememberFeedPreview(card: DramaCard?, enabled: Boolean, model: Hong
                                 created.setPlaybackSpeed(1f); holding = false; progress = 1f; ended = true; paused = true
                             }
                         }
-                        override fun onPlayerError(error: PlaybackException) { if (active === created) { rendered = false; player = null } }
+                        override fun onPlayerError(error: PlaybackException) { if (active === created) { rendered = false; player = null; failed = true } }
                     })
                     created.setMediaSource(source.mediaSource)
                     created.prepare()
                     created.playWhenReady = true
+                    failed = false
                     player = created
                     break
                 } catch (cancelled: CancellationException) { throw cancelled }
@@ -133,6 +137,7 @@ internal fun rememberFeedPreview(card: DramaCard?, enabled: Boolean, model: Hong
                     video?.session?.close()
                     if (pinned) video?.let { Stream.unpin(it.path) }
                     video = null; pinned = false
+                    failed = true
                 }
             }
         }
@@ -143,7 +148,10 @@ internal fun rememberFeedPreview(card: DramaCard?, enabled: Boolean, model: Hong
             // Wake this source's blocked reader before ExoPlayer waits for its playback thread.
             runCatching { handle?.cancelActiveReads() }
             owned?.release()
-            video?.session?.close()
+            // 播放器放了，但会话上交给 park：往回滑到这一部时直接复用，不用重新取流。
+            // path 型（本地整集）park 不收，仍走关闭；pin 跟着文件本身，解掉即可。
+            val parked = model.parkPreview(key, video)
+            if (!parked) video?.session?.close()
             if (pinned) video?.let { Stream.unpin(it.path) }
         }
     }
@@ -166,6 +174,8 @@ internal fun rememberFeedPreview(card: DramaCard?, enabled: Boolean, model: Hong
     return FeedPreviewUi(
         cardId = key, player = current, detail = detail, rendered = rendered, paused = paused, ended = ended, holding = holding,
         progress = progress,
+        // 还没首帧且没失败才算加载中：两次尝试都被拒或解码出错时不再空转。
+        loading = key != null && !rendered && !ended && !failed,
         toggle = {
             if (holding) { current?.setPlaybackSpeed(1f); holding = false }
             if (current != null && !ended) {

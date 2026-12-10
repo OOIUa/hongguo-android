@@ -48,8 +48,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -85,6 +87,17 @@ internal fun CardsHome(state: HongguoUiState, model: HongguoViewModel) {
         // Staggered columns lay out independently, so the last visible entry is not always the highest index.
         LoadAheadEffect(state.home, { grid.layoutInfo.visibleItemsInfo.maxOfOrNull { it.index } ?: -1 },
             { grid.layoutInfo.totalItemsCount }, onLoad = model::loadMoreHome)
+        // 卡片 key 是剧集 id，榜单标题等是别的字符串；按 key 反查「下一部」，前五名画在 Column 里也不影响。
+        // 触发器用最大可见下标：预热目标取决于最后可见的 key，向下滚动新卡片入屏时立即跟进。
+        val firstVisible = remember(grid) {
+            derivedStateOf { grid.layoutInfo.visibleItemsInfo.maxOfOrNull { it.index } ?: -1 }
+        }
+        RecommendPreloadEffect(
+            enabled = state.homeFeed == HomeFeed.GUESS && state.preloadRecommend && items.isNotEmpty(),
+            previewingId = null,
+            visibleIndex = firstVisible,
+            nextCardAt = { _ -> nextRecommendedAfterVisibleKeys(items, grid.layoutInfo.visibleItemsInfo.map { it.key }) },
+            onPreload = { card -> model.preloadRecommendedFirstEpisode(card, state.preloadRecommend) })
         LazyVerticalStaggeredGrid(columns = StaggeredGridCells.Fixed(2), state = grid, modifier = Modifier.fillMaxSize().testTag("cards_home"),
             contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 24.dp).plusNavClearance(),
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalItemSpacing = 8.dp) {

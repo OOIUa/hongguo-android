@@ -58,6 +58,29 @@ class RecommendationHistoryTest {
         assertEquals(listOf("1"), restored.recent("anonymous"))
     }
 
+    @Test fun clearDropsSeenIdsAndCheckpointForOneOwnerOnly() {
+        val directory = temporary.newFolder()
+        val history = RecommendationHistory(directory) { 2_000_000L }
+        val checkpoint = checkpoint()
+        history.remember("account:a", listOf("1", "2"), checkpoint)
+        history.remember("anonymous", listOf("3"), checkpoint)
+
+        history.clear("account:a")
+        assertTrue(history.recent("account:a").isEmpty())
+        assertNull(history.recentCheckpoint("account:a"))
+        // 其他 owner 的已看记录与 checkpoint 不受影响。
+        assertEquals(listOf("3"), history.recent("anonymous"))
+        assertEquals(checkpoint, history.recentCheckpoint("anonymous"))
+
+        // clear 只改内存，下一次 remember 落盘覆盖；重载后 a 是全新一轮，b 原样保留。
+        history.remember("account:a", listOf("9"))
+        val restored = RecommendationHistory(directory) { 2_000_001L }
+        assertEquals(listOf("9"), restored.recent("account:a"))
+        assertNull(restored.recentCheckpoint("account:a"))
+        assertEquals(listOf("3"), restored.recent("anonymous"))
+        assertEquals(checkpoint, restored.recentCheckpoint("anonymous"))
+    }
+
     @Test fun malformedOptionalCheckpointDoesNotDiscardLegacyHistory() {
         val directory = temporary.newFolder()
         val file = File(directory, "recommendations-v1.json")

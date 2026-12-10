@@ -151,6 +151,7 @@ data class HongguoUiState(
     val playerReturnsToDetail: Boolean = true,
     val autoPlayNext: Boolean = true,
     val preloadNext: Boolean = true,
+    val preloadRecommend: Boolean = true,
     val autoPictureInPicture: Boolean = false,
     val backgroundPlayback: Boolean = false,
     val portraitHideStatusBar: Boolean = false,
@@ -192,6 +193,7 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
         query = "",
         searchHistory = loadSearchHistory(preferences),
         autoPlayNext = preferences.getBoolean("auto_play_next", true), preloadNext = preferences.getBoolean("preload_next", true),
+        preloadRecommend = preferences.getBoolean("preload_recommend", true),
         autoPictureInPicture = preferences.getBoolean("auto_picture_in_picture", false),
         backgroundPlayback = preferences.getBoolean("background_playback", false),
         portraitHideStatusBar = preferences.getBoolean("portrait_hide_status_bar", false),
@@ -229,6 +231,31 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
     private var detailJob: Job? = null
     private var mediaJob: Job? = null
     private var nextPreload: EpisodePreload? = null
+    /**
+     * 推荐流里为「下一部」预热的槽位，按最近使用顺序排列，最多 [RecommendPreloadSlots] 个。
+     *
+     * 只留一个槽是不够的：用户滑到第 N+1 部时可见位置前移，预热目标立刻变成 N+2，
+     * 刚预热好的 N+1 会被丢掉，等他点开时反而要重新取流。保留最近两个，
+     * 滑一页再点开就能命中。
+     *
+     * 它和 [nextPreload] 分开，是因为打开新剧时 [cancelDetailAndMedia] 会清掉同剧的预取，
+     * 而这条预取的对象正是即将被打开的那部剧：清掉它，预热就白做了。
+     * 它只在离开首页、切频道或关掉开关时释放。
+     */
+    private class RecommendSlot(val card: DramaCard, val preload: EpisodePreload) {
+        /** 预热解析出首集后填上，播放时要靠它判断这一部是不是点开的那一集。 */
+        @Volatile var episodeId: String? = null
+    }
+    private val recommendSlots = ArrayDeque<RecommendSlot>()
+    /**
+     * 最近被划走的预览会话，按新旧排列，最多 [ParkedPreviewSlots] 个。
+     *
+     * 往回滑动回到刚看过的那部时，详情虽有缓存，但会话早已关闭、前缀数据随之删除，
+     * 只能重新取流等上 1–2 秒。划走时把会话留在 park 里，往回一页就是零网络。
+     * park 不产生新流量，只是保住已经花过的。
+     */
+    private class ParkedPreview(val cardId: String, val video: PreparedVideo)
+    private val parkedPreviews = ArrayDeque<ParkedPreview>()
     private var playerForeground = false
     private var resumePreparationOnForeground = false
     private var bufferReadyForPrefetch = false
@@ -560,7 +587,11 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun selectTab(tab: AppTab) = navigate(tab, rememberOrigin = true)
+    fun selectTab(tab: AppTab) {
+        // 离开首页就不再需要推荐流的预热和回看缓存了。
+        if (tab != AppTab.HOME) { discardRecommendPreload(); discardParkedPreviews() }
+        navigate(tab, rememberOrigin = true)
+    }
 
     private fun navigate(tab: AppTab, rememberOrigin: Boolean) {
         val enteringSearchFresh = rememberOrigin && tab == AppTab.SEARCH && state.value.tab != AppTab.SEARCH
@@ -631,6 +662,9 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
 
     fun selectHomeFeed(feed: HomeFeed) {
         if (state.value.homeFeed == feed && state.value.home.loaded) return
+        // 换频道就换了候选，旧的预热和回看缓存不再对题。
+        discardRecommendPreload()
+        discardParkedPreviews()
         mutableState.update { it.copy(homeFeed = feed) }
         refreshHome()
     }
@@ -703,9 +737,25 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
                     },
                 ).also { guessPager = it }
             }
-        val page = pager.next(autoContinueEmpty = !append && !retryEmpty)
-        if (!append && page.items.isEmpty() && pager.rememberedCount > 0)
-            throw NoNewRecommendationsException(pager.rememberedCount)
+        var page = pager.next(autoContinueEmpty = !append && !retryEmpty)
+        // 刷新时去重把推荐池耗尽（空页且已看记录非空）：清掉记录重开一轮，宁可重看也不卡死在错误页上。
+        // 重建时不带 previous（seen 全新），也不恢复 checkpoint（clear 已把记录清空）。
+        if (!append && page.items.isEmpty() && pager.rememberedCount > 0) {
+            recommendationHistory.clear(accounts.recommendationHistoryKey(owner))
+            val fresh = GuessFeedPager(
+                owner = owner,
+                fetch = accounts::recommendations,
+                previous = null,
+                history = null,
+                fallbackOldestOnEmpty = true,
+                onImpressions = { impressionOwner, impressions ->
+                    viewModelScope.launch { accounts.reportRecommendationImpressions(impressionOwner, impressions) }
+                },
+            ).also { guessPager = it }
+            page = fresh.next(autoContinueEmpty = true)
+            // 重开一轮仍只回到空页：上游真的没有更多内容了，回到错误提示。
+            if (page.items.isEmpty()) throw NoNewRecommendationsException(pager.rememberedCount)
+        }
         return page
     }
 
@@ -889,6 +939,92 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
         mutableState.update { it.copy(preloadNext = enabled) }
         if (enabled) { prefetchAttemptedFor = -1; prefetchNext() } else discardPrefetch()
     }
+
+    fun setPreloadRecommend(enabled: Boolean) {
+        preferences.edit().putBoolean("preload_recommend", enabled).apply()
+        mutableState.update { it.copy(preloadRecommend = enabled) }
+        if (!enabled) { discardRecommendPreload(); discardParkedPreviews() }
+    }
+
+    /**
+     * 为推荐流里的下一部剧预热首集：只读文档头部和一小段前缀，不整集下载。
+     *
+     * 预热写入的数据挂在这样一次会话上，会话一关就被删掉（`ProgressiveMedia.Session.close()`），
+     * 所以这些槽位要一直持有到用户真的点开它，或者明确离开推荐流。
+     */
+    internal fun preloadRecommendedFirstEpisode(card: DramaCard?, enabled: Boolean) {
+        if (!enabled) { discardRecommendPreload(); return }
+        if (card == null) return
+        // 已经有了就把它挪到最近使用的一端，滑动来回时不重复取流。
+        val existing = recommendSlots.indexOfFirst { it.card.id == card.id }
+        if (existing >= 0) {
+            if (existing != recommendSlots.lastIndex) recommendSlots.addLast(recommendSlots.removeAt(existing))
+            return
+        }
+        val slot = RecommendSlot(card, EpisodePreload(card.id, ::releaseVideo))
+        recommendSlots.addLast(slot)
+        while (recommendSlots.size > RecommendPreloadSlots) discardRecommendSlot(recommendSlots.removeFirst())
+        slot.preload.start(viewModelScope,
+            prepare = {
+                val detail = repository.details(card)
+                val first = detail.episodes.first()
+                slot.episodeId = first.id
+                // 带上当前画质：这个会话之后会直接移交播放器，不能绕过用户的画质设置。
+                repository.prepare(first, detail.id, allowFallback = false,
+                    quality = state.value.playbackQuality) { _, _, _ -> }
+            },
+            warm = repository::warmNext,
+            // 这里不接管：预热只是为了把前缀读进会话，播放仍由 startEpisode 按需取用。
+            onReady = { false })
+    }
+
+    private fun discardRecommendSlot(slot: RecommendSlot) {
+        slot.preload.discard()
+    }
+
+    /**
+     * 沉浸预览取用推荐预热槽里这部剧的首集。
+     *
+     * 命中已备好的会话就省一次取流和索引探测；还在准备中就等同一个请求完成（不另发一套，
+     * 也不和预热抢节流锁）；预热失败返回 null，由调用方回退到原来的 prepare 路径。
+     * 取走即从槽位移除，之后由预览自己持有到播完。
+     */
+    internal suspend fun takePreparedRecommendation(card: DramaCard): PreparedVideo? {
+        val slot = recommendSlots.firstOrNull { it.card.id == card.id } ?: return null
+        try {
+            return slot.preload.awaitVideo()
+        } finally {
+            // 快速连滑会频繁取消这里的等待；取消路径也要移除槽位，
+            // 否则留下一个已 discard 的死槽，同部剧的预热会被它一直挡住。
+            recommendSlots.remove(slot)
+        }
+    }
+
+    private fun discardRecommendPreload() {
+        while (recommendSlots.isNotEmpty()) discardRecommendSlot(recommendSlots.removeFirst())
+    }
+
+    /** 预览划走时上交会话；收下返回 true，调用方就不再自己关闭。path 型本地文件秒开，不用 park。 */
+    internal fun parkPreview(cardId: String?, video: PreparedVideo?): Boolean {
+        if (cardId == null || video?.session == null) return false
+        // 同一部已有旧会话就换新的。
+        val duplicate = parkedPreviews.indexOfFirst { it.cardId == cardId }
+        if (duplicate >= 0) releaseVideo(parkedPreviews.removeAt(duplicate).video)
+        parkedPreviews.addLast(ParkedPreview(cardId, video))
+        while (parkedPreviews.size > ParkedPreviewSlots) releaseVideo(parkedPreviews.removeFirst().video)
+        return true
+    }
+
+    private fun takeParkedPreview(cardId: String): PreparedVideo? {
+        val index = parkedPreviews.indexOfFirst { it.cardId == cardId }
+        if (index < 0) return null
+        return parkedPreviews.removeAt(index).video
+    }
+
+    internal fun discardParkedPreviews() {
+        while (parkedPreviews.isNotEmpty()) releaseVideo(parkedPreviews.removeFirst().video)
+    }
+
     fun setAutoPictureInPicture(enabled: Boolean) {
         preferences.edit { putBoolean("auto_picture_in_picture", enabled) }
         mutableState.update { it.copy(autoPictureInPicture = enabled) }
@@ -1253,11 +1389,18 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
     internal suspend fun previewFirstEpisode(card: DramaCard): Pair<DramaDetail, PreparedVideo> {
         val detail = repository.details(card)
         val first = detail.episodes.first()
-        return detail to repository.prepare(first, detail.id, allowFallback = false) { _, _, _ -> }
+        // 往回滑命中 park（刚看过的）；往前滑命中预热槽；都没有才真正取流。
+        val prepared = takeParkedPreview(card.id)
+            ?: takePreparedRecommendation(card)
+            ?: repository.prepare(first, detail.id, allowFallback = false) { _, _, _ -> }
+        return detail to prepared
     }
 
     /** Fast preview path when the feed card already includes episode 1's vid (skips serial details() RTT). */
     internal suspend fun prepareFastPreviewEpisode(card: DramaCard): PreparedVideo? {
+        // park / 预热槽命中的会话同样从这里交出，避免被 vid 直取的快速路径绕过。
+        val reused = takeParkedPreview(card.id) ?: takePreparedRecommendation(card)
+        if (reused != null) return reused
         val vid = card.firstEpisodeVid.takeIf { it.isNotBlank() } ?: return null
         return repository.prepare(Episode(vid, 1, ""), card.id, allowFallback = false) { _, _, _ -> }
     }
@@ -1490,7 +1633,15 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
         }
         val preload = nextPreload
         nextPreload = null
-        val ready = reusedQueued ?: preload?.takeReady()
+        // 推荐流预热过的首集正被点开：把同一个会话直接交给播放器。播放器会 retain 它，
+        // 引用计数因此保持在 0 以上，预热写入的前缀不会被 close() 删掉。
+        // 还没预热完时保留槽位，下面的 awaitVideo() 会等它把准备做完，别在这里清掉。
+        // 离线播放走本地文件、不消费预热会话，跳过槽位交接（槽位留给离开推荐流时统一释放）。
+        val projected = if (current.offlinePlayback) null
+            else recommendSlots.firstOrNull { it.episodeId == episode.id }
+        val recommendedReady = projected?.preload?.takeReady()
+        if (recommendedReady != null) recommendSlots.remove(projected)
+        val ready = reusedQueued ?: recommendedReady ?: preload?.takeReady()
         ++mediaVersion
         mediaJob?.cancel()
         resumePreparationOnForeground = false
@@ -1538,10 +1689,16 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
                         localVideo
                     } else {
                         if (local != null) releaseDownload()
-                        preload?.awaitVideo() ?: repository.prepare(episode, detail.id, quality = current.playbackQuality) { stage, done, total ->
-                            if (version == mediaVersion) mutableState.update {
-                                it.copy(preparationStage = stage, preparationDone = done, preparationTotal = total)
+                        // 预热还没交出结果时，等它把同一个会话准备好，省掉重新取流和索引探测。
+                        try {
+                            projected?.preload?.awaitVideo() ?: preload?.awaitVideo() ?: repository.prepare(episode, detail.id, quality = current.playbackQuality) { stage, done, total ->
+                                if (version == mediaVersion) mutableState.update {
+                                    it.copy(preparationStage = stage, preparationDone = done, preparationTotal = total)
+                                }
                             }
+                        } finally {
+                            // 等待被取消也要把槽位出队，别留下挡住同剧重新预热的死槽。
+                            if (projected != null) recommendSlots.remove(projected)
                         }
                     }
                 }
@@ -1995,6 +2152,8 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
 
     override fun onCleared() {
         cancelSearch()
+        discardRecommendPreload()
+        discardParkedPreviews()
         cancelDetailAndMedia()
         homeJob?.cancel()
         categoryJob?.cancel()
