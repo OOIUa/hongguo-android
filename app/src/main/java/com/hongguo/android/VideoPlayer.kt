@@ -301,7 +301,6 @@ internal fun rememberVideoPlayback(
         fun releasePlayer() {
             val active = player
             player = null // Invalidate callbacks before cancellation/release, including queued callbacks.
-            audioStabilizer.release()
             slots.frameArmed.set(false)
             slots.frameTargetRequestId.set(-1L)
             val oldCurrent = slots.current
@@ -326,16 +325,21 @@ internal fun rememberVideoPlayback(
             // Wake blocked readers before ExoPlayer waits for its playback thread.
             runCatching { oldCurrent?.handle?.cancelActiveReads() }
             runCatching { oldQueued?.handle?.cancelActiveReads() }
-            if (active != null) {
-                model.reportPlayerPlaying(false)
-                frameListener?.let { runCatching { active.clearVideoFrameMetadataListener(it) } }
-                frameListener = null
-                active.pause()
-                active.release()
-                ui = ui.copy(player = null, isPlaying = false, isBuffering = false, positionMs = lastPosition)
+            try {
+                if (active != null) {
+                    model.reportPlayerPlaying(false)
+                    frameListener?.let { runCatching { active.clearVideoFrameMetadataListener(it) } }
+                    frameListener = null
+                    active.pause()
+                    active.release()
+                    ui = ui.copy(player = null, isPlaying = false, isBuffering = false, positionMs = lastPosition)
+                }
+            } finally {
+                // Keep the limiter attached while ExoPlayer stops the audio track.
+                audioStabilizer.release()
+                releaseMediaSlot(oldCurrent)
+                releaseMediaSlot(oldQueued)
             }
-            releaseMediaSlot(oldCurrent)
-            releaseMediaSlot(oldQueued)
         }
 
         fun createPlayer() {
@@ -480,7 +484,11 @@ internal fun rememberVideoPlayback(
             } catch (_: Exception) {
                 player = null
                 frameListener = null
-                created?.release()
+                try {
+                    created?.release()
+                } finally {
+                    audioStabilizer.release()
+                }
                 ui = ui.copy(player = null, isPlaying = false, isBuffering = false)
                 video?.let { model.onPlaybackError(it.episodeId, it.requestId, false) }
             }
