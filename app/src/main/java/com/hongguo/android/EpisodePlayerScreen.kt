@@ -393,15 +393,34 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
     // A temporary drag disables the owner without discarding this request's pause/resume intent.
     val playerPanelOpen = showEpisodes || showSpeed || showQuality || showInfo || showDanmaku || showComments || showMore || showDownloadPicker
     val sheetOpen = playerPanelOpen || levelControl != null
-    val temporaryDoubleSpeed = doubleSpeedHeld && activeVideo != null && !sheetOpen
-    val holdSpeed = maxOf(2f, state.playbackSpeed)
+    val holdActive = doubleSpeedHeld && activeVideo != null && !sheetOpen
+    // 长按下滑锁定会话倍速，再次下滑解除。
+    val speedLocked = state.sessionPlaybackSpeed != null
+    val holdSpeed = maxOf(2f, state.effectivePlaybackSpeed)
+    // 锁定切换时提示一次；首次组合不弹。
+    var lockHint by remember { mutableStateOf<String?>(null) }
+    var lockHintArmed by remember { mutableStateOf(false) }
+    LaunchedEffect(speedLocked) {
+        if (!lockHintArmed) {
+            lockHintArmed = true
+            return@LaunchedEffect
+        }
+        lockHint = if (speedLocked) "已锁定 ${playbackSpeedLabel(holdSpeed)}" else "已取消倍速锁定"
+        delay(1_600L)
+        lockHint = null
+    }
+    val toggleSpeedLock: () -> Unit = {
+        if (doubleSpeedHeld) {
+            if (speedLocked) model.unlockPlaybackSpeed() else model.lockPlaybackSpeed(holdSpeed)
+        }
+    }
     val playback = rememberVideoPlayback(
         video = activeVideo,
         initialPositionMs = state.resumePositionMs,
         initialPlayWhenReady = state.resumePlayWhenReady,
         model = model,
         enabled = active,
-        playbackSpeed = if (temporaryDoubleSpeed) holdSpeed else state.playbackSpeed,
+        playbackSpeed = if (holdActive) maxOf(holdSpeed, state.effectivePlaybackSpeed) else state.effectivePlaybackSpeed,
         queuedNextVideo = if (activeVideo != null) state.queuedNextVideo else null,
         autoPlayNext = state.autoPlayNext && !state.sleepTimer.blocksAutoAdvance,
         keepAliveInBackground = state.backgroundPlayback,
@@ -473,7 +492,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
     val controlsTimeout = LocalAccessibilityManager.current?.calculateRecommendedTimeoutMillis(
         FullScreenControlsMillis, containsIcons = true, containsText = true, containsControls = true,
     ) ?: FullScreenControlsMillis
-    val chromeHidden = cleanScreen || temporaryDoubleSpeed || inPip || touchLocked || showComments
+    val chromeHidden = cleanScreen || holdActive || inPip || touchLocked || showComments
     val levelControlsVisible = landscape && active && !chromeHidden && !playerPanelOpen && !seeking && !verticalGestureActive
     LaunchedEffect(levelControlsVisible) {
         if (!levelControlsVisible) levelControl = null
@@ -527,8 +546,9 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
         if ((!playback.playWhenReady && !keepCleanOnPause) || endedForGood || state.playbackError != null) cleanScreen = false
         keepCleanOnPause = false
     }
+    // 暂停与切集保留锁定，退出播放器时由 ViewModel 清理。
     LaunchedEffect(activeVideo?.requestId, playback.playWhenReady, playback.ended, sheetOpen) {
-        if (activeVideo == null || !playback.playWhenReady || playback.ended || sheetOpen) doubleSpeedHeld = false
+        if (activeVideo == null || sheetOpen) doubleSpeedHeld = false
     }
     // Pause while a swipe is in progress (the episode must not end and autoplay mid-drag); a swipe that comes back to
     // the same episode resumes it, a swipe to another episode leaves the release to the settled page change.
@@ -764,6 +784,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
             onTap = { cleanScreen = !cleanScreen },
             onDoubleTap = { togglePlaybackFromVideo() },
             onHoldSpeedChange = { holding -> doubleSpeedHeld = holding && playback.isPlaying && !sheetOpen },
+            onHoldSwipeDown = toggleSpeedLock,
             tapLabel = if (playback.playWhenReady && !playback.ended) "暂停" else "播放",
             onAccessibilityClick = togglePlaybackFromVideo,
             accessibilityActions = listOf(
@@ -824,7 +845,8 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                             onHoldSpeedChange = { holding ->
                                 // Holding a paused video must not resume it or change the saved speed.
                                 doubleSpeedHeld = holding && playback.isPlaying && !sheetOpen
-                            }, tapLabel = if (playback.playWhenReady && !playback.ended) "暂停" else "播放",
+                            }, onHoldSwipeDown = toggleSpeedLock,
+                            tapLabel = if (playback.playWhenReady && !playback.ended) "暂停" else "播放",
                             onAccessibilityClick = togglePlaybackFromVideo,
                             accessibilityActions = listOf(
                                 (if (cleanScreen) "显示控制栏" else "隐藏控制栏") to { cleanScreen = !cleanScreen },
@@ -890,18 +912,26 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
         ) {
             renderedGestureHud?.let { (kind, level) -> PlayerGestureHud(kind, level) }
         }
-        // Holding plays at 2× with the controls gone; the pill says so until release.
-        AnimatedVisibility(temporaryDoubleSpeed, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 8.dp),
-            enter = fadeIn(tween(180)), exit = fadeOut(tween(180))) {
+        // 长按期间常驻气泡，锁定切换时短暂提示。
+        AnimatedVisibility(
+            (doubleSpeedHeld || lockHint != null) && activeVideo != null && !sheetOpen,
+            Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 8.dp),
+            enter = fadeIn(tween(180)), exit = fadeOut(tween(180)),
+        ) {
             Row(Modifier.clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = .5f))
                 .padding(horizontal = 13.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(AppIcons.FastForward, null, Modifier.size(16.dp), tint = Color.White)
-                Text(" ${playbackSpeedLabel(holdSpeed)} 临时加速中", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                val label = when {
+                    doubleSpeedHeld && speedLocked -> "已锁定 ${playbackSpeedLabel(holdSpeed)}，下滑解除"
+                    doubleSpeedHeld -> "${playbackSpeedLabel(holdSpeed)} 临时加速中 · 下滑锁定"
+                    else -> lockHint.orEmpty()
+                }
+                Text(" $label", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             }
         }
         val noticeText = state.playerNotice
         AnimatedVisibility(
-            visible = !temporaryDoubleSpeed && !inPip && noticeText != null,
+            visible = !holdActive && !inPip && noticeText != null,
             modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 54.dp),
             enter = fadeIn(tween(160)),
             exit = fadeOut(tween(180)),
@@ -1066,8 +1096,8 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                     }
                     TextButton(onClick = { showSpeed = !showSpeed; if (showSpeed) showQuality = false }, modifier = Modifier.testTag("player_speed")
                         .onGloballyPositioned { speedAnchor = it.boundsInRoot() }
-                        .semantics { contentDescription = "播放速度，当前${playbackSpeedLabel(state.playbackSpeed)}" }) {
-                        Text("倍速 ${playbackSpeedLabel(state.playbackSpeed)}", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        .semantics { contentDescription = "播放速度，当前${playbackSpeedLabel(state.effectivePlaybackSpeed)}" }) {
+                        Text("倍速 ${playbackSpeedLabel(state.effectivePlaybackSpeed)}", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     }
                     IconButton(onClick = { activity?.requestPlayerFullScreen(false) },
                         modifier = Modifier.testTag("player_exit_full_screen").semantics { contentDescription = "退出全屏" }) {
@@ -1178,11 +1208,11 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                             .testTag("player_speed")
                             .onGloballyPositioned { speedAnchor = it.boundsInRoot() }
                             .clickable(onClickLabel = "播放速度") { showSpeed = !showSpeed; if (showSpeed) showQuality = false }
-                            .semantics { contentDescription = "播放速度，当前${playbackSpeedLabel(state.playbackSpeed)}" }
+                            .semantics { contentDescription = "播放速度，当前${playbackSpeedLabel(state.effectivePlaybackSpeed)}" }
                             .padding(horizontal = 9.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text(playbackSpeedLabel(state.playbackSpeed), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Text(playbackSpeedLabel(state.effectivePlaybackSpeed), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -1190,7 +1220,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
         }
 
         if (showSpeed && !chromeHidden) speedAnchor?.let { anchor ->
-            PlaybackOptionPicker(state.playbackSpeed, PlaybackSpeeds.asReversed(), anchor, playerOrigin,
+            PlaybackOptionPicker(state.effectivePlaybackSpeed, PlaybackSpeeds.asReversed(), anchor, playerOrigin,
                 tag = "player_speed", optionName = "倍速", label = ::playbackSpeedLabel,
                 onSelect = { model.setPlaybackSpeed(it); showSpeed = false }, onDismiss = { showSpeed = false },
                 itemMinHeight = 40.dp)

@@ -125,6 +125,8 @@ internal fun PlayerInteractionLayer(
     enabled: Boolean = true,
     onTap: (Float) -> Unit,
     onHoldSpeedChange: (Boolean) -> Unit,
+    /** 长按后继续下滑时回调，用于锁定或解除加速。 */
+    onHoldSwipeDown: (() -> Unit)? = null,
     tapLabel: String = "播放或暂停",
     onDoubleTap: ((Float) -> Unit)? = null,
     /** The screen-reader click; a tap in the middle by default. */
@@ -146,6 +148,7 @@ internal fun PlayerInteractionLayer(
     val currentDoubleTap by rememberUpdatedState(onDoubleTap)
     val currentAccessibilityClick by rememberUpdatedState(onAccessibilityClick)
     val currentHoldChange by rememberUpdatedState(onHoldSpeedChange)
+    val currentHoldSwipeDown by rememberUpdatedState(onHoldSwipeDown)
     val currentEnabled by rememberUpdatedState(enabled)
     val currentSeekDrag by rememberUpdatedState(onSeekDrag)
     val currentLandscapeGestures by rememberUpdatedState(landscapeGestures)
@@ -416,6 +419,29 @@ internal fun PlayerInteractionLayer(
             } finally {
                 finishLandscape(commit = false)
                 finish(SeekDragPhase.CANCEL)
+            }
+        }
+        .pointerInput(enabled, foreground, lifecycle, onHoldSwipeDown != null) {
+            // 独立监听，任意位置长按都有效；Initial 阶段抢在 tap 检测前读取位移。
+            if (!enabled || !foreground || onHoldSwipeDown == null) return@pointerInput
+            val holdSwipeDistance = 56.dp.toPx()
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                var fired = false
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    if (!change.pressed) break
+                    // 仅在长按已建立后生效。
+                    if (!holding) continue
+                    // 消费事件，避免被 pager 当成翻页。
+                    change.consume()
+                    if (!fired && change.position.y - down.position.y > holdSwipeDistance) {
+                        fired = true
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        currentHoldSwipeDown?.invoke()
+                    }
+                }
             }
         }
         .pointerInput(enabled, foreground, lifecycle, onDoubleTap != null) {

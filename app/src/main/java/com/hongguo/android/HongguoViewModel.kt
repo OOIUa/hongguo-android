@@ -158,6 +158,8 @@ data class HongguoUiState(
     val sleepTimerPauseToken: Int = 0,
     val playerNotice: String? = null,
     val playbackSpeed: Float = 1f,
+    /** 长按手势锁定的倍速，仅在本次播放会话内有效，不随 [playbackSpeed] 持久化。 */
+    val sessionPlaybackSpeed: Float? = null,
     val playbackQuality: String = "",
     val resumePlayWhenReady: Boolean = true,
     /** 弹幕 rendering preferences; the per-episode comments themselves live in the player layer. */
@@ -174,6 +176,8 @@ data class HongguoUiState(
     val hasMoreRanks: Boolean
         get() = if (actorRankSelected) actorRankCursor != null else rankPage < rankTotalPages
     val reviewCount: Int? get() = reviewFirstPage?.total
+    /** 实际播放速率：会话锁定值优先于默认设置。 */
+    val effectivePlaybackSpeed: Float get() = sessionPlaybackSpeed ?: playbackSpeed
 }
 
 /** A library click can outlive its account's list. Only currently visible positions can be resumed. */
@@ -1072,8 +1076,17 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
     fun setPlaybackSpeed(speed: Float) {
         if (speed !in PlaybackSpeeds) return
         preferences.edit { putFloat("playback_speed", speed) }
-        mutableState.update { it.copy(playbackSpeed = speed) }
+        // 手动选速会覆盖手势锁定的值。
+        mutableState.update { it.copy(playbackSpeed = speed, sessionPlaybackSpeed = null) }
     }
+
+    /** 锁定长按加速为本次会话倍速，暂停与切集保持。 */
+    fun lockPlaybackSpeed(speed: Float) {
+        if (speed !in PlaybackSpeeds) return
+        mutableState.update { it.copy(sessionPlaybackSpeed = speed) }
+    }
+
+    fun unlockPlaybackSpeed() = mutableState.update { it.copy(sessionPlaybackSpeed = null) }
 
     /** Updates the persisted default quality from settings without starting or reopening playback. */
     fun setDefaultPlaybackQuality(quality: String) {
@@ -1368,7 +1381,7 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
                 video = null, queuedNextVideo = null, preparing = false, preparationStage = "", playbackError = null,
                 episodePosition = -1, playbackStatus = "", firstFrameRendered = false, resumePositionMs = 0,
                 resumePlayWhenReady = true, playerOpen = false, detailReturnsToPlayer = false,
-                playerReturnsToDetail = returnsToDetail, lastTransitionAutomatic = false)
+                playerReturnsToDetail = returnsToDetail, lastTransitionAutomatic = false, sessionPlaybackSpeed = null)
         }
         loadRelatedWorks(card.id, version)
         detailJob = viewModelScope.launch {
@@ -1645,13 +1658,14 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
                     preparationStage = "", playbackError = null, playbackStatus = "", episodePosition = -1,
                     firstFrameRendered = false, resumePlayWhenReady = true,
                     detailReturnsToPlayer = false, playerReturnsToDetail = true, lastTransitionAutomatic = false,
-                    offlinePlayback = false,
+                    offlinePlayback = false, sessionPlaybackSpeed = null,
                 )
             } else {
                 it.copy(
                     playerOpen = false, video = null, queuedNextVideo = null, preparing = false,
                     preparationStage = "", playbackError = null, playbackStatus = "", firstFrameRendered = false,
                     resumePlayWhenReady = true, detailReturnsToPlayer = false, lastTransitionAutomatic = false,
+                    sessionPlaybackSpeed = null,
                 )
             }
         }
@@ -1975,7 +1989,8 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
         mutableState.update { it.copy(selectedCard = null, detail = null, loadingDetail = false, detailError = null, reviewFirstPage = null,
             preparing = false, video = null, queuedNextVideo = null, playbackError = null, episodePosition = -1,
             playbackStatus = "", firstFrameRendered = false, resumePlayWhenReady = true, playerOpen = false,
-            detailReturnsToPlayer = false, playerReturnsToDetail = true, lastTransitionAutomatic = false, offlinePlayback = false) }
+            detailReturnsToPlayer = false, playerReturnsToDetail = true, lastTransitionAutomatic = false, offlinePlayback = false,
+            sessionPlaybackSpeed = null) }
     }
 
     private fun cancelDetailAndMedia() {
