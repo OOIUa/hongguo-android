@@ -232,6 +232,12 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
     private var mediaJob: Job? = null
     private var nextPreload: EpisodePreload? = null
     /**
+     * 上一集的预取槽：往回滑动切集时命中，省掉重新取流。与 [nextPreload] 对称，
+     * 但没有 accept 入队机制——预取好的会话留在槽里，等 startEpisode 用 [EpisodePreload.takeReady]
+     * 直接交出；槽位存在本身就是「已为本集预取」的标记，不需要额外守卫变量防重复触发。
+     */
+    private var previousPreload: EpisodePreload? = null
+    /**
      * 推荐流里为「下一部」预热的槽位，按最近使用顺序排列，最多 [RecommendPreloadSlots] 个。
      *
      * 只留一个槽是不够的：用户滑到第 N+1 部时可见位置前移，预热目标立刻变成 N+2，
@@ -937,7 +943,7 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
     fun setPreloadNext(enabled: Boolean) {
         preferences.edit().putBoolean("preload_next", enabled).apply()
         mutableState.update { it.copy(preloadNext = enabled) }
-        if (enabled) { prefetchAttemptedFor = -1; prefetchNext() } else discardPrefetch()
+        if (enabled) { prefetchAttemptedFor = -1; prefetchNext(); prefetchPrevious() } else discardPrefetch()
     }
 
     fun setPreloadRecommend(enabled: Boolean) {
@@ -1633,6 +1639,13 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
         }
         val preload = nextPreload
         nextPreload = null
+        // 上一集预热槽：目标对得上就交出会话（未就绪则 mediaJob 里等同一个请求），
+        // 对不上说明集数已跳走，旧预取作废，当场丢弃防泄漏。
+        val previousSlot = previousPreload
+        previousPreload = null
+        val previousAwait = previousSlot?.takeIf { it.episodeId == episode.id }
+        if (previousAwait == null) previousSlot?.discard()
+        val previousReady = previousAwait?.takeReady()
         // 推荐流预热过的首集正被点开：把同一个会话直接交给播放器。播放器会 retain 它，
         // 引用计数因此保持在 0 以上，预热写入的前缀不会被 close() 删掉。
         // 还没预热完时保留槽位，下面的 awaitVideo() 会等它把准备做完，别在这里清掉。
@@ -1641,7 +1654,11 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
             else recommendSlots.firstOrNull { it.episodeId == episode.id }
         val recommendedReady = projected?.preload?.takeReady()
         if (recommendedReady != null) recommendSlots.remove(projected)
-        val ready = reusedQueued ?: recommendedReady ?: preload?.takeReady()
+        val ready = reusedQueued ?: recommendedReady ?: previousReady ?: preload?.takeReady()
+        // 高优先来源短路命中时，急切取出的落选会话（预热槽/上一集）当场释放，
+        // 否则引用永远不归零，会话和它的磁盘缓存会一直滞留到进程结束。
+        if (ready !== recommendedReady) recommendedReady?.let(::releaseVideo)
+        if (ready !== previousReady) previousReady?.let(::releaseVideo)
         ++mediaVersion
         mediaJob?.cancel()
         resumePreparationOnForeground = false
@@ -1672,7 +1689,11 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
         }
         releaseVideo(staleQueued)
         releaseVideo(current.video)
-        if (readyVideo != null) return
+        if (readyVideo != null) {
+            // 会话已在手，mediaJob 不会启动：还没被消费的上一集 in-flight 预取当场丢弃。
+            previousAwait?.discard()
+            return
+        }
         mediaJob = viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 val prepared = if (current.offlinePlayback) {
@@ -1691,14 +1712,17 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
                         if (local != null) releaseDownload()
                         // 预热还没交出结果时，等它把同一个会话准备好，省掉重新取流和索引探测。
                         try {
-                            projected?.preload?.awaitVideo() ?: preload?.awaitVideo() ?: repository.prepare(episode, detail.id, quality = current.playbackQuality) { stage, done, total ->
-                                if (version == mediaVersion) mutableState.update {
-                                    it.copy(preparationStage = stage, preparationDone = done, preparationTotal = total)
+                            projected?.preload?.awaitVideo() ?: previousAwait?.awaitVideo()
+                                ?: preload?.awaitVideo() ?: repository.prepare(episode, detail.id, quality = current.playbackQuality) { stage, done, total ->
+                                    if (version == mediaVersion) mutableState.update {
+                                        it.copy(preparationStage = stage, preparationDone = done, preparationTotal = total)
+                                    }
                                 }
-                            }
                         } finally {
-                            // 等待被取消也要把槽位出队，别留下挡住同剧重新预热的死槽。
+                            // 等待被取消也要把槽位出队，别留下挡住同剧重新预热的死槽；
+                            // 上一集预取若没走到 await（离线/高优先短路），这里兜底丢弃。
                             if (projected != null) recommendSlots.remove(projected)
+                            previousAwait?.discard()
                         }
                     }
                 }
@@ -1833,7 +1857,10 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
             }
         } else if (resumePreparationOnForeground && state.value.playerOpen && state.value.video == null) {
             playEpisode(state.value.episodePosition, resumeOverrideMs = state.value.resumePositionMs, playWhenReady = state.value.resumePlayWhenReady)
-        } else if (state.value.firstFrameRendered) prefetchNext()
+        } else if (state.value.firstFrameRendered) {
+            prefetchNext()
+            prefetchPrevious()
+        }
     }
 
     private fun canPreloadNext(current: HongguoUiState): Boolean =
@@ -1860,6 +1887,29 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
             },
             warm = repository::warmNext,
             onReady = { prepared -> acceptPreloadedNext(requestId, episode.id, preload, prepared) })
+    }
+
+    /** 往回滑的对称预取：上一集只在用户真的滑回去时消费，所以 [EpisodePreload.start] 不接管会话。 */
+    private fun prefetchPrevious() {
+        val current = state.value
+        if (!canPreloadNext(current) || !bufferReadyForPrefetch || !current.firstFrameRendered) return
+        val requestId = current.video?.requestId ?: return
+        val detail = current.detail ?: return
+        val episode = detail.episodes.getOrNull(current.episodePosition - 1) ?: return
+        if (previousPreload?.episodeId == episode.id) return
+        previousPreload?.discard()
+        previousPreload = null
+        val preload = EpisodePreload(episode.id, ::releaseVideo)
+        previousPreload = preload
+        preload.start(viewModelScope,
+            prepare = {
+                val local = completedDownload(detail.id, episode.id)
+                local?.let { downloadManager.verifiedVideo(it) }
+                    ?: repository.prepare(episode, detail.id, allowFallback = false, quality = current.playbackQuality) { _, _, _ -> }
+            },
+            warm = repository::warmNext,
+            // 这里不接管：会话留在槽里等回滑命中，由 startEpisode 按需取用。
+            onReady = { false })
     }
 
     private fun acceptPreloadedNext(
@@ -1952,6 +2002,8 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
     private fun discardPrefetch() {
         nextPreload?.discard()
         nextPreload = null
+        previousPreload?.discard()
+        previousPreload = null
         val queued = state.value.queuedNextVideo
         if (queued != null) {
             mutableState.update { it.copy(queuedNextVideo = null) }
@@ -2024,6 +2076,7 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
         if (!hasBufferForNextEpisode(bufferedAheadMs, remainingMs)) return
         bufferReadyForPrefetch = true
         prefetchNext()
+        prefetchPrevious()
     }
 
     fun onPlaybackStatus(episodeId: String, requestId: Long, status: String) {

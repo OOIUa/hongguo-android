@@ -575,11 +575,13 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
         if (dragging) hold.value(true)
         else if (pager.settledPage == latestSelected.value) hold.value(false)
     }
-    // Fade the picture in from black on first open or manual jumps. Automatic sequential连播 keeps the
-    // persistent surface uncovered so gapless playback (or the held last frame on fallback) never flashes black.
+    // Fade the picture in from black on first open only. Episode switches inside the same drama —
+    // manual jumps included — keep the persistent surface's held last frame (keepContentOnReset)
+    // until the new episode renders, so neither 自动连播 nor manual swipes flash black.
+    // 播放失败时强制上罩：错误文案不该叠在上一集的定格画面上误导用户。
     var hasRenderedInDrama by remember(detail.id) { mutableStateOf(false) }
     if (state.firstFrameRendered) hasRenderedInDrama = true
-    val showBlackCover = !state.firstFrameRendered && !(state.lastTransitionAutomatic && hasRenderedInDrama)
+    val showBlackCover = (!state.firstFrameRendered && !hasRenderedInDrama) || state.playbackError != null
     val pictureCover = animateFloatAsState(
         targetValue = if (showBlackCover) 1f else 0f,
         animationSpec = tween(if (showBlackCover || state.lastTransitionAutomatic) 0 else 240),
