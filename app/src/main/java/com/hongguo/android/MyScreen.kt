@@ -40,6 +40,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -70,6 +71,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.hongguo.account.AccountSection
@@ -118,10 +120,18 @@ internal fun MyScreen(
             onHistory = model::openPlayHistory,
         )
     }
+    val downloadSummary by model.downloadManager.summary.collectAsStateWithLifecycle()
+    val downloadPill = when {
+        downloadSummary.inProgressCount > 0 -> "下载中 ${downloadSummary.inProgressCount}"
+        downloadSummary.pausedCount > 0 -> "已暂停 ${downloadSummary.pausedCount}"
+        downloadSummary.completedCount > 0 -> "已下 ${downloadSummary.completedCount} 集"
+        else -> null
+    }
     val menu: @Composable (Modifier) -> Unit = { menuModifier ->
         MyMainMenuCard(
             themeLabel = state.themeStyle.label,
             updateState = updateState,
+            downloadPill = downloadPill,
             onDownloads = model::openDownloadManager,
             onSettings = openSettings,
             onAbout = openAbout,
@@ -456,6 +466,7 @@ private fun BentoStatTile(
 private fun MyMainMenuCard(
     themeLabel: String,
     updateState: UpdateUiState,
+    downloadPill: String?,
     onDownloads: () -> Unit,
     onSettings: () -> Unit,
     onAbout: () -> Unit,
@@ -474,11 +485,11 @@ private fun MyMainMenuCard(
         Column {
             SettingsHubRow(
                 title = "下载管理",
-                subtitle = "查看下载进度和已保存的视频",
-                pill = null,
-                icon = AppIcons.VideoLibrary,
-                iconBg = Cream,
-                iconTint = Ink,
+                subtitle = "管理离线缓存、进度与已保存视频",
+                pill = downloadPill,
+                icon = AppIcons.Download,
+                iconBg = SoftOrange,
+                iconTint = AccentInk,
                 tag = "my_downloads",
                 onClick = onDownloads,
             )
@@ -729,9 +740,9 @@ internal fun SystemSettingsScreen(
                 )
                 SettingsHubRow(
                     title = "下载设置",
-                    subtitle = "设置视频保存目录和文件格式",
+                    subtitle = "仅 Wi-Fi、并发数、默认画质与保存目录",
                     pill = null,
-                    icon = AppIcons.VideoLibrary,
+                    icon = AppIcons.Download,
                     iconBg = SoftOrange,
                     iconTint = AccentInk,
                     tag = "settings_downloads",
@@ -1171,12 +1182,13 @@ internal fun PlaybackSettingsScreen(state: HongguoUiState, model: HongguoViewMod
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("横屏手势设置", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                     Text(
-                        text = "左右两侧默认上滑播放下一集、下滑播放上一集，可分别设置。横屏播放时可点按两侧图标调节亮度和音量。",
+                        text = "设为切换剧集后，上滑播放下一集，下滑播放上一集。",
                         color = Muted,
                         fontSize = 12.sp,
                         lineHeight = 19.sp,
                     )
                 }
+                LandscapeGestureDiagram(state.playerGestures, Modifier.align(Alignment.CenterHorizontally))
                 PlaybackGestureOptionGroup(
                     title = "左侧上下滑动",
                     currentLabel = state.playerGestures.leftVertical.label,
@@ -1185,6 +1197,17 @@ internal fun PlaybackSettingsScreen(state: HongguoUiState, model: HongguoViewMod
                     labelOf = { it.label },
                     tagOf = { "settings_gesture_left_${it.key}" },
                     onSelect = model::setLandscapeLeftGesture,
+                )
+                HorizontalDivider(color = Line.copy(alpha = 0.55f))
+                PlaybackGestureOptionGroup(
+                    title = "中间上下滑动",
+                    currentLabel = state.playerGestures.middleVertical.label,
+                    options = LandscapeVerticalGesture.entries,
+                    selected = state.playerGestures.middleVertical,
+                    labelOf = { it.label },
+                    tagOf = { "settings_gesture_middle_${it.key}" },
+                    onSelect = model::setLandscapeMiddleGesture,
+                    modifier = Modifier.testTag("settings_gesture_middle"),
                 )
                 HorizontalDivider(color = Line.copy(alpha = 0.55f))
                 PlaybackGestureOptionGroup(
@@ -1218,6 +1241,42 @@ internal fun PlaybackSettingsScreen(state: HongguoUiState, model: HongguoViewMod
 }
 
 @Composable
+private fun LandscapeGestureDiagram(settings: PlayerGestureSettings, modifier: Modifier = Modifier) {
+    val shape = RoundedCornerShape(16.dp)
+    val regions = listOf(
+        Triple("左侧", "left", settings.leftVertical),
+        Triple("中间", "middle", settings.middleVertical),
+        Triple("右侧", "right", settings.rightVertical),
+    )
+    Row(
+        modifier.widthIn(max = 440.dp).fillMaxWidth().heightIn(min = 112.dp).aspectRatio(2.2f)
+            .clip(shape).background(Canvas).border(1.dp, Line, shape).testTag("settings_gesture_diagram"),
+    ) {
+        regions.forEachIndexed { index, (position, tag, action) ->
+            if (index > 0) VerticalDivider(modifier = Modifier.fillMaxHeight(), color = Line)
+            val center = index == 1
+            val icon = when (action) {
+                LandscapeVerticalGesture.BRIGHTNESS -> AppIcons.Brightness
+                LandscapeVerticalGesture.SWITCH_EPISODE -> AppIcons.SwapVert
+                LandscapeVerticalGesture.VOLUME -> AppIcons.VolumeUp
+                LandscapeVerticalGesture.NONE -> AppIcons.Remove
+            }
+            Column(
+                Modifier.weight(1f).fillMaxHeight().background(if (center) SoftOrange else Canvas)
+                    .padding(horizontal = 4.dp).testTag("settings_gesture_diagram_$tag")
+                    .semantics(mergeDescendants = true) {},
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+            ) {
+                Text(position, color = Muted, fontSize = 11.sp)
+                Icon(icon, contentDescription = null, modifier = Modifier.size(21.dp), tint = if (center) AccentInk else Ink)
+                Text(action.label, color = Ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+            }
+        }
+    }
+}
+
+@Composable
 private fun <T> PlaybackGestureOptionGroup(
     title: String,
     currentLabel: String,
@@ -1226,8 +1285,9 @@ private fun <T> PlaybackGestureOptionGroup(
     labelOf: (T) -> String,
     tagOf: (T) -> String,
     onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,

@@ -217,20 +217,7 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
             density = preferences.getInt("danmaku_density_v2", DanmakuPrefs.DENSITY_DEFAULT),
             blockedWords = DanmakuPrefs.decodeBlockedWords(preferences.getString("danmaku_blocked_words", null)),
         ).normalized(),
-        playerGestures = PlayerGestureSettings(
-            leftVertical = LandscapeVerticalGesture.fromKey(
-                preferences.getString(PlayerGestureSettings.PREF_LEFT_VERTICAL, null),
-                LandscapeVerticalGesture.SWITCH_EPISODE,
-            ),
-            rightVertical = LandscapeVerticalGesture.fromKey(
-                preferences.getString(PlayerGestureSettings.PREF_RIGHT_VERTICAL, null),
-                LandscapeVerticalGesture.SWITCH_EPISODE,
-            ),
-            horizontal = LandscapeHorizontalGesture.fromKey(
-                preferences.getString(PlayerGestureSettings.PREF_HORIZONTAL, null),
-                LandscapeHorizontalGesture.SEEK,
-            ),
-        ),
+        playerGestures = loadPlayerGestures(),
         themeStyle = AppThemeStyle.fromKey(preferences.getString(ThemePreferences.STYLE, null)),
         themeMode = ThemeMode.stored(preferences.getString(ThemePreferences.MODE, null),
             preferences.getBoolean(ThemePreferences.DARK_FOLLOWS_SYSTEM, false)),
@@ -399,6 +386,11 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
     fun closeAccountSettings() = navigate(accountSettingsOrigin, rememberOrigin = false)
     fun closeStorageSettings() = navigate(storageSettingsOrigin, rememberOrigin = false)
     fun openDownloadManager() = selectTab(AppTab.DOWNLOADS)
+    fun openDownloadManagerFromNotification() {
+        if (state.value.playerOpen) closePlayer()
+        if (state.value.selectedCard != null) closeDetail()
+        selectTab(AppTab.DOWNLOADS)
+    }
     fun closeDownloadManager() = navigate(downloadsOrigin, rememberOrigin = false)
     fun openDownloadSettings() = selectTab(AppTab.DOWNLOAD_SETTINGS)
     fun closeDownloadSettings() = navigate(downloadSettingsOrigin, rememberOrigin = false)
@@ -1110,9 +1102,29 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
         mutableState.update { it.copy(danmaku = next) }
     }
 
+    private fun loadPlayerGestures(): PlayerGestureSettings {
+        val middle = preferences.getString(PlayerGestureSettings.PREF_MIDDLE_VERTICAL, null)
+        return PlayerGestureSettings.fromStored(
+            left = preferences.getString(PlayerGestureSettings.PREF_LEFT_VERTICAL, null),
+            right = preferences.getString(PlayerGestureSettings.PREF_RIGHT_VERTICAL, null),
+            horizontal = preferences.getString(PlayerGestureSettings.PREF_HORIZONTAL, null),
+            middle = middle,
+        ).also { settings ->
+            if (middle == null && settings.middleVertical == LandscapeVerticalGesture.NONE) {
+                // Retain the migrated setting if the user later changes an outer region.
+                preferences.edit { putString(PlayerGestureSettings.PREF_MIDDLE_VERTICAL, settings.middleVertical.key) }
+            }
+        }
+    }
+
     fun setLandscapeLeftGesture(gesture: LandscapeVerticalGesture) {
         preferences.edit { putString(PlayerGestureSettings.PREF_LEFT_VERTICAL, gesture.key) }
         mutableState.update { it.copy(playerGestures = it.playerGestures.copy(leftVertical = gesture)) }
+    }
+
+    fun setLandscapeMiddleGesture(gesture: LandscapeVerticalGesture) {
+        preferences.edit { putString(PlayerGestureSettings.PREF_MIDDLE_VERTICAL, gesture.key) }
+        mutableState.update { it.copy(playerGestures = it.playerGestures.copy(middleVertical = gesture)) }
     }
 
     fun setLandscapeRightGesture(gesture: LandscapeVerticalGesture) {
@@ -1462,10 +1474,10 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
         if (historyOwner != accounts.state.value.profile?.id) return
         val uploadOwner = accounts.ownerKey
         if (historyOwner != accounts.state.value.profile?.id) return
-        val local = if (current.offlinePlayback) {
-            val preferredId = downloadId ?: current.activeDownloadId
+        val local = run {
+            val preferredId = downloadId ?: if (current.offlinePlayback) current.activeDownloadId else null
             completedDownload(detail.id, episode.id, preferredId)?.takeIf { downloadManager.setPlaybackInUse(it.id) }
-        } else null
+        }
         if (local == null) releaseDownload()
         val reusedQueued = current.queuedNextVideo?.takeIf { it.episodeId == episode.id }
         val staleQueued = current.queuedNextVideo?.takeIf { it !== reusedQueued }
@@ -1521,9 +1533,15 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
                     }
                     video ?: return@launch
                 } else {
-                    preload?.awaitVideo() ?: repository.prepare(episode, detail.id, quality = current.playbackQuality) { stage, done, total ->
-                        if (version == mediaVersion) mutableState.update {
-                            it.copy(preparationStage = stage, preparationDone = done, preparationTotal = total)
+                    val localVideo = local?.let { downloadManager.verifiedVideo(it) }
+                    if (localVideo != null) {
+                        localVideo
+                    } else {
+                        if (local != null) releaseDownload()
+                        preload?.awaitVideo() ?: repository.prepare(episode, detail.id, quality = current.playbackQuality) { stage, done, total ->
+                            if (version == mediaVersion) mutableState.update {
+                                it.copy(preparationStage = stage, preparationDone = done, preparationTotal = total)
+                            }
                         }
                     }
                 }
@@ -1678,7 +1696,11 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
         val preload = EpisodePreload(episode.id, ::releaseVideo)
         nextPreload = preload
         preload.start(viewModelScope,
-            prepare = { repository.prepare(episode, detail.id, allowFallback = false, quality = current.playbackQuality) { _, _, _ -> } },
+            prepare = {
+                val local = completedDownload(detail.id, episode.id)
+                local?.let { downloadManager.verifiedVideo(it) }
+                    ?: repository.prepare(episode, detail.id, allowFallback = false, quality = current.playbackQuality) { _, _, _ -> }
+            },
             warm = repository::warmNext,
             onReady = { prepared -> acceptPreloadedNext(requestId, episode.id, preload, prepared) })
     }
@@ -1786,11 +1808,52 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
 
     fun nextEpisode() {
         val current = state.value
-        if (current.episodePosition < (current.detail?.episodes?.lastIndex ?: -1)) playEpisode(current.episodePosition + 1)
+        val detail = current.detail ?: return
+        if (current.offlinePlayback) {
+            val target = nextDownloadedPosition(detail, current.episodePosition)
+            if (target != null) {
+                if (target > current.episodePosition + 1) {
+                    showPlayerNotice("已跳过未下载剧集，播放第 ${detail.episodes[target].index} 集")
+                }
+                playEpisode(target)
+            } else {
+                showPlayerNotice("后续暂无已下载剧集")
+            }
+            return
+        }
+        if (current.episodePosition < detail.episodes.lastIndex) playEpisode(current.episodePosition + 1)
     }
 
     fun previousEpisode() {
-        if (state.value.episodePosition > 0) playEpisode(state.value.episodePosition - 1)
+        val current = state.value
+        val detail = current.detail ?: return
+        if (current.offlinePlayback) {
+            val target = previousDownloadedPosition(detail, current.episodePosition)
+            if (target != null) {
+                if (target < current.episodePosition - 1) {
+                    showPlayerNotice("已跳过未下载剧集，播放第 ${detail.episodes[target].index} 集")
+                }
+                playEpisode(target)
+            } else {
+                showPlayerNotice("前面暂无已下载剧集")
+            }
+            return
+        }
+        if (current.episodePosition > 0) playEpisode(current.episodePosition - 1)
+    }
+
+    private fun nextDownloadedPosition(detail: DramaDetail, fromPosition: Int): Int? {
+        for (i in (fromPosition + 1)..detail.episodes.lastIndex) {
+            if (completedDownload(detail.id, detail.episodes[i].id) != null) return i
+        }
+        return null
+    }
+
+    private fun previousDownloadedPosition(detail: DramaDetail, fromPosition: Int): Int? {
+        for (i in (fromPosition - 1) downTo 0) {
+            if (completedDownload(detail.id, detail.episodes[i].id) != null) return i
+        }
+        return null
     }
 
     private fun isCurrentVideo(episodeId: String, requestId: Long): Boolean =
@@ -1840,11 +1903,23 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
             return
         }
         val detail = current.detail ?: return
+        if (current.offlinePlayback) {
+            val target = nextDownloadedPosition(detail, current.episodePosition)
+            when {
+                target == null -> showPlayerNotice("已播完所有已下载剧集")
+                current.autoPlayNext -> {
+                    if (target > current.episodePosition + 1) {
+                        showPlayerNotice("已跳过未下载剧集，继续播放第 ${detail.episodes[target].index} 集")
+                    }
+                    playEpisode(target, automatic = true)
+                }
+                else -> onPlaybackStatus(episodeId, requestId, "本集已播完，上滑观看下一集")
+            }
+            return
+        }
         val nextEpisode = detail.episodes.getOrNull(current.episodePosition + 1)
         if (nextEpisode != null) {
-            if (current.offlinePlayback && completedDownload(detail.id, nextEpisode.id) == null) {
-                showPlayerNotice("本集已播完，下一集未下载")
-            } else if (current.autoPlayNext) playEpisode(current.episodePosition + 1, automatic = true)
+            if (current.autoPlayNext) playEpisode(current.episodePosition + 1, automatic = true)
             else onPlaybackStatus(episodeId, requestId, "本集已播完，上滑观看下一集")
         } else {
             val next = RelatedWorks.nextSeason(current.related)

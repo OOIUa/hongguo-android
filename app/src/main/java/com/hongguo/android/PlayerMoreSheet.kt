@@ -96,6 +96,8 @@ internal fun PlayerMoreContent(
     onChangeDanmaku: (com.hongguo.android.danmaku.DanmakuSettings) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    downloadedCount: Int = 0,
+    onOpenDownload: (() -> Unit)? = null,
 ) {
     Column(
         modifier = modifier
@@ -119,6 +121,8 @@ internal fun PlayerMoreContent(
                 onToggleAutoPlayNext = onToggleAutoPlayNext,
                 onEnterPiP = onEnterPiP,
                 onCleanScreen = onCleanScreen,
+                downloadedCount = downloadedCount,
+                onOpenDownload = onOpenDownload,
                 onDismiss = onDismiss,
             )
             PlayerMoreSubview.TIMER -> MoreTimerView(
@@ -166,6 +170,8 @@ private fun MoreMainView(
     onToggleAutoPlayNext: () -> Unit,
     onEnterPiP: () -> Unit,
     onCleanScreen: () -> Unit,
+    downloadedCount: Int,
+    onOpenDownload: (() -> Unit)?,
     onDismiss: () -> Unit,
 ) {
     val summary = buildString {
@@ -257,6 +263,36 @@ private fun MoreMainView(
                 modifier = Modifier.weight(1f),
                 onClick = onToggleAutoPlayNext,
             )
+        }
+        if (onOpenDownload != null && !state.offlinePlayback) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MoreSheetCardBg)
+                    .border(1.dp, MoreSheetBorder, RoundedCornerShape(12.dp))
+                    .testTag("player_more_download")
+                    .clickable(role = Role.Button) {
+                        onDismiss()
+                        onOpenDownload()
+                    }
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(AppIcons.Download, contentDescription = null, tint = MoreSheetAccent, modifier = Modifier.size(18.dp))
+                    Text("离线缓存剧集", color = Color.White.copy(alpha = 0.92f), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        if (downloadedCount > 0) "已缓存 $downloadedCount 集" else "选择剧集下载",
+                        color = if (downloadedCount > 0) MoreSheetAccent else Color.White.copy(alpha = 0.55f),
+                        fontSize = 11.sp,
+                    )
+                    Icon(AppIcons.ChevronRight, contentDescription = null, tint = Color.White.copy(alpha = 0.55f), modifier = Modifier.size(16.dp))
+                }
+            }
         }
     }
 

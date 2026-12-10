@@ -944,6 +944,61 @@ internal object AppIcons {
         }
     }
 
+    val Download: ImageVector by lazy {
+        icon("Download") {
+            strokePath {
+                moveTo(12f, 4.2f); lineTo(12f, 14.6f)
+                moveTo(8.3f, 11.1f); lineTo(12f, 14.8f); lineTo(15.7f, 11.1f)
+                moveTo(4.8f, 16.4f); lineTo(4.8f, 18.0f)
+                arcTo(2.0f, 2.0f, 0f, false, false, 6.8f, 20.0f)
+                lineTo(17.2f, 20.0f)
+                arcTo(2.0f, 2.0f, 0f, false, false, 19.2f, 18.0f)
+                lineTo(19.2f, 16.4f)
+            }
+        }
+    }
+
+    val DownloadDone: ImageVector by lazy {
+        icon("DownloadDone") {
+            strokePath {
+                moveTo(5.6f, 11.4f); lineTo(9.8f, 15.4f); lineTo(18.4f, 6.8f)
+                moveTo(5.0f, 19.2f); lineTo(19.0f, 19.2f)
+            }
+        }
+    }
+
+    val Folder: ImageVector by lazy {
+        icon("Folder") {
+            strokePath {
+                moveTo(3.4f, 7.8f)
+                arcTo(2.0f, 2.0f, 0f, false, true, 5.4f, 5.8f)
+                lineTo(9.4f, 5.8f)
+                lineTo(11.3f, 8.0f)
+                lineTo(18.6f, 8.0f)
+                arcTo(2.0f, 2.0f, 0f, false, true, 20.6f, 10.0f)
+                lineTo(20.6f, 17.2f)
+                arcTo(2.0f, 2.0f, 0f, false, true, 18.6f, 19.2f)
+                lineTo(5.4f, 19.2f)
+                arcTo(2.0f, 2.0f, 0f, false, true, 3.4f, 17.2f)
+                close()
+            }
+        }
+    }
+
+    val Wifi: ImageVector by lazy {
+        icon("Wifi") {
+            strokePath {
+                moveTo(3.4f, 9.6f)
+                arcTo(12.2f, 12.2f, 0f, false, true, 20.6f, 9.6f)
+                moveTo(6.6f, 13.0f)
+                arcTo(7.8f, 7.8f, 0f, false, true, 17.4f, 13.0f)
+                moveTo(9.8f, 16.3f)
+                arcTo(3.2f, 3.2f, 0f, false, true, 14.2f, 16.3f)
+            }
+            fillPath { circle(12f, 19.1f, 1.35f) }
+        }
+    }
+
     val VerifiedUser: ImageVector by lazy {
         icon("VerifiedUser") {
             strokePath {

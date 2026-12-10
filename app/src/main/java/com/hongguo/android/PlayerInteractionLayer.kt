@@ -50,6 +50,13 @@ internal fun pinchCleanScreen(scale: Float): Boolean? = when {
 /** The phases of a sideways drag across the picture. */
 internal enum class SeekDragPhase { START, MOVE, END, CANCEL }
 
+internal sealed interface LandscapeEpisodeDrag {
+    data class Start(val translation: Float) : LandscapeEpisodeDrag
+    data class Move(val translation: Float) : LandscapeEpisodeDrag
+    data class Release(val translation: Float, val direction: Int) : LandscapeEpisodeDrag
+    data object Cancel : LandscapeEpisodeDrag
+}
+
 /** A drag across the full width moves through the whole episode, or through this much of a longer one. */
 internal const val DragSeekSpanMillis = 180_000L
 
@@ -125,10 +132,13 @@ internal fun PlayerInteractionLayer(
     /** Named screen-reader actions for what only gestures do, such as skipping or the clean screen. */
     accessibilityActions: List<Pair<String, () -> Unit>> = emptyList(),
     onSeekDrag: ((SeekDragPhase, Float) -> Boolean)? = null,
-    /** Non-null in landscape full screen: enables configurable left/right vertical and direct horizontal gestures. */
+    /** Non-null in landscape full screen: enables configurable vertical zones and direct horizontal gestures. */
     landscapeGestures: PlayerGestureSettings? = null,
     onLandscapeVerticalDrag: ((LandscapeGestureKind, LandscapeDragPhase, Float) -> Boolean)? = null,
     onEpisodeChange: ((Int) -> Unit)? = null,
+    onLandscapeEpisodeDrag: ((LandscapeEpisodeDrag) -> Boolean)? = null,
+    available: Boolean = true,
+    content: @Composable () -> Unit = {},
 ) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val haptics = LocalHapticFeedback.current
@@ -141,6 +151,7 @@ internal fun PlayerInteractionLayer(
     val currentLandscapeGestures by rememberUpdatedState(landscapeGestures)
     val currentLandscapeVerticalDrag by rememberUpdatedState(onLandscapeVerticalDrag)
     val currentEpisodeChange by rememberUpdatedState(onEpisodeChange)
+    val currentLandscapeEpisodeDrag by rememberUpdatedState(onLandscapeEpisodeDrag)
     val hasLandscapeGestures = landscapeGestures != null
     // Status bar / gesture areas, measured even while the bars are hidden in full screen.
     val density = LocalDensity.current
@@ -158,7 +169,8 @@ internal fun PlayerInteractionLayer(
             right = maxOf(rightInset.toFloat(), 20.dp.toPx()),
         )
     })
-    val currentWindowFocused by rememberUpdatedState(LocalWindowInfo.current.isWindowFocused)
+    val windowFocused = LocalWindowInfo.current.isWindowFocused
+    val currentWindowFocused by rememberUpdatedState(windowFocused)
     var foreground by remember(lifecycle) { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
     var holding by remember { mutableStateOf(false) }
 
@@ -169,7 +181,8 @@ internal fun PlayerInteractionLayer(
         }
     }
 
-    DisposableEffect(lifecycle, enabled) {
+    DisposableEffect(lifecycle, enabled, available) {
+        if (!available) return@DisposableEffect onDispose { }
         if (!enabled || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) releaseHold()
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
@@ -188,7 +201,7 @@ internal fun PlayerInteractionLayer(
         }
     }
 
-    Box(modifier.fillMaxSize()
+    val interaction = if (available) Modifier
         .semantics {
             role = Role.Button
             if (!enabled || !foreground) disabled()
@@ -201,7 +214,7 @@ internal fun PlayerInteractionLayer(
                 } else false
             }
         }
-        .pointerInput(enabled, foreground, lifecycle, onSeekDrag != null, hasLandscapeGestures) {
+        .pointerInput(enabled, foreground, lifecycle, onSeekDrag != null, hasLandscapeGestures, !hasLandscapeGestures || windowFocused) {
             if (!enabled || !foreground || (onSeekDrag == null && !hasLandscapeGestures)) return@pointerInput
             var taken = false
             var dragged = 0f
@@ -220,12 +233,12 @@ internal fun PlayerInteractionLayer(
                 taken = false
                 dragged = 0f
             }
-            fun finishLandscape(commit: Boolean, episodeDirection: Int = 0) {
+            fun finishLandscape(commit: Boolean, episodeRelease: LandscapeEpisodeDrag.Release? = null) {
                 val mode = activeLandscapeMode ?: return
                 activeLandscapeMode = null
                 when (mode) {
                     LandscapeGestureKind.SWITCH_EPISODE -> {
-                        if (commit && episodeDirection != 0) currentEpisodeChange?.invoke(episodeDirection)
+                        currentLandscapeEpisodeDrag?.invoke(episodeRelease ?: LandscapeEpisodeDrag.Cancel)
                     }
                     LandscapeGestureKind.HORIZONTAL_SEEK -> {
                         val phase = if (commit) SeekDragPhase.END else SeekDragPhase.CANCEL
@@ -254,6 +267,7 @@ internal fun PlayerInteractionLayer(
                     if (!allowedToStart) return@awaitEachGesture
                     val episodeVelocity = currentLandscapeGestures?.takeIf {
                         it.leftVertical == LandscapeVerticalGesture.SWITCH_EPISODE ||
+                            it.middleVertical == LandscapeVerticalGesture.SWITCH_EPISODE ||
                             it.rightVertical == LandscapeVerticalGesture.SWITCH_EPISODE
                     }?.let { VelocityTracker().apply { addPointerInputChange(down) } }
                     // Leave room for a short sideways arc before a portrait episode swipe.
@@ -274,14 +288,13 @@ internal fun PlayerInteractionLayer(
                             val canCommit = currentWindowFocused &&
                                 !change.isConsumed && currentEnabled && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
                             if (hasLandscapeGestures) {
-                                val direction = if (activeLandscapeMode == LandscapeGestureKind.SWITCH_EPISODE && canCommit) {
-                                    landscapeEpisodeDirection(
-                                        change.position.y - down.position.y,
-                                        episodeVelocity?.calculateVelocity()?.y ?: 0f,
-                                        size.height.toFloat(),
-                                    )
-                                } else 0
-                                finishLandscape(commit = currentWindowFocused, episodeDirection = direction)
+                                val release = if (activeLandscapeMode == LandscapeGestureKind.SWITCH_EPISODE && canCommit) {
+                                    val translation = change.position.y - down.position.y
+                                    LandscapeEpisodeDrag.Release(translation, landscapeEpisodeDirection(
+                                        translation, episodeVelocity?.calculateVelocity()?.y ?: 0f, size.height.toFloat(),
+                                    ))
+                                } else null
+                                finishLandscape(commit = canCommit, episodeRelease = release)
                             } else if (taken) {
                                 val moved = change.position - down.position
                                 val verticalTravel = kotlin.math.abs(moved.y)
@@ -307,7 +320,9 @@ internal fun PlayerInteractionLayer(
                             val delta = change.positionChangeIgnoreConsumed()
                             change.consume()
                             when (currentMode) {
-                                LandscapeGestureKind.SWITCH_EPISODE -> Unit // Commit only on release.
+                                LandscapeGestureKind.SWITCH_EPISODE -> currentLandscapeEpisodeDrag?.invoke(
+                                    LandscapeEpisodeDrag.Move(change.position.y - down.position.y),
+                                )
                                 LandscapeGestureKind.HORIZONTAL_SEEK -> {
                                     landscapeDx += delta.x
                                     currentSeekDrag?.invoke(SeekDragPhase.MOVE, landscapeDx / size.width.coerceAtLeast(1))
@@ -341,7 +356,8 @@ internal fun PlayerInteractionLayer(
                                     lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
                                 when (kind) {
                                     LandscapeGestureKind.SWITCH_EPISODE -> {
-                                        if (canStart && currentEpisodeChange != null) activeLandscapeMode = kind
+                                        if (canStart && currentLandscapeEpisodeDrag?.invoke(LandscapeEpisodeDrag.Start(moved.y)) == true)
+                                            activeLandscapeMode = kind
                                         else landscapeDismissed = true
                                         change.consume()
                                     }
@@ -431,7 +447,8 @@ internal fun PlayerInteractionLayer(
             } finally {
                 releaseHold()
             }
-        })
+        } else Modifier
+    Box(modifier.fillMaxSize().then(interaction)) { content() }
 }
 
 /** The edge bands, in pixels, where the system's own edge gestures start. */

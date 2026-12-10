@@ -1,10 +1,19 @@
 package com.hongguo.android
 
+import android.Manifest
+import android.content.ContentResolver
+import android.content.Context
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import android.provider.MediaStore
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import com.hongguo.api.util.Config
 import java.io.File
 import kotlinx.coroutines.runBlocking
@@ -36,6 +45,7 @@ class OfflineDownloadPlaybackTest {
             val manager = model.downloadManager
             val settings = manager.settings.value
             try {
+                grantLegacyDownloadStoragePermission(activity)
                 runBlocking {
                     manager.setFormat(DownloadFormat.MP4)
                     assertEquals(1, manager.enqueue(detail, listOf(first), ""))
@@ -49,9 +59,9 @@ class OfflineDownloadPlaybackTest {
                 assertFalse(cached.exists())
                 val path = requireNotNull(record.path)
                 if (record.directoryUri == null) {
-                    assertTrue(File(path).isFile)
+                    assertSharedDownload(activity, record)
                 } else {
-                    assertEquals("content", Uri.parse(path).scheme)
+                    assertEquals(ContentResolver.SCHEME_CONTENT, Uri.parse(path).scheme)
                     activity.contentResolver.openInputStream(Uri.parse(path)).use { input ->
                         assertTrue(requireNotNull(input).read() >= 0)
                     }
@@ -67,7 +77,11 @@ class OfflineDownloadPlaybackTest {
                 assertNull(model.state.value.playbackError)
                 assertEquals(record.path, model.state.value.video?.path)
                 scenario.onActivity { model.nextEpisode() }
-                await("Report that the next episode has no offline file") { model.state.value.playbackError != null }
+                await("Notify that there are no further downloaded episodes") {
+                    model.state.value.playerNotice == "后续暂无已下载剧集"
+                }
+                scenario.onActivity { model.playEpisode(1) }
+                await("Report that the manually selected episode has no offline file") { model.state.value.playbackError != null }
                 assertEquals("本集未下载。", model.state.value.playbackError)
                 scenario.onActivity { model.closePlayer() }
                 assertEquals(AppTab.DOWNLOADS, model.state.value.tab)
@@ -85,5 +99,41 @@ class OfflineDownloadPlaybackTest {
         val deadline = SystemClock.elapsedRealtime() + 12_000L
         while (!condition() && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(40L)
         assertTrue(message, condition())
+    }
+}
+
+internal fun assertSharedDownload(context: Context, record: OfflineDownload) {
+    assertTrue("A new default download must use public storage", record.sharedDownloads)
+    val path = requireNotNull(record.path)
+    val expectedRelative = if (record.subDirectory.isBlank()) "${Environment.DIRECTORY_DOWNLOADS}/Hongguo"
+    else "${Environment.DIRECTORY_DOWNLOADS}/Hongguo/${record.subDirectory}"
+    if (Build.VERSION.SDK_INT >= 29) {
+        val uri = Uri.parse(path)
+        assertEquals(ContentResolver.SCHEME_CONTENT, uri.scheme)
+        val columns = arrayOf(MediaStore.MediaColumns.RELATIVE_PATH, MediaStore.MediaColumns.IS_PENDING)
+        requireNotNull(context.contentResolver.query(uri, columns, null, null, null)).use { cursor ->
+            assertTrue("The public download must be listed by MediaStore", cursor.moveToFirst())
+            assertEquals(expectedRelative, cursor.getString(0).trimEnd('/'))
+            assertEquals("The public file must be fully published", 0, cursor.getInt(1))
+        }
+    } else {
+        @Suppress("DEPRECATION")
+        val publicDownloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+        val expectedDir = if (record.subDirectory.isBlank()) File(publicDownloads, "Hongguo")
+        else File(File(publicDownloads, "Hongguo"), record.subDirectory)
+        val file = File(path)
+        assertTrue(file.isFile)
+        assertEquals(expectedDir.canonicalFile, file.parentFile?.canonicalFile)
+    }
+}
+
+internal fun grantLegacyDownloadStoragePermission(context: Context) {
+    if (Build.VERSION.SDK_INT >= 29) return
+    val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+    for (permission in listOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE)) {
+        if (context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED) continue
+        val result = automation.executeShellCommand("pm grant ${context.packageName} $permission")
+        ParcelFileDescriptor.AutoCloseInputStream(result).bufferedReader().use { it.readText() }
+        assertEquals(PackageManager.PERMISSION_GRANTED, context.checkSelfPermission(permission))
     }
 }

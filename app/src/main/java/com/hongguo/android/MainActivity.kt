@@ -1,6 +1,7 @@
 package com.hongguo.android
 
 import androidx.compose.foundation.isSystemInDarkTheme
+import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
 import android.widget.Toast
@@ -74,13 +75,31 @@ private val GlassRailWidth = 60.dp
 private val GlassRailMargin = 8.dp
 
 class MainActivity : ComponentActivity() {
+    private val pendingOpenDownloads = mutableStateOf(false)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.getBooleanExtra(OfflineDownloadService.EXTRA_OPEN_DOWNLOADS, false)) {
+            pendingOpenDownloads.value = true
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (TvMode.redirectFromPhoneIfNeeded(this)) return
         OfflineDownloadManager.get(this)
+        if (intent?.getBooleanExtra(OfflineDownloadService.EXTRA_OPEN_DOWNLOADS, false) == true) {
+            pendingOpenDownloads.value = true
+        }
         applyThemeWindow(storedThemePalette())
         setContent {
             val model: HongguoViewModel = viewModel()
+            LaunchedEffect(pendingOpenDownloads.value) {
+                if (pendingOpenDownloads.value) {
+                    pendingOpenDownloads.value = false
+                    model.openDownloadManagerFromNotification()
+                }
+            }
             val state by model.state.collectAsStateWithLifecycle()
             val snackbar = remember { SnackbarHostState() }
             // The style picks each page's layout; the mode picks light or dark colors for it.
@@ -298,8 +317,13 @@ class MainActivity : ComponentActivity() {
                                     onOpenAccount = { model.selectTab(AppTab.ACCOUNT) },
                                     onBack = model::closeAccountSettings)
                                 AppTab.STORAGE_SETTINGS -> StorageSettingsScreen(updateState, updateModel, model::closeStorageSettings)
-                                AppTab.DOWNLOADS -> DownloadManagerScreen(model.downloadManager, state.activeDownloadId,
-                                    onPlay = model::playDownload, onBack = model::closeDownloadManager)
+                                AppTab.DOWNLOADS -> DownloadManagerScreen(
+                                    manager = model.downloadManager,
+                                    activeDownloadId = state.activeDownloadId,
+                                    onPlay = model::playDownload,
+                                    onOpenSettings = model::openDownloadSettings,
+                                    onBack = model::closeDownloadManager,
+                                )
                                 AppTab.DOWNLOAD_SETTINGS -> DownloadSettingsScreen(model.downloadManager, model::closeDownloadSettings)
                                 AppTab.ABOUT -> AboutSoftwareScreen(updateState, updateModel, model::closeAbout)
                                 AppTab.PLAY_HISTORY -> PlayHistoryScreen(tabState, model)
