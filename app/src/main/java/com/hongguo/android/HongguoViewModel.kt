@@ -1013,9 +1013,16 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
     /** 预览划走时上交会话；收下返回 true，调用方就不再自己关闭。path 型本地文件秒开，不用 park。 */
     internal fun parkPreview(cardId: String?, video: PreparedVideo?): Boolean {
         if (cardId == null || video?.session == null) return false
-        // 同一部已有旧会话就换新的。
+        // 会话已被当前正式播放持有（「立即播放」消费 park 后 onDispose 再确认的形态）：
+        // 不入队也不关闭，所有权本就在播放器手里，否则会留下指向已销毁会话的死条目。
+        if (state.value.video?.session === video.session) return true
+        // 同一部已有旧会话就换新的；完全相同的实例说明已经上交过（「立即播放」先 park、
+        // onDispose 再确认），直接收下，避免同一会话被 park 和播放器双重持有。
         val duplicate = parkedPreviews.indexOfFirst { it.cardId == cardId }
-        if (duplicate >= 0) releaseVideo(parkedPreviews.removeAt(duplicate).video)
+        if (duplicate >= 0) {
+            if (parkedPreviews[duplicate].video === video) return true
+            releaseVideo(parkedPreviews.removeAt(duplicate).video)
+        }
         parkedPreviews.addLast(ParkedPreview(cardId, video))
         while (parkedPreviews.size > ParkedPreviewSlots) releaseVideo(parkedPreviews.removeFirst().video)
         return true
@@ -1654,9 +1661,13 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
             else recommendSlots.firstOrNull { it.episodeId == episode.id }
         val recommendedReady = projected?.preload?.takeReady()
         if (recommendedReady != null) recommendSlots.remove(projected)
-        val ready = reusedQueued ?: recommendedReady ?: previousReady ?: preload?.takeReady()
-        // 高优先来源短路命中时，急切取出的落选会话（预热槽/上一集）当场释放，
+        // 推荐页「立即播放」：按钮已把预览会话上交 park，这里按剧命中直接复用，不再重新取流。
+        // 仅在正式播放第一集时消费；离线播放走本地文件，不碰流媒体会话。
+        val parkReady = if (!current.offlinePlayback && detail.episodes.firstOrNull()?.id == episode.id) takeParkedPreview(detail.id) else null
+        val ready = reusedQueued ?: parkReady ?: recommendedReady ?: previousReady ?: preload?.takeReady()
+        // 高优先来源短路命中时，急切取出的落选会话（park/预热槽/上一集）当场释放，
         // 否则引用永远不归零，会话和它的磁盘缓存会一直滞留到进程结束。
+        if (ready !== parkReady) parkReady?.let(::releaseVideo)
         if (ready !== recommendedReady) recommendedReady?.let(::releaseVideo)
         if (ready !== previousReady) previousReady?.let(::releaseVideo)
         ++mediaVersion

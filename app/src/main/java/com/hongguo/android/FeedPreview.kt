@@ -30,6 +30,8 @@ internal class FeedPreviewUi(
     val cardId: String?,
     val player: ExoPlayer?,
     val detail: DramaDetail?,
+    /** 预览已备好的首集会话：「立即播放」上交 park 后由正式播放直接复用，省一次取流。 */
+    val prepared: PreparedVideo?,
     val rendered: Boolean,
     val paused: Boolean,
     val ended: Boolean,
@@ -71,10 +73,11 @@ internal fun rememberFeedPreview(card: DramaCard?, enabled: Boolean, model: Hong
     var holding by remember(key) { mutableStateOf(false) }
     var progress by remember(key) { mutableFloatStateOf(0f) }
     var failed by remember(key) { mutableStateOf(false) }
+    // 提升到组合作用域：「立即播放」要从 FeedPreviewUi.prepared 拿到这个会话上交 park。
+    var video by remember(key) { mutableStateOf<PreparedVideo?>(null) }
 
     DisposableEffect(key) {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-        var video: PreparedVideo? = null
         var pinned = false
         var handle: VideoSourceHandle? = null
         var active: ExoPlayer? = null
@@ -172,7 +175,7 @@ internal fun rememberFeedPreview(card: DramaCard?, enabled: Boolean, model: Hong
         }
     }
     return FeedPreviewUi(
-        cardId = key, player = current, detail = detail, rendered = rendered, paused = paused, ended = ended, holding = holding,
+        cardId = key, player = current, detail = detail, prepared = video, rendered = rendered, paused = paused, ended = ended, holding = holding,
         progress = progress,
         // 还没首帧且没失败才算加载中：两次尝试都被拒或解码出错时不再空转。
         loading = key != null && !rendered && !ended && !failed,

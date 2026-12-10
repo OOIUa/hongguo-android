@@ -649,6 +649,9 @@ private fun FeedPlayButton(card: DramaCard, page: Int, preview: FeedPreviewUi?, 
             val detail = preview?.detail
             val first = detail?.episodes?.firstOrNull()
                 ?: card.firstEpisodeVid.takeIf { it.isNotBlank() }?.let { Episode(it, 1, "") }
+            // 先把预览会话上交 park：正式播放（startEpisode）按剧命中后直接复用，不再重新取流。
+            // onDispose 会再 park 同一实例或命中「播放中持有」检查，不会双重持有。
+            model.parkPreview(preview?.cardId, preview?.prepared)
             when {
                 next != null -> model.playFromPreview(card, next, 0, preloadedDetail = detail)
                 first != null && preview?.ended != true -> model.playFromPreview(card, first, preview?.positionMs() ?: 0L, preloadedDetail = detail)
