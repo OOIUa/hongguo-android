@@ -319,8 +319,6 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
     var showEpisodes by rememberSaveable(detail.id) { mutableStateOf(false) }
     var showSpeed by rememberSaveable(detail.id) { mutableStateOf(false) }
     var showQuality by rememberSaveable(detail.id) { mutableStateOf(false) }
-    // Full screen: the drama's details beside the title instead of leaving the player for its page.
-    var showInfo by rememberSaveable(detail.id) { mutableStateOf(false) }
     var showDanmaku by rememberSaveable(detail.id) { mutableStateOf(false) }
     var showComments by rememberSaveable(detail.id) { mutableStateOf(false) }
     val dismissComments = { showComments = false }
@@ -343,6 +341,8 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
     val brightnessController = rememberPlayerBrightnessController(active)
     val volumeController = rememberPlayerVolumeController()
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    // Full screen: the drama's details beside the title instead of leaving the player for its page.
+    var showInfo by rememberSaveable(detail.id, landscape) { mutableStateOf(false) }
     var levelControl by remember(detail.id, landscape) { mutableStateOf<PlayerLevelControl?>(null) }
     var holdingLevelControl by remember(detail.id, landscape) { mutableStateOf<PlayerLevelControl?>(null) }
     var levelPressCount by remember(detail.id, landscape) { mutableIntStateOf(0) }
@@ -400,7 +400,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
     val selectedPageSettled = animatingSync == null && (state.lastTransitionAutomatic || pager.settledPage == selected)
     val activeVideo = state.video?.takeIf { selectedPageSettled && it.episodeId == selectedEpisodeId }
     // A temporary drag disables the owner without discarding this request's pause/resume intent.
-    val playerPanelOpen = showEpisodes || showSpeed || showQuality || showInfo || showDanmaku || showComments || showMore || showDownloadPicker
+    val playerPanelOpen = showEpisodes || showSpeed || showQuality || (landscape && showInfo) || showDanmaku || showComments || showMore || showDownloadPicker
     val sheetOpen = playerPanelOpen || levelControl != null
     val temporaryDoubleSpeed = doubleSpeedHeld && activeVideo != null && !sheetOpen
     val holdSpeed = maxOf(2f, state.playbackSpeed)
@@ -846,8 +846,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                                 }
                             }
                         }
-                        // A tap toggles controls and a double tap toggles playback. Swipe sideways to seek
-                        // when enabled. Once a long press starts, moving keeps the temporary speed until release.
+                        // Normal portrait swipes belong to the pager. Hold first to scrub the picture.
                         if (!landscape && !showComments && !touchLocked) PlayerInteractionLayer(modifier = Modifier.fillMaxSize().testTag("player_toggle"),
                             enabled = !sheetOpen && !inPip, onTap = { cleanScreen = !cleanScreen },
                             onDoubleTap = { togglePlaybackFromVideo() },
@@ -858,12 +857,15 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                             onAccessibilityClick = togglePlaybackFromVideo,
                             accessibilityActions = listOf(
                                 (if (cleanScreen) "显示控制栏" else "隐藏控制栏") to { cleanScreen = !cleanScreen },
-                            ), onSeekDrag = seekDrag,
-                            onEpisodeChange = { direction ->
-                                if (active && !seeking && scrollSyncing == null && page == selected) {
-                                    if (direction > 0) model.nextEpisode() else model.previousEpisode()
-                                }
-                            })
+                            ), onSeekDrag = seekDrag)
+                        // A drag starting on this button must still reach the parent episode pager.
+                        if (!landscape && !chromeHidden && state.firstFrameRendered && state.playbackError == null &&
+                            !pager.isScrollInProgress && isLandscapeVideo(playback.videoWidth, playback.videoHeight)
+                        ) BoxWithConstraints(Modifier.fillMaxSize()) {
+                            val top = fullScreenButtonTop(maxWidth.value, maxHeight.value, playback.videoWidth, playback.videoHeight, 14f)
+                            FullScreenWatchButton(onClick = { activity?.requestPlayerFullScreen(true) },
+                                modifier = Modifier.align(Alignment.TopCenter).padding(top = top.dp))
+                        }
                     }
                     when {
                         // The small window shows only the picture, or a small spinner while the next one loads.
@@ -974,16 +976,6 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                     onMore = { moreSubview = PlayerMoreSubview.MAIN; showMore = true },
                 )
             }
-        }
-
-        // Just under a picture wider than tall, as in the official app; landscape is already full screen.
-        val fullScreenOffered = !landscape && !chromeHidden && activeVideo != null && playback.player != null &&
-            state.firstFrameRendered && state.playbackError == null && !pager.isScrollInProgress &&
-            isLandscapeVideo(playback.videoWidth, playback.videoHeight)
-        if (fullScreenOffered) BoxWithConstraints(Modifier.fillMaxSize()) {
-            val top = fullScreenButtonTop(maxWidth.value, maxHeight.value, playback.videoWidth, playback.videoHeight, 14f)
-            FullScreenWatchButton(onClick = { activity?.requestPlayerFullScreen(true) },
-                modifier = Modifier.align(Alignment.TopCenter).padding(top = top.dp))
         }
 
         AnimatedVisibility(!chromeHidden, Modifier.align(Alignment.BottomEnd), enter = fadeIn(tween(180)), exit = fadeOut(tween(180))) {

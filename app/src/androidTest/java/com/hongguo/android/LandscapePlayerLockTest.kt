@@ -78,7 +78,7 @@ class LandscapePlayerLockTest {
 
     @After fun removeLocalMedia() { if (::media.isInitialized) media.delete() }
 
-    @Test fun directHorizontalSwipesSeekBothWaysAndPreservePauseInEitherOrientation() {
+    @Test fun directHorizontalSwipesSeekOnlyInLandscapeAndPreservePause() {
         val seeks = mutableListOf<Long>()
         compose.runOnIdle { player.addListener(object : Player.Listener {
             override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {
@@ -96,6 +96,17 @@ class LandscapePlayerLockTest {
             val toggle = compose.onNodeWithTag("player_toggle")
             toggle.performTouchInput {
                 swipe(Offset(width * .2f, center.y), Offset(width * .8f, center.y), 300)
+            }
+            if (!landscape) {
+                toggle.performTouchInput {
+                    swipe(Offset(width * .8f, center.y), Offset(width * .2f, center.y), 300)
+                }
+                compose.runOnIdle {
+                    assertTrue("Ordinary portrait swipes must not seek: $seeks", seeks.isEmpty())
+                    assertTrue(player.currentPosition in 39_000..41_000)
+                    assertFalse(player.playWhenReady)
+                }
+                continue
             }
             compose.waitUntil(5_000) { compose.runOnIdle { seeks.isNotEmpty() } }
             var forwardPosition = 0L
@@ -117,7 +128,7 @@ class LandscapePlayerLockTest {
         }
     }
 
-    @Test fun unlockedHoldMovementKeepsDoubleSpeedAndNeverSeeksInEitherOrientation() {
+    @Test fun heldHorizontalDragSwitchesFromSpeedToSeekOnlyInPortrait() {
         val seeks = mutableListOf<Long>()
         compose.runOnIdle { player.addListener(object : Player.Listener {
             override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {
@@ -126,6 +137,7 @@ class LandscapePlayerLockTest {
         }) }
         for (landscape in listOf(false, true)) {
             rotate(landscape)
+            compose.runOnIdle { seeks.clear() }
             val toggle = compose.onNodeWithTag("player_toggle")
             compose.mainClock.autoAdvance = false
             try {
@@ -136,8 +148,8 @@ class LandscapePlayerLockTest {
                 toggle.performTouchInput {
                     val start = Offset(width * .3f, center.y)
                     moveTo(start + Offset(1f, 0f))
-                    moveTo(start + Offset(viewConfiguration.touchSlop * 2f, 0f))
-                    moveTo(start - Offset(viewConfiguration.touchSlop * 2f, 0f))
+                    moveTo(start + Offset(viewConfiguration.touchSlop * .75f, 0f))
+                    moveTo(start - Offset(viewConfiguration.touchSlop * .75f, 0f))
                 }
                 compose.mainClock.advanceTimeByFrame()
                 compose.runOnIdle {
@@ -147,17 +159,23 @@ class LandscapePlayerLockTest {
                 toggle.performTouchInput {
                     for (step in 1..6) moveTo(Offset(width * (.3f + step * .07f), center.y))
                 }
-                compose.mainClock.advanceTimeByFrame()
+                compose.mainClock.advanceTimeBy(100)
                 compose.runOnIdle {
-                    assertEquals("Large movement must keep 2×", 2f, player.playbackParameters.speed, .001f)
+                    assertEquals(if (landscape) 2f else 1f, player.playbackParameters.speed, .001f)
+                    assertTrue("A preview must not seek before release: $seeks", seeks.isEmpty())
                 }
+                if (landscape) compose.onNodeWithTag("player_drag_seek").assertDoesNotExist()
+                else compose.onNodeWithTag("player_drag_seek").assertIsDisplayed()
             } finally {
                 toggle.performTouchInput { up() }
                 compose.mainClock.autoAdvance = true
             }
-            compose.waitUntil(5_000) { compose.runOnIdle { player.playbackParameters.speed == 1f } }
+            compose.waitUntil(5_000) {
+                compose.runOnIdle { player.playbackParameters.speed == 1f && (landscape || seeks.isNotEmpty()) }
+            }
             compose.runOnIdle {
-                assertTrue("Release must not seek: $seeks", seeks.isEmpty())
+                if (landscape) assertTrue("Landscape hold must not seek: $seeks", seeks.isEmpty())
+                else assertTrue("Portrait drag must fast-forward on release: $seeks", seeks.single() > 5_000L)
                 assertTrue(player.playWhenReady)
             }
         }
