@@ -6,6 +6,7 @@ import com.hongguo.api.core.Spade;
 import com.hongguo.api.util.Config;
 import com.hongguo.api.util.Crypto;
 
+import java.io.ByteArrayInputStream;
 import java.io.Closeable;
 import java.io.EOFException;
 import java.io.IOException;
@@ -35,6 +36,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -133,7 +135,9 @@ public final class ProgressiveMedia {
         private final ReentrantLock fetchLock = new ReentrantLock(true);
         private final Set<Reader> readers = new HashSet<>();
         private final Map<Long, CacheBlock> blocks = new LinkedHashMap<>();
+        private volatile boolean hasCachedBlocks;
         private final BitSet downloaded = new BitSet();
+        private final AtomicLong receivedBytes = new AtomicLong();
         private final List<Sample> samples = new ArrayList<>();
         private final List<Span> media = new ArrayList<>();
         private final List<Span> freeTop = new ArrayList<>();
@@ -152,8 +156,18 @@ public final class ProgressiveMedia {
             readers.add(defaultReader);
         }
         public long length() { return length; }
+        /** The validated MP4 movie index, already in memory, with original sample offsets. */
+        public ByteArrayInputStream openMovieIndex() { return new ByteArrayInputStream(clearMoov); }
         /** Unique source bytes fetched this session; repeat seeks do not inflate this value. */
         public long downloadedBytes() { synchronized (CACHE_GUARD) { return downloadedBytes; } }
+        /** Media response payload actually read, including retries and re-fetches of an evicted block. */
+        public long receivedBytes() { return receivedBytes.get(); }
+        /** Changes with actual LRU residency, independently of the cumulative downloaded byte count. */
+        public boolean hasCachedBlocks() { return hasCachedBlocks; }
+        /** Conservative heap estimate for parking this initialized MP4/decryption index without a decoder. */
+        public long retainedIndexBytes() {
+            return 4096L + clearMoov.length + samples.size() * 96L + (media.size() + freeTop.size()) * 48L;
+        }
         /** True only while every source block is present; sparse caches are never complete files. */
         public boolean isComplete() {
             synchronized (CACHE_GUARD) {
@@ -360,6 +374,7 @@ public final class ProgressiveMedia {
                         Files.move(temporary, destination, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
                         CacheBlock entry = new CacheBlock(this, number, destination, bytes.length, digest(bytes));
                         blocks.put(number, entry); CACHE.put(destination, entry); cacheBytes += bytes.length;
+                        hasCachedBlocks = true;
                         if (!downloaded.get((int) number)) {
                             downloaded.set((int) number); downloadedBytes += bytes.length;
                         }
@@ -460,7 +475,10 @@ public final class ProgressiveMedia {
                         while (done < count) {
                             reader.check(); int n = input.read(bytes, done, count - done);
                             if (n < 0) throw new EOFException("媒体分段下载不完整");
-                            if (n > 0) done += n;
+                            if (n > 0) {
+                                done += n;
+                                receivedBytes.addAndGet(n);
+                            }
                         }
                         reader.check();
                     }
@@ -553,6 +571,7 @@ public final class ProgressiveMedia {
     }
     private static void removeCache(CacheBlock block) {
         CACHE.remove(block.path); block.owner.blocks.remove(block.number); cacheBytes -= block.size;
+        block.owner.hasCachedBlocks = !block.owner.blocks.isEmpty();
         try { Files.deleteIfExists(block.path); } catch (IOException ignored) { }
     }
     private static Path createSessionDirectory(Path root) throws IOException {

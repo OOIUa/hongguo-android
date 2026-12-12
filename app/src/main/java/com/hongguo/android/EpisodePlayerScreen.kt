@@ -9,6 +9,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.LocalActivity
@@ -342,6 +344,8 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
     val volumeController = rememberPlayerVolumeController()
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     var levelControl by remember(detail.id, landscape) { mutableStateOf<PlayerLevelControl?>(null) }
+    var holdingLevelControl by remember(detail.id, landscape) { mutableStateOf<PlayerLevelControl?>(null) }
+    var levelPressCount by remember(detail.id, landscape) { mutableIntStateOf(0) }
     var controlLevel by remember { mutableFloatStateOf(0f) }
     val gestureDensity = LocalDensity.current
     val maxVerticalGestureSpanPx = remember(gestureDensity) { with(gestureDensity) { 360.dp.toPx() } }
@@ -388,6 +392,11 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
     // The current episode stays attached while the user drags, so its picture slides away with the page instead of
     // vanishing at drag start. Automatic sequential transitions stay attached continuously without waiting on a slide.
     val selectedEpisodeId = detail.episodes[selected].id
+    val surfaceHosted = LocalImmersiveSurfaceHosted.current
+    val surfaceHandoff = model.immersivePlayback
+    val sharedSurface = remember(surfaceHosted, surfaceHandoff, detail.id) {
+        surfaceHosted && surfaceHandoff.isSurfaceRoute(detail.id)
+    }
     val selectedPageSettled = animatingSync == null && (state.lastTransitionAutomatic || pager.settledPage == selected)
     val activeVideo = state.video?.takeIf { selectedPageSettled && it.episodeId == selectedEpisodeId }
     // A temporary drag disables the owner without discarding this request's pause/resume intent.
@@ -476,7 +485,11 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
     val chromeHidden = cleanScreen || temporaryDoubleSpeed || inPip || touchLocked || showComments
     val levelControlsVisible = landscape && active && !chromeHidden && !playerPanelOpen && !seeking && !verticalGestureActive
     LaunchedEffect(levelControlsVisible) {
-        if (!levelControlsVisible) levelControl = null
+        if (!levelControlsVisible) {
+            levelControl = null
+            holdingLevelControl = null
+            levelPressCount = 0
+        }
     }
     BackHandler(enabled = cleanScreen || (!landscape && portraitImmersive && !state.portraitHideStatusBar)) {
         if (cleanScreen) {
@@ -514,8 +527,9 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
         }
     }
     // In full screen the controls step aside after a few seconds of playback.
-    LaunchedEffect(landscape, cleanScreen, playback.isPlaying, seeking, verticalGestureActive, sheetOpen, touchLocked, controlsTimeout) {
-        if (landscape && !touchLocked && !cleanScreen && playback.isPlaying && !seeking && !verticalGestureActive && !sheetOpen) {
+    val levelButtonPressing = levelPressCount > 0
+    LaunchedEffect(landscape, cleanScreen, playback.isPlaying, seeking, verticalGestureActive, sheetOpen, levelButtonPressing, touchLocked, controlsTimeout) {
+        if (landscape && !touchLocked && !cleanScreen && playback.isPlaying && !seeking && !verticalGestureActive && !sheetOpen && !levelButtonPressing) {
             delay(controlsTimeout)
             cleanScreen = true
         }
@@ -576,9 +590,14 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
     }
     // Fade the picture in from black on first open or manual jumps. Automatic sequential连播 keeps the
     // persistent surface uncovered so gapless playback (or the held last frame on fallback) never flashes black.
-    var hasRenderedInDrama by remember(detail.id) { mutableStateOf(false) }
+    val adoptedPicture = remember(detail.id) { sharedSurface && surfaceHandoff.surfaceHasFrame }
+    var openingRequestId by remember(detail.id) { mutableStateOf(state.video?.requestId) }
+    if (openingRequestId == null && state.video != null) openingRequestId = state.video.requestId
+    val showingAdoptedPicture = adoptedPicture && openingRequestId == state.video?.requestId
+    var hasRenderedInDrama by remember(detail.id) { mutableStateOf(adoptedPicture) }
     if (state.firstFrameRendered) hasRenderedInDrama = true
-    val showBlackCover = !state.firstFrameRendered && !(state.lastTransitionAutomatic && hasRenderedInDrama)
+    val showBlackCover = !showingAdoptedPicture && !state.firstFrameRendered &&
+        !(state.lastTransitionAutomatic && hasRenderedInDrama)
     val pictureCover = animateFloatAsState(
         targetValue = if (showBlackCover) 1f else 0f,
         animationSpec = tween(if (showBlackCover || state.lastTransitionAutomatic) 0 else 240),
@@ -707,6 +726,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
 
     EpisodePlayerLayout(
         commentsVisible = showComments && active && !inPip,
+        transparentVideoStage = sharedSurface,
         onDismissComments = dismissComments,
         modifier = Modifier.clipToBounds().testTag("player_video_stage")
             .onGloballyPositioned {
@@ -742,16 +762,26 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                 sendComment = { text -> model.sendEpisodeComment(detail.id, episode.id, text, expectedOwner = owner) },
             )
         },
-    ) {
+    ) { resizingForComments ->
         // One persistent surface across the drama; moves with the active page during manual drags and stays
         // completely untouched during automatic sequential连播.
         if (playback.player != null) {
-            Box(Modifier.fillMaxSize().offset {
+            val shouldTrackViewport = sharedSurface && active &&
+                (resizingForComments || pager.isScrollInProgress || pager.currentPage != videoPage)
+            if (sharedSurface && active && !shouldTrackViewport) {
+                SideEffect { surfaceHandoff.updateSurfaceViewport(playback.player, null) }
+            }
+            val placement = Modifier.fillMaxSize().offset {
                 val offsetPages = (videoPage - pager.currentPage) - pager.currentPageOffsetFraction
                 val y = if (pagerHeightPx > 0) (offsetPages * pagerHeightPx).roundToInt() else 0
                 IntOffset(0, y)
-            }) {
-                VideoSurface(playback, Modifier.fillMaxSize(), keepContentOnReset = true)
+            }.then(if (shouldTrackViewport) Modifier.onGloballyPositioned { coordinates ->
+                val topLeft = coordinates.positionInRoot()
+                val bottomRight = coordinates.localToRoot(Offset(coordinates.size.width.toFloat(), coordinates.size.height.toFloat()))
+                surfaceHandoff.updateSurfaceViewport(playback.player, Rect(topLeft, bottomRight))
+            } else Modifier)
+            Box(placement) {
+                if (!sharedSurface) VideoSurface(playback, Modifier.fillMaxSize(), keepContentOnReset = true)
                 Box(Modifier.fillMaxSize().graphicsLayer { alpha = pictureCover.value }.background(Color.Black))
             }
         }
@@ -1249,43 +1279,77 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
             )
         }
 
-        if (active && landscape && !inPip && !sheetOpen) {
-            if (touchLocked) {
-                LockedPlayerOverlay(controlsTimeout, onUnlock = {
-                    lockRequested = false
-                    cleanScreen = false
-                })
-            } else if (!chromeHidden && !seeking) {
-                PlayerLockButton(locked = false, modifier = Modifier.align(Alignment.CenterStart), onClick = { lockRequested = true })
+        if (active && landscape && !inPip && touchLocked && !sheetOpen) {
+            LockedPlayerOverlay(controlsTimeout, onUnlock = {
+                lockRequested = false
+                cleanScreen = false
+            })
+        }
+        if (active && landscape && !inPip && !touchLocked) {
+            AnimatedVisibility(
+                visible = !chromeHidden && !seeking && !sheetOpen,
+                modifier = Modifier.align(Alignment.CenterStart),
+                enter = fadeIn(tween(180)) + scaleIn(tween(180), initialScale = 0.88f),
+                exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = 0.88f),
+            ) {
+                PlayerLockButton(locked = false, modifier = Modifier, onClick = { lockRequested = true })
             }
         }
-        if (levelControlsVisible) {
-            if (levelControl != null) {
+        if (active && landscape) {
+            if (levelControlsVisible && levelControl != null) {
                 Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { levelControl = null } })
             }
-            PlayerLevelControls(
-                openControl = levelControl,
-                level = controlLevel,
-                onToggle = { control ->
-                    if (levelControl == control) {
-                        levelControl = null
-                    } else {
-                        controlLevel = when (control) {
+            AnimatedVisibility(
+                visible = levelControlsVisible,
+                modifier = Modifier.align(Alignment.Center),
+                enter = fadeIn(tween(180)),
+                exit = fadeOut(tween(180)),
+            ) {
+                PlayerLevelControls(
+                    openControl = levelControl,
+                    level = controlLevel,
+                    holdingControl = holdingLevelControl,
+                    onToggle = { control ->
+                        holdingLevelControl = null
+                        if (levelControl == control) {
+                            levelControl = null
+                        } else {
+                            controlLevel = when (control) {
+                                PlayerLevelControl.BRIGHTNESS -> brightnessController.readLevel()
+                                PlayerLevelControl.VOLUME -> volumeController.readLevel()
+                            }
+                            levelControl = control
+                        }
+                    },
+                    onHoldStart = { control ->
+                        val initial = when (control) {
                             PlayerLevelControl.BRIGHTNESS -> brightnessController.readLevel()
                             PlayerLevelControl.VOLUME -> volumeController.readLevel()
                         }
+                        controlLevel = initial
                         levelControl = control
-                    }
-                },
-                onLevelChange = { level ->
-                    controlLevel = when (levelControl) {
-                        PlayerLevelControl.BRIGHTNESS -> brightnessController.applyLevel(level)
-                        PlayerLevelControl.VOLUME -> volumeController.applyLevel(level)
-                        null -> controlLevel
-                    }
-                },
-                modifier = Modifier.align(Alignment.Center).offset(y = (-56).dp),
-            )
+                        holdingLevelControl = control
+                        initial
+                    },
+                    onLevelChange = { control, level ->
+                        controlLevel = when (control) {
+                            PlayerLevelControl.BRIGHTNESS -> brightnessController.applyLevel(level)
+                            PlayerLevelControl.VOLUME -> volumeController.applyLevel(level)
+                        }
+                    },
+                    onHoldEnd = { control, didDrag, wasOpenAtDown ->
+                        if (holdingLevelControl == control) holdingLevelControl = null
+                        if (didDrag) {
+                            if (levelControl == control) levelControl = null
+                        } else if (wasOpenAtDown && levelControl == control) {
+                            levelControl = null
+                        }
+                    },
+                    onPressingChange = { pressed ->
+                        levelPressCount = (levelPressCount + if (pressed) 1 else -1).coerceAtLeast(0)
+                    },
+                )
+            }
         }
     }
 
@@ -1454,7 +1518,7 @@ private fun SyncEpisodeBackgroundPlayback(
 
             val foreground = lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
             val requestId = current.video?.requestId
-            val currentMedia = requestId != null && player?.currentMediaItem?.mediaId == requestId.toString()
+            val currentMedia = requestId != null && latestPlayback.matchesRequest(requestId)
             val requestedPlaying = player?.playWhenReady == true ||
                 (foreground && latestHoldingForSwipe && latestPlayback.playWhenReady)
             val playing = currentMedia && requestedPlaying && player != null && player.playerError == null &&
@@ -1567,20 +1631,22 @@ private fun PortraitPlayerTopBar(
 @Composable
 private fun EpisodePlayerLayout(
     commentsVisible: Boolean,
+    transparentVideoStage: Boolean,
     onDismissComments: () -> Unit,
     modifier: Modifier,
     drawer: @Composable (Modifier) -> Unit,
-    playback: @Composable BoxScope.() -> Unit,
+    playback: @Composable BoxScope.(resizingForComments: Boolean) -> Unit,
 ) {
-    BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black).imePadding()
+    BoxWithConstraints(Modifier.fillMaxSize().then(if (transparentVideoStage) Modifier else Modifier.background(Color.Black)).imePadding()
         .semantics { testTagsAsResourceId = true }) {
         val drawerHeight = episodeCommentsDrawerHeight(maxHeight)
         val commentsTransition = updateTransition(commentsVisible, label = "episode_comments")
+        val resizingForComments = commentsVisible || commentsTransition.currentState || commentsTransition.isRunning
         Column(Modifier.fillMaxSize()) {
             // Resize the same video surface while the drawer opens and closes.
             Box(Modifier.weight(1f).fillMaxWidth().then(modifier)) {
-                playback()
-                if (commentsVisible || commentsTransition.currentState || commentsTransition.isRunning) {
+                playback(resizingForComments)
+                if (resizingForComments) {
                     Box(Modifier.matchParentSize().testTag("player_comment_video")
                         .clickable(interactionSource = null, indication = null, role = Role.Button, onClick = onDismissComments)
                         .semantics { contentDescription = "关闭评论" })

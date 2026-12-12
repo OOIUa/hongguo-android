@@ -22,6 +22,14 @@ class LoadAheadTest {
         assertEquals("c0", upcomingCovers(items, 500).first())
     }
 
+    @Test fun recommendationFollowsLastVisibleDramaInFeedOrderIncludingRankedHeader() {
+        val items = (0 until 10).map { DramaCard("id$it", "剧", "", 1, "") }
+        assertEquals(items[5], nextRecommendationAfterVisible(items, listOf("search", "id4", "heading")))
+        assertEquals(items[8], nextRecommendationAfterVisible(items, listOf("id7", "id5", "id6")))
+        assertNull(nextRecommendationAfterVisible(items, listOf("heading", "footer")))
+        assertNull(nextRecommendationAfterVisible(items, listOf("id9", "footer")))
+    }
+
     @Test fun doesNotRequestWhileBusyFinishedEmptyOrFailed() {
         assertFalse(shouldLoadAhead(ready.copy(loadingMore = true), 0))
         assertFalse(shouldLoadAhead(ready.copy(loading = true), 0))

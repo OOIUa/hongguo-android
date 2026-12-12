@@ -1,5 +1,6 @@
 package com.hongguo.android
 
+import android.util.Log
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -17,10 +18,10 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
-import com.hongguo.api.service.Stream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -31,7 +32,10 @@ internal class FeedPreviewUi(
     val cardId: String?,
     val player: ExoPlayer?,
     val detail: DramaDetail?,
+    val episode: Episode?,
     val rendered: Boolean,
+    val failed: Boolean,
+    val waitingForReturnedFrame: Boolean,
     val paused: Boolean,
     val ended: Boolean,
     val holding: Boolean,
@@ -40,20 +44,32 @@ internal class FeedPreviewUi(
     /** Long-press anywhere on the picture: 2× while held; ignored while paused or ended. */
     val hold: (Boolean) -> Unit,
     val positionMs: () -> Long,
+    val takeMedia: (String) -> ImmersivePlaybackMedia?,
 )
 
-/**
- * Plays episode 1 of [card] like a short-video feed. One player for the settled page only: a new page, [enabled]
- * turning false (detail or full player open, page leaving) or the app stopping releases it. A preview never writes
- * local history or account progress; 立即播放 hands its position to the full player.
- */
+private class FeedPreviewOwner {
+    var media: ImmersivePlaybackMedia? = null
+    var listener: Player.Listener? = null
+
+    fun detach(): ImmersivePlaybackMedia? {
+        val current = media ?: return null
+        listener?.let(current.player::removeListener)
+        listener = null
+        media = null
+        return current
+    }
+}
+
+/** Plays the settled card from its saved position and shares its buffered media with the full player. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
 internal fun rememberFeedPreview(
-    card: DramaCard?, enabled: Boolean, model: HongguoViewModel, isPageSettled: () -> Boolean,
+    card: DramaCard?, enabled: Boolean, ownerId: String?, quality: String, model: HongguoViewModel, feedKey: String,
+    isPageSettled: () -> Boolean,
 ): FeedPreviewUi {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val surfaceHosted = LocalImmersiveSurfaceHosted.current
     var started by remember { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) }
     DisposableEffect(lifecycle) {
         val observer = LifecycleEventObserver { _, event ->
@@ -64,110 +80,239 @@ internal fun rememberFeedPreview(
         onDispose { lifecycle.removeObserver(observer) }
     }
     val key = card?.id?.takeIf { enabled && started }
+    val visibleKey by rememberUpdatedState(key)
+    val visibleFeed by rememberUpdatedState(feedKey)
+    val visibleOwner by rememberUpdatedState(ownerId)
+    val visibleQuality by rememberUpdatedState(quality)
     val pageSettled by rememberUpdatedState(isPageSettled)
-    var player by remember(key) { mutableStateOf<ExoPlayer?>(null) }
-    var detail by remember(key) { mutableStateOf<DramaDetail?>(null) }
-    var rendered by remember(key) { mutableStateOf(false) }
-    var paused by remember(key) { mutableStateOf(false) }
-    var ended by remember(key) { mutableStateOf(false) }
-    var holding by remember(key) { mutableStateOf(false) }
-    var progress by remember(key) { mutableFloatStateOf(0f) }
+    // A retained source can expire while the user watches another drama. Resolve it afresh once if that happens.
+    var retryPosition by remember(key, ownerId, quality, feedKey) { mutableStateOf<Pair<String, Long>?>(null) }
+    val owner = remember(key, ownerId, quality, feedKey, retryPosition) { FeedPreviewOwner() }
+    var player by remember(owner) { mutableStateOf<ExoPlayer?>(null) }
+    var detail by remember(card?.id, ownerId) { mutableStateOf<DramaDetail?>(null) }
+    var episodeId by remember(owner) { mutableStateOf<String?>(null) }
+    var rendered by remember(owner) { mutableStateOf(false) }
+    var failed by remember(owner) { mutableStateOf(false) }
+    var waitingForReturnedFrame by remember(owner) {
+        mutableStateOf(key != null && model.immersivePlayback.isReturningReadyMedia(key, ownerId, quality))
+    }
+    var paused by remember(owner) { mutableStateOf(false) }
+    var ended by remember(owner) { mutableStateOf(false) }
+    var holding by remember(owner) { mutableStateOf(false) }
+    var progress by remember(owner) { mutableFloatStateOf(0f) }
 
-    DisposableEffect(key) {
+    DisposableEffect(owner) {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-        var video: PreparedVideo? = null
-        var pinned = false
-        var handle: VideoSourceHandle? = null
-        var active: ExoPlayer? = null
-        if (key != null) {
-            val ownerId = model.state.value.historyOwnerId
-            fun canAdvance(player: ExoPlayer): Boolean {
-                val state = model.state.value
-                return active === player && rendered && player.playerError == null &&
-                    lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && pageSettled() &&
-                    state.tab == AppTab.HOME && state.themeStyle == AppThemeStyle.IMMERSIVE &&
-                    state.historyOwnerId == ownerId && state.selectedCard == null && !state.playerOpen &&
-                    state.autoPlayNext && !state.sleepTimer.blocksAutoAdvance
+        var historyAtStart = key?.let(model::immersiveHistoryFor)
+        var recentStartMs: Long? = null
+        var bytesBeforeReturn: Long? = null
+        var detailJob: Job? = null
+        fun canAdvance(media: ImmersivePlaybackMedia): Boolean {
+            val state = model.state.value
+            return owner.media === media && rendered && !failed && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+                state.historyOwnerId == ownerId && state.playbackQuality == quality &&
+                state.autoPlayNext && !state.sleepTimer.blocksAutoAdvance && pageSettled()
+        }
+        fun attach(media: ImmersivePlaybackMedia) {
+            val active = media.player
+            if (surfaceHosted && key != null) {
+                model.immersivePlayback.attachSurface(active, key)
+                rendered = model.immersivePlayback.surfaceHasFrame
+                if (rendered) waitingForReturnedFrame = false
             }
-            // When the feed card already provides episode 1's vid, fetch full details concurrently so
-            // heat/comments/episode-2 handoff populate without delaying the first video frame.
-            val detailJob = if (card.firstEpisodeVid.isNotBlank()) {
-                scope.launch {
+            owner.media = media
+            var played = active.isPlaying
+            val listener = object : Player.Listener {
+                override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    if (isPlaying) played = true
+                }
+                override fun onRenderedFirstFrame() {
+                    if (owner.media === media) {
+                        rendered = true
+                        waitingForReturnedFrame = false
+                        model.immersivePlayback.surfaceFrameRendered(active)
+                        if (BuildConfig.DEBUG) {
+                            val newBytes = bytesBeforeReturn?.let { (media.slot.video.session?.receivedBytes() ?: it) - it }
+                            Log.d("FeedPreload", "preview_first_frame card=$key episode=${media.slot.video.episodeId} " +
+                                "positionMs=${active.currentPosition}" + (newBytes?.let { " newMediaBytes=$it" } ?: ""))
+                        }
+                    }
+                }
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    if (owner.media === media && playbackState == Player.STATE_ENDED && !ended) {
+                        active.setPlaybackSpeed(1f)
+                        holding = false; progress = 1f; ended = true; paused = true
+                        // A finished player handed back by the full screen is not a new completion.
+                        if (card == null || !played || !active.playWhenReady || !canAdvance(media)) return
+                        scope.launch {
+                            // The first episode can start before its catalogue arrives.
+                            if (detail == null) detailJob?.join()
+                            val series = detail?.takeIf { it.id == card.id } ?: return@launch
+                            if (!canAdvance(media)) return@launch
+                            val index = series.episodes.indexOfFirst { it.id == media.slot.video.episodeId }
+                            if (index !in 0 until series.episodes.lastIndex) return@launch
+                            val episode = series.episodes[index]
+                            model.playFromPreview(card, LibraryEntry(card, episode.id, episode.index, completed = true), series)
+                        }
+                    }
+                }
+                override fun onPlayerError(error: PlaybackException) {
+                    if (owner.media === media) {
+                        val retryAt = recentStartMs?.let { if (rendered) active.currentPosition.coerceAtLeast(0L) else it }
+                        rendered = false
+                        failed = true
+                        waitingForReturnedFrame = false
+                        player = null
+                        model.immersivePlayback.detachSurface(active)
+                        if (retryAt != null && retryPosition == null) {
+                            retryPosition = media.slot.video.episodeId to retryAt
+                        }
+                    }
+                }
+            }
+            owner.listener = listener
+            active.addListener(listener)
+            active.setPlaybackSpeed(1f)
+            episodeId = media.slot.video.episodeId
+            ended = active.playbackState == Player.STATE_ENDED
+            paused = ended
+            if (ended) progress = 1f
+            else if (active.duration > 0L) {
+                progress = (active.currentPosition.toFloat() / active.duration.toFloat()).coerceIn(0f, 1f)
+            }
+            player = active
+            active.playWhenReady = !ended
+        }
+        fun playFromSlot(slot: ActiveMediaSlot, startAt: Long) {
+            val created = try {
+                val loadControl = DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(3_000, 15_000, 500, 1_000)
+                    .setTargetBufferBytes(6 * 1024 * 1024)
+                    .setPrioritizeTimeOverSizeThresholds(true).build()
+                createVideoPlayer(context, loadControl)
+            } catch (error: Exception) {
+                releaseMediaSlot(slot)
+                throw error
+            }
+            attach(ImmersivePlaybackMedia(created, slot, quality))
+            created.setMediaSource(slot.handle.mediaSource, startAt.coerceAtLeast(0L))
+            created.prepare()
+        }
+        if (card != null && key != null) {
+            if (BuildConfig.DEBUG) Log.d("FeedPreload", "preview_settled card=$key")
+            val returned = model.immersivePlayback.takeForFeed(key, ownerId, quality)
+            fun loadDetailForControls() {
+                detailJob = scope.launch {
                     val loaded = try { model.previewCommentsDetail(card) }
                         catch (cancelled: CancellationException) { throw cancelled }
                         catch (_: Exception) { null }
-                    if (loaded != null && loaded.id == card.id) detail = loaded
+                    if (loaded?.id == key) detail = loaded
                 }
-            } else null
-            scope.launch {
-                // The playback API intermittently rejects a fresh anonymous identity; try this page once more.
-                for (attempt in 0..1) try {
-                    if (attempt > 0) delay(2_000)
-                    val prepared = if (attempt == 0 && card.firstEpisodeVid.isNotBlank()) {
-                        model.prepareFastPreviewEpisode(card) ?: run {
-                            val (loaded, fallback) = model.previewFirstEpisode(card)
-                            detail = loaded
-                            fallback
-                        }
-                    } else {
-                        val (loaded, fallback) = model.previewFirstEpisode(card)
-                        detail = loaded
-                        fallback
-                    }
-                    video = prepared
-                    if (prepared.session == null && prepared.path.isNotBlank()) { Stream.pin(prepared.path); pinned = true }
-                    val source = videoSourceHandleFor(prepared)
-                    handle = source
-                    val loadControl = DefaultLoadControl.Builder()
-                        .setBufferDurationsMs(3_000, 15_000, 500, 1_000)
-                        .setTargetBufferBytes(6 * 1024 * 1024)
-                        .setPrioritizeTimeOverSizeThresholds(true).build()
-                    val created = createVideoPlayer(context, loadControl)
-                    active = created
-                    created.addListener(object : Player.Listener {
-                        override fun onRenderedFirstFrame() { if (active === created) rendered = true }
-                        override fun onPlaybackStateChanged(playbackState: Int) {
-                            if (active === created && playbackState == Player.STATE_ENDED && !ended) {
-                                created.setPlaybackSpeed(1f); holding = false; progress = 1f; ended = true; paused = true
-                                if (!created.playWhenReady || !canAdvance(created)) return
-                                scope.launch advance@{
-                                    // A fast preview can finish before its episode list arrives.
-                                    if (detail == null) detailJob?.join()
-                                    val series = detail?.takeIf { it.id == card.id } ?: return@advance
-                                    if (!canAdvance(created)) return@advance
-                                    val index = series.episodes.indexOfFirst { it.id == prepared.episodeId }
-                                    if (index !in 0 until series.episodes.lastIndex) return@advance
-                                    model.playFromPreview(card, series.episodes[index + 1], 0L, series)
-                                }
+            }
+            if (returned != null) {
+                if (detail == null) loadDetailForControls()
+                attach(returned)
+            } else {
+                waitingForReturnedFrame = false
+                scope.launch {
+                    val recent = model.recentFeedPreviews.take(card, ownerId, quality, historyAtStart)
+                    if (recent != null) {
+                        val slot = try { acquireMediaSlot(context, recent.video) }
+                            catch (_: Exception) { null }
+                            finally { recent.release() }
+                        if (slot != null) {
+                            try {
+                                detail = recent.detail
+                                if (detail == null) loadDetailForControls()
+                                recentStartMs = recent.positionMs
+                                if (BuildConfig.DEBUG) bytesBeforeReturn = recent.video.session?.receivedBytes() ?: 0L
+                                playFromSlot(slot, recent.positionMs)
+                                return@launch
+                            } catch (cancelled: CancellationException) { throw cancelled }
+                            catch (_: Exception) {
+                                owner.detach()?.let(model.immersivePlayback::releaseMedia)
+                                player = null
+                                rendered = false
+                                recentStartMs = null
+                                bytesBeforeReturn = null
                             }
                         }
-                        override fun onPlayerError(error: PlaybackException) { if (active === created) { rendered = false; player = null } }
-                    })
-                    created.setMediaSource(source.mediaSource)
-                    created.prepare()
-                    created.playWhenReady = true
-                    player = created
-                    break
-                } catch (cancelled: CancellationException) { throw cancelled }
-                catch (_: Exception) {
-                    // Drop whatever this attempt allocated; if no attempt is left the poster stays and 立即播放 still works.
-                    runCatching { handle?.cancelActiveReads() }
-                    active?.release(); active = null; handle = null
-                    video?.session?.close()
-                    if (pinned) video?.let { Stream.unpin(it.path) }
-                    video = null; pinned = false
+                    }
+                    // Retry a transient failure once, using catalogue details on the second attempt.
+                    var attempt = 0
+                    while (attempt < 2) try {
+                        if (attempt > 0) delay(2_000)
+                        val resume = model.immersiveHistoryFor(key)
+                        val canStartFirst = card.firstEpisodeVid.isNotBlank() &&
+                            (resume == null || (!resume.completed && resume.episodeId == card.firstEpisodeVid))
+                        val warmed = if (attempt == 0) model.takePreloadedPreview(card, resume, quality) else null
+                        val prepared = when {
+                            warmed != null -> {
+                                detail = warmed.first
+                                warmed.second
+                            }
+                            attempt == 0 && canStartFirst -> {
+                                if (detail == null) loadDetailForControls()
+                                model.prepareFastPreviewEpisode(card, quality)
+                            }
+                            else -> null
+                        } ?: model.preparePreviewEpisode(card, resume, quality).also { detail = it.first }.second
+                        val latest = model.immersiveHistoryFor(key)
+                        val episodes = detail?.episodes
+                        val checkpoint = if (latest != null && episodes != null) historyResume(episodes, latest) else null
+                        val expectedEpisode = when {
+                            episodes != null -> episodes.getOrNull(checkpoint?.episodePosition ?: 0)?.id
+                            latest == null -> card.firstEpisodeVid
+                            !latest.completed -> latest.episodeId
+                            else -> null
+                        }
+                        // A cloud sync may have selected another episode while this source was being resolved.
+                        if (latest != resume && expectedEpisode != prepared.episodeId) {
+                            releaseSessionAsync(prepared.session)
+                            continue
+                        }
+                        historyAtStart = latest
+                        val savedPosition = checkpoint?.positionMs ?: latest?.takeIf {
+                            !it.completed && it.episodeId == prepared.episodeId
+                        }?.positionMs ?: 0L
+                        val feedPosition = model.recentFeedPreviews.checkpointPosition(key, ownerId, prepared.episodeId, latest)
+                        val startAt = retryPosition?.takeIf { it.first == prepared.episodeId }?.second ?: feedPosition ?: savedPosition
+                        val slot = try { acquireMediaSlot(context, prepared) }
+                            finally { releaseSessionAsync(prepared.session) }
+                        if (slot == null) {
+                            attempt++
+                            continue
+                        }
+                        if (BuildConfig.DEBUG && feedPosition != null) {
+                            Log.d("FeedPreload", "checkpoint-restore card=$key episode=${prepared.episodeId} positionMs=$startAt")
+                        }
+                        playFromSlot(slot, startAt)
+                        break
+                    } catch (cancelled: CancellationException) { throw cancelled }
+                    catch (_: Exception) {
+                        attempt++
+                        owner.detach()?.let(model.immersivePlayback::releaseMedia)
+                        player = null
+                        rendered = false
+                    }
+                    if (player == null) failed = true
                 }
             }
         }
         onDispose {
             scope.cancel()
-            val owned = active
-            active = null
-            // Wake this source's blocked reader before ExoPlayer waits for its playback thread.
-            runCatching { handle?.cancelActiveReads() }
-            owned?.release()
-            video?.session?.close()
-            if (pinned) video?.let { Stream.unpin(it.path) }
+            owner.detach()?.let { media ->
+                try {
+                    if (card != null && key != null && visibleKey != null && visibleKey != key && visibleFeed == feedKey &&
+                        ownerId == visibleOwner && quality == visibleQuality && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) &&
+                        rendered && media.player.playerError == null && !media.slot.handle.failed) {
+                        val positionMs = media.player.currentPosition.coerceAtLeast(0L)
+                        model.rememberRecentFeedPreview(card, ownerId, quality, detail, media.slot.video, positionMs, historyAtStart)
+                    }
+                } finally {
+                    model.immersivePlayback.releaseMedia(media)
+                }
+            }
         }
     }
 
@@ -186,8 +331,14 @@ internal fun rememberFeedPreview(
             delay(250L)
         }
     }
+    val currentEpisode = episodeId?.let { id ->
+        detail?.episodes?.firstOrNull { it.id == id } ?: Episode(id,
+            key?.let(model::immersiveHistoryFor)?.takeIf { it.episodeId == id }?.episodeIndex ?: 1, "")
+    }
     return FeedPreviewUi(
-        cardId = key, player = current, detail = detail, rendered = rendered, paused = paused, ended = ended, holding = holding,
+        cardId = key, player = current, detail = detail, episode = currentEpisode,
+        rendered = rendered, failed = failed, waitingForReturnedFrame = waitingForReturnedFrame,
+        paused = paused, ended = ended, holding = holding,
         progress = progress,
         toggle = {
             if (holding) { current?.setPlaybackSpeed(1f); holding = false }
@@ -203,5 +354,18 @@ internal fun rememberFeedPreview(
             }
         },
         positionMs = { current?.currentPosition?.coerceAtLeast(0) ?: 0 },
+        takeMedia = { requestedEpisode ->
+            val ready = owner.media?.takeIf {
+                it.slot.video.episodeId == requestedEpisode && it.player.playerError == null &&
+                    (it.player.playbackState == Player.STATE_READY || it.player.playbackState == Player.STATE_ENDED)
+            }
+            if (ready != null) {
+                owner.detach()
+                ready.player.pause()
+                player = null
+                holding = false
+            }
+            ready
+        },
     )
 }

@@ -28,6 +28,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridScope
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.grid.itemsIndexed
@@ -66,6 +67,13 @@ import java.util.Locale
 
 @Composable
 internal fun HomeScreen(state: HongguoUiState, model: HongguoViewModel) {
+    val portraitGrid = rememberLazyGridState()
+    val landscapeGrid = rememberLazyGridState()
+    val grid = if (isWideLayout()) landscapeGrid else portraitGrid
+    RecommendationPreloadEffect(state, model) {
+        if (grid.isScrollInProgress) null
+        else nextRecommendationAfterVisible(state.home.items, grid.layoutInfo.visibleItemsInfo.map { it.key })
+    }
     Box(
         Modifier.fillMaxSize().homeFeedSwipe(
             current = state.homeFeed,
@@ -73,7 +81,7 @@ internal fun HomeScreen(state: HongguoUiState, model: HongguoViewModel) {
         ),
     ) {
         CatalogGrid(
-            feed = state.home, tagPrefix = "home", emptyTitle = "这一页暂时没有剧集", columns = warmColumns(),
+            feed = state.home, grid = grid, tagPrefix = "home", emptyTitle = "这一页暂时没有剧集", columns = warmColumns(),
             emptyHint = "可以刷新，或切换上方内容类型。", onOpen = model::openDrama,
             onRetry = model::retryHome, onMore = model::loadMoreHome, skipLeading = 1,
             feedTabs = { HomeFeedTabs(state, model) },
@@ -82,7 +90,7 @@ internal fun HomeScreen(state: HongguoUiState, model: HongguoViewModel) {
                     CatalogSearchEntry("搜索剧名，发现好故事", "home_search") { model.selectTab(AppTab.SEARCH) }
                 }
                 state.home.items.firstOrNull()?.let { featured ->
-                    item(key = "home_featured", span = { GridItemSpan(maxLineSpan) }) {
+                    item(key = featured.id, span = { GridItemSpan(maxLineSpan) }) {
                         WarmFeaturedBanner(featured, onOpen = { model.openDrama(featured) }, onPlay = { model.playDrama(featured) })
                     }
                 }
@@ -340,17 +348,14 @@ internal fun CatalogTextTab(label: String, isSelected: Boolean, tag: String, mod
 
 @Composable
 private fun CatalogGrid(
-    feed: FeedState, tagPrefix: String, emptyTitle: String, emptyHint: String,
+    feed: FeedState, grid: LazyGridState, tagPrefix: String, emptyTitle: String, emptyHint: String,
     onOpen: (DramaCard) -> Unit, onRetry: () -> Unit, onMore: () -> Unit,
     canLoadMore: Boolean = true, columns: Int = 0, skipLeading: Int = 0,
     feedTabs: (@Composable () -> Unit)? = null, header: LazyGridScope.() -> Unit,
 ) {
     val minimumCardWidth = if (LocalDensity.current.fontScale >= 1.5f) 184.dp else 148.dp
     val wide = isWideLayout()
-    val portraitGrid = rememberLazyGridState()
-    val landscapeGrid = rememberLazyGridState()
     val controlsGrid = rememberLazyGridState()
-    val grid = if (wide) landscapeGrid else portraitGrid
     val resultColumns = if (wide) 2 else columns
     val results: @Composable () -> Unit = {
         LoadAheadEffect(feed, { grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 },

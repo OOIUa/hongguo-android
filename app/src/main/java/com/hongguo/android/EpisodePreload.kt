@@ -18,12 +18,13 @@ internal class EpisodePreload(val episodeId: String, private val release: (Prepa
         scope: CoroutineScope,
         prepare: suspend () -> PreparedVideo,
         warm: suspend (PreparedVideo, (ProgressiveMedia.Reader?) -> Unit) -> Unit,
-    ) = start(scope, prepare, { false }, warm)
+    ) = start(scope, prepare, onReady = { false }, warm = warm)
 
     fun start(
         scope: CoroutineScope,
         prepare: suspend () -> PreparedVideo,
         onReady: (PreparedVideo) -> Boolean,
+        onUnavailable: () -> Unit = {},
         warm: suspend (PreparedVideo, (ProgressiveMedia.Reader?) -> Unit) -> Unit,
     ) {
         job = scope.launch {
@@ -38,11 +39,11 @@ internal class EpisodePreload(val episodeId: String, private val release: (Prepa
                     reader = activeReader
                     if (!warmAllowed) activeReader?.close()
                 }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                // The foreground path can retry with compatibility playback enabled.
+            } catch (failure: Exception) {
+                // Release buffered media before the slot owner allows the same target to be requested again.
                 source.cancel()
+                onUnavailable()
+                if (failure is CancellationException) throw failure
             } finally {
                 source.close()
             }

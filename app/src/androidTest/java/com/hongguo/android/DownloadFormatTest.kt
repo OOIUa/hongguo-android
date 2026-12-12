@@ -117,7 +117,7 @@ class DownloadFormatTest {
 private data class EncodedSample(val bytes: ByteArray, val timeUs: Long, val flags: Int)
 private data class EncodedTrack(val format: MediaFormat, val samples: List<EncodedSample>)
 
-internal fun writeDownloadFixtureMp4(file: File, rotation: Int = 0) {
+internal fun writeDownloadFixtureMp4(file: File, rotation: Int = 0, videoFrames: Int = 12) {
     val width = 128
     val height = 96
     val video = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
@@ -127,7 +127,7 @@ internal fun writeDownloadFixtureMp4(file: File, rotation: Int = 0) {
         setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
         setInteger(MediaFormat.KEY_BIT_RATE, 96_000)
     }
-    val videoTrack = encode(video, frames = 12, inputSize = width * height * 3 / 2, intervalUs = 100_000) { codec, index ->
+    val videoTrack = encode(video, frames = videoFrames, inputSize = width * height * 3 / 2, intervalUs = 100_000) { codec, index ->
         val image = requireNotNull(codec.getInputImage(index))
         image.planes.forEachIndexed { planeIndex, plane ->
             val planeWidth = if (planeIndex == 0) width else width / 2
@@ -143,7 +143,7 @@ internal fun writeDownloadFixtureMp4(file: File, rotation: Int = 0) {
         setInteger(MediaFormat.KEY_BIT_RATE, 32_000)
     }
     val silence = ByteArray(1_024 * 2)
-    val audioTrack = encode(audio, frames = 36, inputSize = silence.size, intervalUs = 32_000) { codec, index ->
+    val audioTrack = encode(audio, frames = videoFrames * 3, inputSize = silence.size, intervalUs = 32_000) { codec, index ->
         requireNotNull(codec.getInputBuffer(index)).put(silence)
     }
 

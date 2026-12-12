@@ -6,7 +6,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
@@ -15,6 +17,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.imageLoader
 import coil.request.CachePolicy
 import coil.request.ImageRequest
@@ -65,6 +69,32 @@ internal fun CoverPreloadEffect(items: List<DramaCard>, lastVisibleIndex: () -> 
                     .memoryCachePolicy(CachePolicy.DISABLED).build())
             }
         }
+    }
+}
+
+/** Headers and footers have their own keys. In the waterfall the visible keys can arrive out of order. */
+internal fun nextRecommendationAfterVisible(items: List<DramaCard>, visibleKeys: List<Any>): DramaCard? {
+    val keys = visibleKeys.toHashSet()
+    val last = items.indexOfLast { it.id in keys }
+    return if (last < 0) null else items.getOrNull(last + 1)
+}
+
+@Composable
+internal fun RecommendationPreloadEffect(
+    state: HongguoUiState, model: HongguoViewModel, nextCard: () -> DramaCard?,
+) {
+    if (!state.preloadRecommend || state.homeFeed != HomeFeed.GUESS || state.tab != AppTab.HOME ||
+        state.selectedCard != null || state.playerOpen || !LocalPageActive.current) return
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val lifecycleState by lifecycle.currentStateFlow.collectAsState()
+    if (!lifecycleState.isAtLeast(Lifecycle.State.STARTED)) return
+    DisposableEffect(model, lifecycle) {
+        onDispose { model.clearRecommendationPreloads() }
+    }
+    val currentTarget by rememberUpdatedState(nextCard)
+    // A history sync can change which episode to fetch even when the list stays in exactly the same place.
+    LaunchedEffect(model, state.historyOwnerId, state.history, state.immersiveResume, state.playbackQuality) {
+        snapshotFlow { currentTarget() }.collect { card -> if (card != null) model.preloadRecommended(card) }
     }
 }
 

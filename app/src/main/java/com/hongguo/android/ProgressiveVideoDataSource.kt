@@ -14,11 +14,50 @@ import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.FileDataSource
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.extractor.DefaultExtractorInput
+import androidx.media3.extractor.DiscardingTrackOutput
+import androidx.media3.extractor.Extractor
+import androidx.media3.extractor.ExtractorOutput
+import androidx.media3.extractor.PositionHolder
+import androidx.media3.extractor.SeekMap
+import androidx.media3.extractor.mp4.Mp4Extractor
 import com.hongguo.api.service.ProgressiveMedia
 import java.io.EOFException
 import java.io.File
 import java.io.IOException
 import java.io.InterruptedIOException
+
+/** Use the player's MP4 sync-sample lookup without fetching media or starting a second decoder. */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+internal fun previewWarmOffset(session: ProgressiveMedia.Session, positionMs: Long): Long {
+    if (positionMs <= 0L) return 0L
+    val index = session.openMovieIndex()
+    val input = DefaultExtractorInput(index::read, 0, index.available().toLong())
+    val extractor = Mp4Extractor()
+    var offset: Long? = null
+    val tracks = DiscardingTrackOutput()
+    extractor.init(object : ExtractorOutput {
+        override fun track(id: Int, type: Int) = tracks
+        override fun endTracks() = Unit
+        override fun seekMap(seekMap: SeekMap) {
+            val timeUs = positionMs.coerceAtMost(Long.MAX_VALUE / 1000) * 1000
+            offset = seekMap.getSeekPoints(timeUs).first.position
+        }
+    })
+    try {
+        val seek = PositionHolder()
+        while (offset == null && !Thread.currentThread().isInterrupted) {
+            if (extractor.read(input, seek) != Extractor.RESULT_CONTINUE) break
+        }
+    } catch (_: IOException) {
+        // Some extractors try to read the first sample after emitting the index. Input ends at the moov.
+    } catch (_: RuntimeException) {
+        // Optional warm-up: an unsupported index can still be opened by normal playback.
+    } finally {
+        extractor.release()
+    }
+    return offset?.takeIf { it in 0 until session.length() } ?: 0L
+}
 
 /** Reads the decrypted virtual MP4; the owning ViewModel retains the shared download session. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)

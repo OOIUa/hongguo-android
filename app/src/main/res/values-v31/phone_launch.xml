@@ -1,0 +1,5 @@
+<resources>
+    <style name="Theme.Hongguo.PhoneLaunch" parent="PhoneLaunchBase">
+        <item name="android:windowSplashScreenBackground">@android:color/black</item>
+    </style>
+</resources>

@@ -19,11 +19,17 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.ActivityTestRule
+import com.hongguo.android.DramaCard
+import com.hongguo.android.DramaRepository
+import com.hongguo.android.LibraryEntry
 import com.hongguo.android.PlaybackProbeActivity
 import com.hongguo.android.createVideoPlayer
 import com.hongguo.android.PreparedVideo
 import com.hongguo.android.ProgressiveVideoDataSource
+import com.hongguo.android.RecentFeedPreviews
+import com.hongguo.android.previewWarmOffset
 import com.hongguo.android.videoSourceHandleFor
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -62,6 +68,11 @@ class ProgressivePlaybackTest {
         var playerCreated = false
         var surfaceAdded = false
         try {
+            val indexedBytes = session.downloadedBytes()
+            assertEquals(0L, previewWarmOffset(session, 0L))
+            assertTrue("A resume nine seconds in must warm a later keyframe",
+                previewWarmOffset(session, 9_000L) in (1024L * 1024) until session.length())
+            assertEquals("The warm-up seek must only inspect the in-memory movie index", indexedBytes, session.downloadedBytes())
             instrumentation.runOnMainSync {
                 surface = SurfaceView(activity.activity)
                 (activity.activity.window.decorView as ViewGroup).addView(surface, FrameLayout.LayoutParams(320, 240))
@@ -117,6 +128,59 @@ class ProgressivePlaybackTest {
                 if (surfaceAdded) (surface.parent as? ViewGroup)?.removeView(surface)
             }
             session.close()
+            origin.close()
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun twentyPreviewsReadTheirBufferedResumeRangesOfflineAfterOriginalOwnersClose() {
+        val root = File(activity.activity.cacheDir, "progressive-revisit-${System.nanoTime()}").apply { mkdirs() }
+        val origin = RangeOrigin(encodeAvc(File(root, "origin.mp4")), Long.MAX_VALUE)
+        val output = File(root, "video.play.mp4")
+        val cache = RecentFeedPreviews()
+        val cases = (1..20).map { n ->
+            val card = DramaCard("series-$n", "Drama $n", "", 2, "", firstEpisodeVid = "$n-1")
+            LibraryEntry(card, "$n-2", 2, 9_000L + n)
+        }
+        try {
+            val repository = DramaRepository()
+            val offsets = cases.associate { resume ->
+                val offset = openSession(origin, output).use { session ->
+                    val video = PreparedVideo(resume.episodeId, output.absolutePath, session = session)
+                    val keyframe = previewWarmOffset(session, resume.positionMs)
+                    assertTrue("The fixture must seek past the cached prefix", keyframe > 1024L * 1024)
+                    val beforeWarm = origin.servedBytes
+                    runBlocking { repository.warmRecommendation(video, resume.positionMs) {} }
+                    assertTrue("Warm-up must fetch media", origin.servedBytes > beforeWarm)
+                    assertFalse("A partial source must remain partial", session.isComplete())
+                    cache.remember(resume.card, null, "720p", null, video, resume.positionMs, resume)
+                    keyframe
+                }
+                resume.card.id to offset
+            }
+            val requests = origin.requestCount.get()
+            val served = origin.servedBytes
+            origin.close()
+            for (resume in cases.asReversed()) {
+                val offset = offsets.getValue(resume.card.id)
+                val entry = requireNotNull(cache.take(resume.card, null, "720p", resume))
+                try {
+                    assertEquals(resume.episodeId, entry.video.episodeId)
+                    assertEquals(resume.positionMs, entry.positionMs)
+                    val source = ProgressiveVideoDataSource(requireNotNull(entry.video.session))
+                    val sample = ByteArray(64 * 1024)
+                    try {
+                        source.open(DataSpec.Builder().setUri("hongguo-progressive://test/revisit")
+                            .setPosition(offset).setLength(sample.size.toLong()).build())
+                        assertEquals(sample.size, source.read(sample, 0, sample.size))
+                        assertArrayEquals(origin.bytes.copyOfRange(offset.toInt(), offset.toInt() + sample.size), sample)
+                    } finally { source.close() }
+                } finally { entry.release() }
+            }
+            assertEquals("Revisiting must not open any origin connection", requests, origin.requestCount.get())
+            assertEquals("Revisiting must serve all buffered ranges locally", served, origin.servedBytes)
+        } finally {
+            cache.clear()
             origin.close()
             root.deleteRecursively()
         }
@@ -321,6 +385,8 @@ class ProgressivePlaybackTest {
         private var served = 0L
         private var released = false
         private var closed = false
+        val requestCount = AtomicLong()
+        val servedBytes get() = synchronized(guard) { served }
         val blocked = CountDownLatch(1)
 
         fun blockFurtherReads() = synchronized(guard) { limit = served }
@@ -328,6 +394,12 @@ class ProgressivePlaybackTest {
         override fun close() = synchronized(guard) { closed = true; guard.notifyAll() }
 
         override fun open(uri: URI): HttpURLConnection = object : HttpURLConnection(uri.toURL()) {
+            init {
+                synchronized(guard) {
+                    requestCount.incrementAndGet()
+                    if (closed) throw IOException("FIXTURE_OFFLINE")
+                }
+            }
             @Volatile private var disconnected = false
             private fun range(): LongRange {
                 val requested = getRequestProperty("Range") ?: return 0L..bytes.lastIndex.toLong()

@@ -33,6 +33,7 @@ class MyPageFlowTest {
         }
         val originalAutoplay = model.state.value.autoPlayNext
         val originalPreload = model.state.value.preloadNext
+        val originalRecommend = model.state.value.preloadRecommend
         val originalAutomatic = updater.state.value.automaticChecksEnabled
         val app = compose.activity.application
         val updatePreferences = app.getSharedPreferences("app_updates", 0)
@@ -68,6 +69,8 @@ class MyPageFlowTest {
             compose.onNodeWithTag("settings_playback").performScrollTo().performClick()
             compose.onNodeWithTag("settings_autoplay").performScrollTo().performClick()
             compose.onNodeWithTag("settings_preload").performScrollTo().performClick()
+            assertEquals(originalRecommend, model.state.value.preloadRecommend)
+            compose.onNodeWithTag("settings_preload_recommend").performScrollTo().performClick()
             compose.onNodeWithTag("playback_back").performScrollTo().performClick()
             compose.onNodeWithTag("settings_back").performScrollTo().performClick()
             compose.onNodeWithTag("my_about").performScrollTo().performClick()
@@ -88,6 +91,7 @@ class MyPageFlowTest {
                     val freshUpdater = ViewModelProvider(store, factory)[UpdateViewModel::class.java]
                     assertEquals(!originalAutoplay, fresh.state.value.autoPlayNext)
                     assertEquals(!originalPreload, fresh.state.value.preloadNext)
+                    assertEquals(!originalRecommend, fresh.state.value.preloadRecommend)
                     assertEquals(!originalAutomatic, freshUpdater.state.value.automaticChecksEnabled)
                     assertTrue(freshUpdater.state.value.betaUpdatesEnabled)
                 }
@@ -103,6 +107,7 @@ class MyPageFlowTest {
                 if (originalBeta == null) updatePreferences.edit().remove("beta_updates").apply()
                 model.setAutoPlayNext(originalAutoplay)
                 model.setPreloadNext(originalPreload)
+                model.setPreloadRecommend(originalRecommend)
             }
         }
     }

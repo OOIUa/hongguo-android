@@ -182,4 +182,36 @@ class PlayerGesturesTest {
             TimeZone.setDefault(originalZone)
         }
     }
+
+    @Test fun levelButtonDragTrackAndOverdragHelpersBehaveSmoothly() {
+        // Incremental vertical drag from a held button: upward increases, downward decreases, zero dead-zone at bounds.
+        assertEquals(0.75f, adjustedButtonDragLevel(0.5f, -50f, 200f), 0.001f)
+        assertEquals(0.25f, adjustedButtonDragLevel(0.5f, 50f, 200f), 0.001f)
+        assertEquals(1f, adjustedButtonDragLevel(0.9f, -100f, 200f), 0.001f)
+        assertEquals(0.95f, adjustedButtonDragLevel(1f, 10f, 200f), 0.001f)
+        assertEquals(0f, adjustedButtonDragLevel(0.1f, 100f, 200f), 0.001f)
+        assertEquals(0.05f, adjustedButtonDragLevel(0f, -10f, 200f), 0.001f)
+
+        // Direct touch mapping on the expanded vertical slider track (top = 100%, bottom = 0%).
+        assertEquals(1f, levelFromVerticalTrackPosition(0f, 100f), 0.001f)
+        assertEquals(0.5f, levelFromVerticalTrackPosition(50f, 100f), 0.001f)
+        assertEquals(0f, levelFromVerticalTrackPosition(100f, 100f), 0.001f)
+        assertEquals(1f, levelFromVerticalTrackPosition(-20f, 100f), 0.001f)
+        assertEquals(0f, levelFromVerticalTrackPosition(150f, 100f), 0.001f)
+        assertEquals(0f, levelFromVerticalTrackPosition(20f, 0f), 0.001f)
+
+        // Rubber-band overdrag stays bounded and symmetric.
+        assertEquals(0f, dampedOverdragOffsetPx(0f, 12f), 0.0001f)
+        val pullUp = dampedOverdragOffsetPx(-120f, 12f)
+        val pullDown = dampedOverdragOffsetPx(120f, 12f)
+        assertTrue(pullUp < 0f && pullUp > -12f)
+        assertEquals(-pullUp, pullDown, 0.0001f)
+
+        // Adaptive icon selection for brightness and volume levels.
+        assertEquals(AppIcons.Brightness, levelControlIcon(PlayerLevelControl.BRIGHTNESS, 0f, active = true))
+        assertEquals(AppIcons.VolumeUp, levelControlIcon(PlayerLevelControl.VOLUME, 0f, active = false))
+        assertEquals(AppIcons.VolumeOff, levelControlIcon(PlayerLevelControl.VOLUME, 0f, active = true))
+        assertEquals(AppIcons.VolumeDown, levelControlIcon(PlayerLevelControl.VOLUME, 0.35f, active = true))
+        assertEquals(AppIcons.VolumeUp, levelControlIcon(PlayerLevelControl.VOLUME, 0.75f, active = true))
+    }
 }

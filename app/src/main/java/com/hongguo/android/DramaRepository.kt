@@ -297,16 +297,19 @@ class DramaRepository {
         }
     }
 
-    /** Warm only a bounded prefix; no player/decoder and no whole-episode speculative download. */
-    suspend fun warmNext(video: PreparedVideo, onReader: (ProgressiveMedia.Reader?) -> Unit = {}) {
+    suspend fun warmNext(video: PreparedVideo, onReader: (ProgressiveMedia.Reader?) -> Unit = {}) =
+        warmRecommendation(video, 0L, onReader)
+
+    /** Read a bounded range starting at the sync sample for the saved position, or at the start for a new episode. */
+    internal suspend fun warmRecommendation(video: PreparedVideo, positionMs: Long, onReader: (ProgressiveMedia.Reader?) -> Unit) {
         val session = video.session ?: return
         runInterruptible(Dispatchers.IO) {
             session.newReader().use { reader ->
                 onReader(reader)
                 try {
                     val buffer = ByteArray(64 * 1024)
-                    val limit = minOf(session.length(), 512L * 1024)
-                    var position = 0L
+                    var position = previewWarmOffset(session, positionMs)
+                    val limit = minOf(session.length(), position + 512L * 1024)
                     while (position < limit && !Thread.currentThread().isInterrupted) {
                         val count = reader.read(position, buffer, 0, minOf(buffer.size.toLong(), limit - position).toInt())
                         if (count <= 0) break

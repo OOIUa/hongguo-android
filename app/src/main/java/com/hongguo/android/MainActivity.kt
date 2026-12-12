@@ -54,10 +54,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.font.FontWeight
@@ -65,6 +67,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.hongguo.account.AccountSessionStatus
@@ -85,6 +89,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        setTheme(R.style.Theme_Hongguo)
         super.onCreate(savedInstanceState)
         if (TvMode.redirectFromPhoneIfNeeded(this)) return
         OfflineDownloadManager.get(this)
@@ -94,6 +99,9 @@ class MainActivity : ComponentActivity() {
         applyThemeWindow(storedThemePalette())
         setContent {
             val model: HongguoViewModel = viewModel()
+            LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+                model.clearRecommendationPreloads(includeSelected = true)
+            }
             LaunchedEffect(pendingOpenDownloads.value) {
                 if (pendingOpenDownloads.value) {
                     pendingOpenDownloads.value = false
@@ -167,10 +175,14 @@ class MainActivity : ComponentActivity() {
                 }
                 val playerShown = state.playerOpen && state.detail != null
                 val directPlayLoading = state.selectedCard != null && !playerShown && !showDetailPage && state.loadingDetail
+                val immersivePlayback = model.immersivePlayback
+                val sharedPlayerShown = playerShown && state.detail?.id?.let(immersivePlayback::isSurfaceRoute) == true
+                val sharedFeedPicture = feedDark && immersivePlayback.surfacePlayer != null
                 // Keep the underlying navigation tree mounted while the player overlays it, so returning to
                 // Immersive Home resumes smoothly at the exact same card without rebuilding the pager.
+                ImmersiveVideoHost(immersivePlayback) {
                 Box(Modifier.fillMaxSize()) {
-                    val showNav = !feedCommentsOpen && !showDetailPage && state.tab !in setOf(
+                    val showNav = !sharedPlayerShown && !feedCommentsOpen && !showDetailPage && state.tab !in setOf(
                         AppTab.SEARCH, AppTab.RANK, AppTab.NEW_DRAMA_CALENDAR, AppTab.ACCOUNT, AppTab.SETTINGS, AppTab.THEME_STYLE,
                         AppTab.PLAYBACK_SETTINGS, AppTab.ACCOUNT_SETTINGS, AppTab.STORAGE_SETTINGS, AppTab.ABOUT, AppTab.PLAY_HISTORY, AppTab.LOCAL_FAVORITES,
                         AppTab.DOWNLOADS, AppTab.DOWNLOAD_SETTINGS,
@@ -187,11 +199,17 @@ class MainActivity : ComponentActivity() {
                     val reportPreviewSurface = remember { { visible: Boolean -> previewSurfaceVisible = visible } }
                     val glassOverVideo = floatingNav && feedDark && previewSurfaceVisible
                     // The scaffold also paints the safe areas outside the feed's padded bounds.
-                    val screenCanvas = if (feedDark) Color.Black else Canvas
+                    val screenCanvas = when {
+                        sharedFeedPicture -> Color.Transparent
+                        feedDark -> Color.Black
+                        else -> Canvas
+                    }
                     val selectNavTab: (AppTab) -> Unit = { tab ->
                         if (tab == AppTab.FAVORITES) model.openLibraryTab() else model.selectTab(tab)
                     }
-                    Row(Modifier.fillMaxSize()) {
+                    Row(Modifier.fillMaxSize().then(
+                        if (sharedPlayerShown) Modifier.alpha(0f).clearAndSetSemantics {} else Modifier,
+                    )) {
                     if (wide && showNav && !floatingNav) {
                         HongguoTheme(layout, dark = dark || feedDark, applyToWindow = false) {
                             AppNavigationRail(state.tab, selectNavTab, layout)
@@ -243,7 +261,11 @@ class MainActivity : ComponentActivity() {
                         pageStates.SaveableStateProvider(key) {
                         Box(Modifier.fillMaxSize()) {
                         val immersiveHome = layout == AppThemeStyle.IMMERSIVE && key == "tab_${AppTab.HOME.name}"
-                        Column(Modifier.fillMaxSize().background(if (immersiveHome) Color.Black else Canvas)
+                        Column(Modifier.fillMaxSize().background(when {
+                            immersiveHome && sharedFeedPicture -> Color.Transparent
+                            immersiveHome -> Color.Black
+                            else -> Canvas
+                        })
                             .padding(start = if (immersiveHome) 0.dp else railClearance,
                                 top = if (drawsUnderStatusBar(key, layout)) 0.dp else topInset)) {
                             // Each page draws its own state: a leaving detail page keeps its drama, never the next one.
@@ -401,6 +423,7 @@ class MainActivity : ComponentActivity() {
                             onCommentsLogin = openCommentLogin)
                     }
                 }
+                }
                 if (commentLoginVisible && !signedIn) Dialog(onDismissRequest = { commentLoginVisible = false },
                     properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
                     CompositionLocalProvider(LocalAccountHeroUnderBar provides {}) {
@@ -449,11 +472,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-/**
- * The saved theme, read before composition so the window and system bars match it from the first Compose frame.
- * The system's starting window (themes.xml) is drawn earlier and stays light; a dark splash would need a
- * separate starting theme.
- */
+/** Match the first app frame and system bars to the saved theme as the system launch window leaves. */
 private fun ComponentActivity.storedThemePalette(): HongguoPalette {
     val preferences = getSharedPreferences(ThemePreferences.FILE, android.content.Context.MODE_PRIVATE)
     val systemDark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
