@@ -53,7 +53,8 @@ class PageTransitionTest {
             }
         }
 
-        assertSettledColor(Color.Red)
+        // Wait for the first rendered frame before freezing the clock for the slide assertions.
+        compose.waitUntil(timeoutMillis = 3_000) { middleRow().all { it == Color.Red.toArgb() } }
         compose.mainClock.autoAdvance = false
         try {
             compose.runOnIdle { page.value = target }

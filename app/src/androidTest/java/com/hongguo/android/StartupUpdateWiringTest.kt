@@ -6,6 +6,10 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -28,21 +32,28 @@ class StartupUpdateWiringTest {
             assertTrue(preferences.edit().putBoolean("automatic_checks", true)
                 .putString("source", UpdateSource.DIRECT.name)
                 .putLong("last_attempt", System.currentTimeMillis()).commit())
-            instrumentation.runOnMainSync {
+            runBlocking(Dispatchers.Main.immediate) {
                 val store = ViewModelStore().also(stores::add)
                 val provider = ViewModelProvider(store, ViewModelProvider.AndroidViewModelFactory(application))
                 val model = provider[UpdateViewModel::class.java]
-                assertTrue("A recent attempt must not suppress a new cold-start request", model.state.value.checking)
+                assertFalse("Startup checks are deferred", model.state.value.checking)
+                val started = withTimeoutOrNull(UpdateViewModel.STARTUP_AUTO_CHECK_DELAY_MS + 5_000L) {
+                    model.state.first { it.checking }
+                }
+                assertNotNull("A recent attempt must not suppress the delayed cold-start request", started)
                 assertSame(model, provider[UpdateViewModel::class.java])
                 store.clear()
             }
 
             assertTrue(preferences.edit().putBoolean("automatic_checks", false).commit())
-            instrumentation.runOnMainSync {
+            runBlocking(Dispatchers.Main.immediate) {
                 val store = ViewModelStore().also(stores::add)
                 val provider = ViewModelProvider(store, ViewModelProvider.AndroidViewModelFactory(application))
                 val model = provider[UpdateViewModel::class.java]
-                assertFalse("The persisted switch must disable the startup request", model.state.value.checking)
+                val unexpected = withTimeoutOrNull(UpdateViewModel.STARTUP_AUTO_CHECK_DELAY_MS + 1_000L) {
+                    model.state.first { it.checking }
+                }
+                assertNull("The persisted switch must disable the startup request", unexpected)
                 model.checkForUpdates()
                 assertTrue(model.state.value.checking)
                 assertTrue("Explicit checking remains visible while automatic checking is disabled", model.state.value.visible)
