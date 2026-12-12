@@ -121,7 +121,7 @@ internal fun MyScreen(
         )
     }
     val downloadSummary by model.downloadManager.summary.collectAsStateWithLifecycle()
-    val downloadPill = when {
+    val downloadStatus = when {
         downloadSummary.inProgressCount > 0 -> "下载中 ${downloadSummary.inProgressCount}"
         downloadSummary.pausedCount > 0 -> "已暂停 ${downloadSummary.pausedCount}"
         downloadSummary.completedCount > 0 -> "已下 ${downloadSummary.completedCount} 集"
@@ -131,7 +131,7 @@ internal fun MyScreen(
         MyMainMenuCard(
             themeLabel = state.themeStyle.label,
             updateState = updateState,
-            downloadPill = downloadPill,
+            downloadStatus = downloadStatus,
             onDownloads = model::openDownloadManager,
             onSettings = openSettings,
             onAbout = openAbout,
@@ -461,12 +461,11 @@ private fun BentoStatTile(
     }
 }
 
-/** Only two entries on 我的: 软件设置 and 关于软件. */
 @Composable
 private fun MyMainMenuCard(
     themeLabel: String,
     updateState: UpdateUiState,
-    downloadPill: String?,
+    downloadStatus: String?,
     onDownloads: () -> Unit,
     onSettings: () -> Unit,
     onAbout: () -> Unit,
@@ -483,153 +482,129 @@ private fun MyMainMenuCard(
             .border(1.dp, Line, shape),
     ) {
         Column {
-            SettingsHubRow(
+            MyMainMenuRow(
                 title = "下载管理",
-                subtitle = "管理离线缓存、进度与已保存视频",
-                pill = downloadPill,
+                subtitle = "下载进度 · 离线视频",
                 icon = AppIcons.Download,
-                iconBg = SoftOrange,
-                iconTint = AccentInk,
                 tag = "my_downloads",
                 onClick = onDownloads,
-            )
-            HorizontalDivider(
-                color = Line.copy(alpha = 0.55f),
-                modifier = Modifier.padding(start = 64.dp, end = 16.dp),
-            )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("my_settings")
-                    .clickable(onClick = onSettings)
-                    .padding(horizontal = 16.dp, vertical = 15.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Cream),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(AppIcons.Settings, null, Modifier.size(19.dp), tint = Ink)
-                }
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text("软件设置", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                    Text("外观 · 播放 · 账号 · 存储", color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                Text(themeLabel, color = Muted, fontSize = 12.sp, maxLines = 1)
-                Icon(AppIcons.ChevronRight, null, Modifier.size(18.dp), tint = Muted)
+                if (downloadStatus != null) MyMenuStatus(downloadStatus)
             }
-
             HorizontalDivider(
                 color = Line.copy(alpha = 0.55f),
                 modifier = Modifier.padding(start = 64.dp, end = 16.dp),
             )
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("my_about")
-                    .clickable(onClick = onAbout)
-                    .padding(horizontal = 16.dp, vertical = 15.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            MyMainMenuRow(
+                title = "软件设置",
+                subtitle = "外观 · 播放 · 账号 · 存储",
+                icon = AppIcons.Settings,
+                tag = "my_settings",
+                onClick = onSettings,
             ) {
-                Box(modifier = Modifier.size(36.dp), contentAlignment = Alignment.Center) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Cream),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(AppIcons.Info, null, Modifier.size(19.dp), tint = Ink)
-                    }
-                    if (update != null) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .offset(x = 2.dp, y = (-2).dp)
-                                .size(9.dp)
-                                .clip(CircleShape)
-                                .background(Orange)
-                                .border(1.5.dp, CardSurface, CircleShape),
-                        )
-                    }
+                MyMenuStatus(themeLabel)
+            }
+            HorizontalDivider(
+                color = Line.copy(alpha = 0.55f),
+                modifier = Modifier.padding(start = 64.dp, end = 16.dp),
+            )
+            val pct = updateState.downloadProgress?.let { (it.coerceIn(0f, 1f) * 100).toInt() }
+            val ready = !updateState.downloading && updateState.downloadedFile != null && update != null
+            MyMainMenuRow(
+                title = "关于软件",
+                subtitle = when {
+                    updateState.downloading -> if (pct != null) "后台下载更新中 $pct%" else "后台下载更新中…"
+                    ready -> "v${update.versionName} 已下载就绪 · 点此安装"
+                    update != null -> "发现新版本 v${update.versionName} · 版本与许可"
+                    else -> "红果独立版 v${BuildConfig.VERSION_NAME} · 检查更新"
+                },
+                icon = AppIcons.Info,
+                tag = "my_about",
+                onClick = onAbout,
+                showDot = update != null,
+            ) {
+                val badge = when {
+                    updateState.downloading -> if (pct != null) "下载 $pct%" else "下载中"
+                    ready -> "待安装"
+                    update != null -> "新版 ${update.versionName}"
+                    else -> null
                 }
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text("关于软件", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                    val pct = updateState.downloadProgress?.let { (it.coerceIn(0f, 1f) * 100).toInt() }
-                    Text(
-                        text = when {
-                            updateState.downloading -> if (pct != null) "后台下载更新中 $pct%" else "后台下载更新中…"
-                            updateState.downloadedFile != null && update != null -> "v${update.versionName} 已下载就绪 · 点此安装"
-                            update != null -> "发现新版本 v${update.versionName} · 版本与许可"
-                            else -> "红果独立版 v${BuildConfig.VERSION_NAME} · 检查更新"
-                        },
-                        color = Muted,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                if (updateState.downloading) {
-                    val pct = updateState.downloadProgress?.let { (it.coerceIn(0f, 1f) * 100).toInt() }
-                    Surface(
-                        shape = CircleShape,
-                        color = SoftOrange,
-                        modifier = Modifier
-                            .testTag("my_update_badge")
-                            .clickable(onClick = onQuickUpdate),
-                    ) {
-                        Text(
-                            text = if (pct != null) "下载 $pct%" else "下载中",
-                            color = AccentInk,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                        )
-                    }
-                } else if (updateState.downloadedFile != null && update != null) {
-                    Surface(
-                        shape = CircleShape,
-                        color = StatusOkSoft,
-                        modifier = Modifier
-                            .testTag("my_update_badge")
-                            .clickable(onClick = onQuickUpdate),
-                    ) {
-                        Text(
-                            text = "待安装",
-                            color = StatusOk,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                        )
-                    }
-                } else if (update != null) {
-                    Surface(
-                        shape = CircleShape,
-                        color = SoftOrange,
-                        modifier = Modifier
-                            .testTag("my_update_badge")
-                            .clickable(onClick = onQuickUpdate),
-                    ) {
-                        Text(
-                            text = "新版 ${update.versionName}",
-                            color = AccentInk,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                        )
-                    }
+                if (badge == null) {
+                    MyMenuStatus("v${BuildConfig.VERSION_NAME}")
                 } else {
-                    Text("v${BuildConfig.VERSION_NAME}", color = Muted, fontSize = 12.sp, maxLines = 1)
+                    Surface(
+                        shape = CircleShape,
+                        color = if (ready) StatusOkSoft else SoftOrange,
+                        modifier = Modifier
+                            .testTag("my_update_badge")
+                            .clickable(onClick = onQuickUpdate),
+                    ) {
+                        Text(
+                            text = badge,
+                            color = if (ready) StatusOk else AccentInk,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                        )
+                    }
                 }
-                Icon(AppIcons.ChevronRight, null, Modifier.size(18.dp), tint = Muted)
             }
         }
+    }
+}
+
+@Composable
+private fun MyMenuStatus(text: String) {
+    Text(text, color = Muted, fontSize = 12.sp, maxLines = 1)
+}
+
+@Composable
+private fun MyMainMenuRow(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    tag: String,
+    onClick: () -> Unit,
+    showDot: Boolean = false,
+    trailing: @Composable () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag(tag)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 15.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(modifier = Modifier.size(36.dp)) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Cream),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(icon, null, Modifier.size(19.dp), tint = Ink)
+            }
+            if (showDot) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .offset(x = 2.dp, y = (-2).dp)
+                        .size(9.dp)
+                        .clip(CircleShape)
+                        .background(Orange)
+                        .border(1.5.dp, CardSurface, CircleShape),
+                )
+            }
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(title, color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        trailing()
+        Icon(AppIcons.ChevronRight, null, Modifier.size(18.dp), tint = Muted)
     }
 }
 

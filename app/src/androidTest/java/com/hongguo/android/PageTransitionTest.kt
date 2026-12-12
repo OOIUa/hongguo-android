@@ -29,8 +29,16 @@ class PageTransitionTest {
     @get:Rule val compose = createComposeRule()
 
     @Test fun openingAndReturningFromSettingsKeepBothPagesOpaque() {
+        assertMenuTransition(AppTab.SETTINGS)
+    }
+
+    @Test fun openingAndReturningFromDownloadsKeepBothPagesOpaque() {
+        assertMenuTransition(AppTab.DOWNLOADS)
+    }
+
+    private fun assertMenuTransition(destination: AppTab) {
         val mine = "tab_${AppTab.MINE.name}"
-        val settings = "tab_${AppTab.SETTINGS.name}"
+        val target = "tab_${destination.name}"
         val page = mutableStateOf(mine)
         compose.setContent {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -48,15 +56,15 @@ class PageTransitionTest {
         assertSettledColor(Color.Red)
         compose.mainClock.autoAdvance = false
         try {
-            compose.runOnIdle { page.value = settings }
+            compose.runOnIdle { page.value = target }
             compose.mainClock.advanceTimeBy(96)
-            assertOpaqueSlide("Opening settings")
+            assertOpaqueSlide("Opening $destination")
             compose.mainClock.advanceTimeBy(500)
             assertSettledColor(Color.Blue)
 
             compose.runOnIdle { page.value = mine }
             compose.mainClock.advanceTimeBy(96)
-            assertOpaqueSlide("Returning from settings")
+            assertOpaqueSlide("Returning from $destination")
             compose.mainClock.advanceTimeBy(500)
             assertSettledColor(Color.Red)
         } finally {
@@ -69,7 +77,7 @@ class PageTransitionTest {
         val blue = Color.Blue.toArgb()
         val colors = middleRow()
         assertEquals("$action should show the Mine page on the left", red, colors.first())
-        assertEquals("$action should show Settings on the right", blue, colors.last())
+        assertEquals("$action should show the destination on the right", blue, colors.last())
         assertTrue("$action should never blend the pages", colors.all { it == red || it == blue })
     }
 

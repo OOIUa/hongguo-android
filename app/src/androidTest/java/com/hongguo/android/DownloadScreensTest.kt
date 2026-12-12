@@ -12,6 +12,7 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.espresso.Espresso.pressBack
@@ -30,6 +31,22 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class DownloadScreensTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+
+    @Test fun downloadEntryMatchesOtherMyMenuRows() {
+        compose.onNodeWithTag("nav_mine").performClick()
+
+        fun rowHeight(tag: String) = compose.onNodeWithTag(tag)
+            .performScrollTo().assertIsDisplayed().fetchSemanticsNode().size.height
+        fun titleLeft(title: String) = compose.onNodeWithText(title, useUnmergedTree = true)
+            .fetchSemanticsNode().positionInRoot.x
+
+        val height = rowHeight("my_downloads")
+        val left = titleLeft("下载管理")
+        assertEquals(height, rowHeight("my_settings"))
+        assertEquals(left, titleLeft("软件设置"), 0.5f)
+        assertEquals(height, rowHeight("my_about"))
+        assertEquals(left, titleLeft("关于软件"), 0.5f)
+    }
 
     @Test fun downloadManagerAndFormatSettingsOpenFromMyPage() {
         val manager = OfflineDownloadManager.get(compose.activity)
