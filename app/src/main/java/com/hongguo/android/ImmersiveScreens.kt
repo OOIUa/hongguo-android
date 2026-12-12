@@ -210,7 +210,10 @@ internal fun ImmersiveHome(
                 LaunchedEffect(settledCard?.id) {
                     settledCard?.id?.let(model::onHomeCardViewed)
                 }
-                val preview = rememberFeedPreview(settledCard, previewEnabled, model)
+                val preview = rememberFeedPreview(settledCard, previewEnabled, model) {
+                    previewEnabled && commentsCardId == null && !pager.isScrollInProgress &&
+                        items.getOrNull(pager.currentPage)?.id == settledCard?.id && model.state.value.homeFeed == state.homeFeed
+                }
                 val commentsCard = settledCard?.takeIf { commentsVisible && it.id == commentsCardId }
                 LaunchedEffect(settledCard?.id, commentsCardId) {
                     if (commentsCardId != null && commentsCardId != settledCard?.id) {

@@ -7,6 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
@@ -48,7 +49,9 @@ internal class FeedPreviewUi(
  */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
-internal fun rememberFeedPreview(card: DramaCard?, enabled: Boolean, model: HongguoViewModel): FeedPreviewUi {
+internal fun rememberFeedPreview(
+    card: DramaCard?, enabled: Boolean, model: HongguoViewModel, isPageSettled: () -> Boolean,
+): FeedPreviewUi {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var started by remember { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) }
@@ -61,6 +64,7 @@ internal fun rememberFeedPreview(card: DramaCard?, enabled: Boolean, model: Hong
         onDispose { lifecycle.removeObserver(observer) }
     }
     val key = card?.id?.takeIf { enabled && started }
+    val pageSettled by rememberUpdatedState(isPageSettled)
     var player by remember(key) { mutableStateOf<ExoPlayer?>(null) }
     var detail by remember(key) { mutableStateOf<DramaDetail?>(null) }
     var rendered by remember(key) { mutableStateOf(false) }
@@ -76,16 +80,25 @@ internal fun rememberFeedPreview(card: DramaCard?, enabled: Boolean, model: Hong
         var handle: VideoSourceHandle? = null
         var active: ExoPlayer? = null
         if (key != null) {
+            val ownerId = model.state.value.historyOwnerId
+            fun canAdvance(player: ExoPlayer): Boolean {
+                val state = model.state.value
+                return active === player && rendered && player.playerError == null &&
+                    lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && pageSettled() &&
+                    state.tab == AppTab.HOME && state.themeStyle == AppThemeStyle.IMMERSIVE &&
+                    state.historyOwnerId == ownerId && state.selectedCard == null && !state.playerOpen &&
+                    state.autoPlayNext && !state.sleepTimer.blocksAutoAdvance
+            }
             // When the feed card already provides episode 1's vid, fetch full details concurrently so
             // heat/comments/episode-2 handoff populate without delaying the first video frame.
-            if (card.firstEpisodeVid.isNotBlank()) {
+            val detailJob = if (card.firstEpisodeVid.isNotBlank()) {
                 scope.launch {
                     val loaded = try { model.previewCommentsDetail(card) }
                         catch (cancelled: CancellationException) { throw cancelled }
                         catch (_: Exception) { null }
                     if (loaded != null && loaded.id == card.id) detail = loaded
                 }
-            }
+            } else null
             scope.launch {
                 // The playback API intermittently rejects a fresh anonymous identity; try this page once more.
                 for (attempt in 0..1) try {
@@ -114,8 +127,18 @@ internal fun rememberFeedPreview(card: DramaCard?, enabled: Boolean, model: Hong
                     created.addListener(object : Player.Listener {
                         override fun onRenderedFirstFrame() { if (active === created) rendered = true }
                         override fun onPlaybackStateChanged(playbackState: Int) {
-                            if (active === created && playbackState == Player.STATE_ENDED) {
+                            if (active === created && playbackState == Player.STATE_ENDED && !ended) {
                                 created.setPlaybackSpeed(1f); holding = false; progress = 1f; ended = true; paused = true
+                                if (!created.playWhenReady || !canAdvance(created)) return
+                                scope.launch advance@{
+                                    // A fast preview can finish before its episode list arrives.
+                                    if (detail == null) detailJob?.join()
+                                    val series = detail?.takeIf { it.id == card.id } ?: return@advance
+                                    if (!canAdvance(created)) return@advance
+                                    val index = series.episodes.indexOfFirst { it.id == prepared.episodeId }
+                                    if (index !in 0 until series.episodes.lastIndex) return@advance
+                                    model.playFromPreview(card, series.episodes[index + 1], 0L, series)
+                                }
                             }
                         }
                         override fun onPlayerError(error: PlaybackException) { if (active === created) { rendered = false; player = null } }
