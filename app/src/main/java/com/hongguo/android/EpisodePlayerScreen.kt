@@ -421,6 +421,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
         queuedNextVideo = if (activeVideo != null) state.queuedNextVideo else null,
         autoPlayNext = state.autoPlayNext && !state.sleepTimer.blocksAutoAdvance,
         keepAliveInBackground = state.backgroundPlayback,
+        seeking = seeking,
     )
     val toggleSpeedLock: () -> Boolean = {
         if (active && doubleSpeedHeld && !sheetOpen && activeVideo != null &&

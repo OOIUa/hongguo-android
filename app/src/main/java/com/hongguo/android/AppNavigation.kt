@@ -58,7 +58,8 @@ internal fun AppNavigation(selected: AppTab, onSelect: (AppTab) -> Unit, modifie
     val focus = LocalFocusManager.current
     val active = when (selected) {
         AppTab.HISTORY -> AppTab.FAVORITES
-        AppTab.ACCOUNT, AppTab.SETTINGS, AppTab.THEME_STYLE, AppTab.PLAYBACK_SETTINGS, AppTab.ACCOUNT_SETTINGS, AppTab.STORAGE_SETTINGS, AppTab.ABOUT, AppTab.PLAY_HISTORY, AppTab.LOCAL_FAVORITES -> AppTab.MINE
+        AppTab.ACCOUNT, AppTab.SETTINGS, AppTab.THEME_STYLE, AppTab.PLAYBACK_SETTINGS, AppTab.ACCOUNT_SETTINGS,
+        AppTab.STORAGE_SETTINGS, AppTab.ABOUT, AppTab.PLAY_HISTORY, AppTab.LOCAL_FAVORITES, AppTab.WATCH_STATS -> AppTab.MINE
         else -> selected
     }
     val tabs = navTabs(style)
@@ -196,7 +197,7 @@ internal fun AppNavigationRail(selected: AppTab, onSelect: (AppTab) -> Unit, sty
     val active = when (selected) {
         AppTab.HISTORY -> AppTab.FAVORITES
         AppTab.ACCOUNT, AppTab.SETTINGS, AppTab.THEME_STYLE, AppTab.PLAYBACK_SETTINGS, AppTab.ACCOUNT_SETTINGS,
-        AppTab.STORAGE_SETTINGS, AppTab.ABOUT, AppTab.PLAY_HISTORY, AppTab.LOCAL_FAVORITES -> AppTab.MINE
+        AppTab.STORAGE_SETTINGS, AppTab.ABOUT, AppTab.PLAY_HISTORY, AppTab.LOCAL_FAVORITES, AppTab.WATCH_STATS -> AppTab.MINE
         else -> selected
     }
     // 沉浸暗场也有浅色版本，白色未选中项在浅色画布上看不见；两种模式都用随主题变化的次要色。

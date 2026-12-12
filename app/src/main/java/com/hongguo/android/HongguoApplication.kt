@@ -15,6 +15,10 @@ class HongguoApplication : Application() {
     /** The media and account requesters share lifecycle, never credentials or device identity. */
     val accountRepository: AccountRepository by lazy { AccountRepository(this) }
 
+    // Phone and TV activities hand off the same device-level viewing session.
+    internal val watchStats by lazy { WatchStatsStore(this) }
+    internal val watchTimeTracker by lazy { WatchTimeTracker(watchStats) }
+
     override fun onCreate() {
         super.onCreate()
         val preferences = getSharedPreferences("installation", MODE_PRIVATE)

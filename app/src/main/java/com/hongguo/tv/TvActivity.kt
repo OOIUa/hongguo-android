@@ -97,6 +97,7 @@ private fun TelevisionApp(activity: Activity) {
                 AppTab.ACCOUNT -> model.closeAccount()
                 AppTab.SETTINGS -> model.closeSettings()
                 AppTab.THEME_STYLE -> model.closeThemeStyle()
+                AppTab.WATCH_STATS -> model.closeWatchStats()
                 AppTab.FAVORITES, AppTab.HISTORY -> model.closeLibrary()
                 AppTab.PLAY_HISTORY, AppTab.LOCAL_FAVORITES -> model.closeMyLibrary()
                 else -> model.selectTab(AppTab.HOME)
@@ -106,6 +107,9 @@ private fun TelevisionApp(activity: Activity) {
     val pages = rememberSaveableStateHolder()
     if (watching) {
         TvWatch(state, model, account)
+    } else if (state.tab == AppTab.WATCH_STATS) {
+        // Give all four directions to the calendar while it is open.
+        WatchStatsScreen(model.watchStats, model::closeWatchStats, television = true)
     } else {
         val tab = state.tab
         val active = when (tab) {

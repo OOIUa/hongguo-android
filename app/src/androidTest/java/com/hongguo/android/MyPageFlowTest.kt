@@ -24,6 +24,26 @@ import org.junit.runner.RunWith
 class MyPageFlowTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
+    @Test fun watchStatsOpensFromMyMenuAndReturnsWithoutChangingHistory() {
+        compose.onNodeWithTag("nav_mine").performClick()
+        val model = compose.runOnIdle { ViewModelProvider(compose.activity)[HongguoViewModel::class.java] }
+        val history = model.state.value.history
+        val entry = compose.onNodeWithTag("my_watch_stats")
+        entry.performScrollTo().assertTextContains("观看统计").performClick()
+        compose.onNodeWithTag("watch_stats_screen").assertExists()
+        compose.onNodeWithTag("nav_mine").assertDoesNotExist()
+        compose.onNodeWithTag("watch_stats_back").performClick()
+        compose.onNodeWithTag("my_screen").assertExists()
+        entry.performScrollTo().performClick()
+        compose.onNodeWithTag("my_watch_heatmap").assertExists()
+        pressBack()
+        compose.waitUntil(5_000) { model.state.value.tab == AppTab.MINE }
+        assertEquals(history, model.state.value.history)
+        compose.onNodeWithTag("my_settings").performScrollTo().performClick()
+        compose.onNodeWithTag("settings_storage").performScrollTo().performClick()
+        compose.onNodeWithTag("storage_clear_watch_stats").performScrollTo().assertExists()
+    }
+
     @Test fun myPageOwnsHistoryUpdatesAndPersistentSettings() {
         lateinit var model: HongguoViewModel
         lateinit var updater: UpdateViewModel
@@ -116,6 +136,22 @@ class MyPageFlowTest {
 @RunWith(AndroidJUnit4::class)
 class MyPageShortcutsTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test fun clearWatchStatsRequiresConfirmationAndCanBeCancelled() {
+        var clears = 0
+        compose.setContent {
+            HongguoTheme(applyToWindow = false) {
+                ClearWatchStatsRow(enabled = true) { clears++ }
+            }
+        }
+        val clear = compose.onNodeWithTag("storage_clear_watch_stats")
+        clear.performClick()
+        compose.onNodeWithText("取消").performClick()
+        assertEquals(0, clears)
+        clear.performClick()
+        compose.onNodeWithTag("confirm_clear_watch_stats").performClick()
+        assertEquals(1, clears)
+    }
 
     @Test fun unifiedHistoryShowsCompletedEpisodesAndDismissesClearWhenOwnerChanges() {
         val card = DramaCard("800", "重逢", "", 6, "")

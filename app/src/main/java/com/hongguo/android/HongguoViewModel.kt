@@ -78,7 +78,7 @@ internal enum class EpisodeWatchState {
 enum class AppTab {
     HOME, CATEGORY, SEARCH, FAVORITES, MINE, HISTORY, ACCOUNT, SETTINGS, THEME_STYLE,
     PLAYBACK_SETTINGS, ACCOUNT_SETTINGS, STORAGE_SETTINGS, ABOUT, RANK, PLAY_HISTORY, LOCAL_FAVORITES,
-    NEW_DRAMA_CALENDAR, DOWNLOADS, DOWNLOAD_SETTINGS,
+    NEW_DRAMA_CALENDAR, DOWNLOADS, DOWNLOAD_SETTINGS, WATCH_STATS,
 }
 
 data class FeedState(
@@ -204,6 +204,8 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
     internal val recentFeedPreviews = RecentFeedPreviews()
     private var immersivePlaybackCardId: String? = null
     internal val downloadManager by lazy { OfflineDownloadManager.get(application) }
+    internal val watchStats get() = getApplication<HongguoApplication>().watchStats
+    internal val watchTimeTracker get() = getApplication<HongguoApplication>().watchTimeTracker
     private val library = LibraryStore(application, loadImmediately = false)
     private val accounts = (application as HongguoApplication).accountRepository
     internal val episodeCommentAccount get() = accounts.state
@@ -410,6 +412,8 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
     }
     /** 播放历史 is a page of where it was opened from, so back returns there; it is not the 追剧 tab. */
     fun openPlayHistory() = selectTab(AppTab.PLAY_HISTORY)
+    fun openWatchStats() = selectTab(AppTab.WATCH_STATS)
+    fun closeWatchStats() = navigate(AppTab.MINE, rememberOrigin = false)
     fun closeMyLibrary() = navigate(myLibraryOrigin, rememberOrigin = false)
     fun closeSettings() = navigate(settingsOrigin, rememberOrigin = false)
     fun closeThemeStyle() = navigate(themeOrigin, rememberOrigin = false)

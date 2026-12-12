@@ -50,9 +50,12 @@ internal class FeedPreviewUi(
 private class FeedPreviewOwner {
     var media: ImmersivePlaybackMedia? = null
     var listener: Player.Listener? = null
+    var watchTime: WatchTimeBinding? = null
 
     fun detach(): ImmersivePlaybackMedia? {
         val current = media ?: return null
+        watchTime?.close()
+        watchTime = null
         listener?.let(current.player::removeListener)
         listener = null
         media = null
@@ -172,6 +175,7 @@ internal fun rememberFeedPreview(
             }
             owner.listener = listener
             active.addListener(listener)
+            owner.watchTime = WatchTimeBinding(model.watchTimeTracker, active, lifecycle)
             active.setPlaybackSpeed(1f)
             episodeId = media.slot.video.episodeId
             ended = active.playbackState == Player.STATE_ENDED

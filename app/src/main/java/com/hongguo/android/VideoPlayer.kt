@@ -13,6 +13,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -280,6 +281,7 @@ internal class ImmersivePlaybackHandoff {
 }
 
 private class PlaybackSlots {
+    var watchTime: WatchTimeBinding? = null
     var current: ActiveMediaSlot? = null
     var queued: ActiveMediaSlot? = null
     var currentDurationMs: Long = 0L
@@ -358,6 +360,7 @@ internal fun rememberVideoPlayback(
     queuedNextVideo: PreparedVideo? = null,
     autoPlayNext: Boolean = true,
     keepAliveInBackground: Boolean = false,
+    seeking: Boolean = false,
 ): VideoPlaybackUi {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -373,7 +376,9 @@ internal fun rememberVideoPlayback(
     val latestSpeed = rememberUpdatedState(playbackSpeed)
     val latestEnabled = rememberUpdatedState(enabled)
     val latestKeepAlive = rememberUpdatedState(keepAliveInBackground)
+    val latestSeeking = rememberUpdatedState(seeking)
     val slots = remember { PlaybackSlots() }
+    SideEffect { slots.watchTime?.seeking = seeking }
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     val matchesRequest: (Long) -> Boolean = remember { { requestId ->
         val slot = slots.current
@@ -458,6 +463,8 @@ internal fun rememberVideoPlayback(
         var playerListener: Player.Listener? = null
 
         fun releasePlayer(returnToFeed: Boolean = false): ImmersivePlaybackMedia? {
+            slots.watchTime?.close()
+            slots.watchTime = null
             val active = player
             player = null // Invalidate callbacks before cancellation/release, including queued callbacks.
             slots.frameArmed.set(false)
@@ -654,6 +661,7 @@ internal fun rememberVideoPlayback(
                 active.addListener(events)
                 active.setPlaybackSpeed(latestSpeed.value)
                 player = active
+                slots.watchTime = WatchTimeBinding(model.watchTimeTracker, active, lifecycle, seeking = latestSeeking.value)
                 val detailId = model.state.value.detail?.id
                 if (surfaceHosted && detailId != null && model.immersivePlayback.isSurfaceRoute(detailId)) {
                     model.immersivePlayback.attachSurface(active, detailId)
@@ -670,6 +678,8 @@ internal fun rememberVideoPlayback(
                 }
                 updateSnapshot(active)
             } catch (_: Exception) {
+                slots.watchTime?.close()
+                slots.watchTime = null
                 player = null
                 frameListener = null
                 playerListener = null

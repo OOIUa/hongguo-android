@@ -31,6 +31,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -40,6 +41,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -131,6 +133,8 @@ internal fun MyScreen(
         MyMainMenuCard(
             themeLabel = state.themeStyle.label,
             updateState = updateState,
+            watchStats = model.watchStats,
+            onWatchStats = model::openWatchStats,
             downloadStatus = downloadStatus,
             onDownloads = model::openDownloadManager,
             onSettings = openSettings,
@@ -465,6 +469,8 @@ private fun BentoStatTile(
 private fun MyMainMenuCard(
     themeLabel: String,
     updateState: UpdateUiState,
+    watchStats: WatchStatsStore,
+    onWatchStats: () -> Unit,
     downloadStatus: String?,
     onDownloads: () -> Unit,
     onSettings: () -> Unit,
@@ -482,6 +488,11 @@ private fun MyMainMenuCard(
             .border(1.dp, Line, shape),
     ) {
         Column {
+            WatchStatsEntry(watchStats, onWatchStats)
+            HorizontalDivider(
+                color = Line.copy(alpha = 0.55f),
+                modifier = Modifier.padding(start = 64.dp, end = 16.dp),
+            )
             MyMainMenuRow(
                 title = "下载管理",
                 subtitle = "下载进度 · 离线视频",
@@ -548,6 +559,29 @@ private fun MyMainMenuCard(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WatchStatsEntry(store: WatchStatsStore, onClick: () -> Unit) {
+    val today = rememberWatchToday(store)
+    val stats by store.state.collectAsStateWithLifecycle()
+    val watched = stats.millisOn(today)
+    val summary = if (watched > 0) "今日 ${formatWatchDuration(watched)}" else "今日未看"
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        // Keep the title readable even in a narrow landscape pane or with large text.
+        val compact = maxWidth < 302.dp * LocalDensity.current.fontScale
+        MyMainMenuRow(
+            title = "观看统计",
+            subtitle = if (compact) summary else "本机记录 · 近 16 周",
+            icon = AppIcons.CalendarMonth,
+            tag = "my_watch_stats",
+            onClick = onClick,
+        ) {
+            if (!compact) {
+                Text(summary, color = AccentInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
             }
         }
     }
@@ -1326,6 +1360,7 @@ private fun <T> PlaybackGestureOptionGroup(
 internal fun StorageSettingsScreen(
     updateState: UpdateUiState,
     updateModel: UpdateViewModel,
+    model: HongguoViewModel,
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -1602,6 +1637,45 @@ internal fun StorageSettingsScreen(
                 )
             }
         }
+        val stats by model.watchStats.state.collectAsStateWithLifecycle()
+        ClearWatchStatsRow(enabled = stats.dayMillis.isNotEmpty()) { model.watchTimeTracker.clear() }
+    }
+}
+
+@Composable
+internal fun ClearWatchStatsRow(enabled: Boolean, onClear: () -> Unit) {
+    var confirming by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(18.dp)
+    Surface(
+        shape = shape, color = CardSurface,
+        modifier = Modifier.fillMaxWidth().border(1.dp, Line, shape),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().testTag("storage_clear_watch_stats")
+                .clickable(enabled = enabled, role = Role.Button) { confirming = true }
+                .padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(AppIcons.CalendarMonth, null, Modifier.size(19.dp), tint = if (enabled) AccentInk else Muted)
+            Text("清空观看统计", color = if (enabled) AccentInk else Muted,
+                fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            if (!enabled) Text("暂无记录", color = Muted, fontSize = 12.sp)
+        }
+    }
+    if (confirming) {
+        AlertDialog(
+            onDismissRequest = { confirming = false },
+            title = { Text("清空观看统计？") },
+            text = { Text("将永久删除本机所有观看时长和热力图数据。观看历史和续播进度会保留。") },
+            confirmButton = {
+                TextButton(
+                    onClick = { confirming = false; onClear() },
+                    modifier = Modifier.testTag("confirm_clear_watch_stats"),
+                ) { Text("确认清空") }
+            },
+            dismissButton = { TextButton(onClick = { confirming = false }) { Text("取消") } },
+        )
     }
 }
 

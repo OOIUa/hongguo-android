@@ -168,6 +168,7 @@ class MainActivity : ComponentActivity() {
                         state.tab == AppTab.DOWNLOAD_SETTINGS -> model.closeDownloadSettings()
                         state.tab == AppTab.DOWNLOADS -> model.closeDownloadManager()
                         state.tab == AppTab.ABOUT -> model.closeAbout()
+                        state.tab == AppTab.WATCH_STATS -> model.closeWatchStats()
                         state.tab in setOf(AppTab.HISTORY, AppTab.FAVORITES) -> model.closeLibrary()
                         state.tab in setOf(AppTab.PLAY_HISTORY, AppTab.LOCAL_FAVORITES) -> model.closeMyLibrary()
                         else -> model.selectTab(AppTab.HOME)
@@ -185,7 +186,7 @@ class MainActivity : ComponentActivity() {
                     val showNav = !sharedPlayerShown && !feedCommentsOpen && !showDetailPage && state.tab !in setOf(
                         AppTab.SEARCH, AppTab.RANK, AppTab.NEW_DRAMA_CALENDAR, AppTab.ACCOUNT, AppTab.SETTINGS, AppTab.THEME_STYLE,
                         AppTab.PLAYBACK_SETTINGS, AppTab.ACCOUNT_SETTINGS, AppTab.STORAGE_SETTINGS, AppTab.ABOUT, AppTab.PLAY_HISTORY, AppTab.LOCAL_FAVORITES,
-                        AppTab.DOWNLOADS, AppTab.DOWNLOAD_SETTINGS,
+                        AppTab.DOWNLOADS, AppTab.DOWNLOAD_SETTINGS, AppTab.WATCH_STATS,
                     )
                     // 液态玻璃: the bar floats as a liquid-glass capsule and the page runs underneath it.
                     val floatingNav = showNav && state.navBarStyle == NavBarStyle.GLASS
@@ -351,7 +352,7 @@ class MainActivity : ComponentActivity() {
                                     onOpenHistory = model::openPlayHistory,
                                     onOpenAccount = { model.selectTab(AppTab.ACCOUNT) },
                                     onBack = model::closeAccountSettings)
-                                AppTab.STORAGE_SETTINGS -> StorageSettingsScreen(updateState, updateModel, model::closeStorageSettings)
+                                AppTab.STORAGE_SETTINGS -> StorageSettingsScreen(updateState, updateModel, model, model::closeStorageSettings)
                                 AppTab.DOWNLOADS -> DownloadManagerScreen(
                                     manager = model.downloadManager,
                                     activeDownloadId = state.activeDownloadId,
@@ -361,6 +362,7 @@ class MainActivity : ComponentActivity() {
                                 )
                                 AppTab.DOWNLOAD_SETTINGS -> DownloadSettingsScreen(model.downloadManager, model::closeDownloadSettings)
                                 AppTab.ABOUT -> AboutSoftwareScreen(updateState, updateModel, model::closeAbout)
+                                AppTab.WATCH_STATS -> WatchStatsScreen(model.watchStats, model::closeWatchStats)
                                 AppTab.PLAY_HISTORY -> PlayHistoryScreen(tabState, model)
                                 AppTab.LOCAL_FAVORITES -> LocalFavoritesScreen(tabState, model)
                             }
@@ -505,6 +507,7 @@ internal fun AnimatedContentTransitionScope<String>.pageTransition(from: String,
         key == "tab_${AppTab.SEARCH.name}" || key == "tab_${AppTab.RANK.name}" ||
             key == "tab_${AppTab.NEW_DRAMA_CALENDAR.name}" || key == "tab_${AppTab.DOWNLOADS.name}" ||
             key == "tab_${AppTab.SETTINGS.name}" || key == "tab_${AppTab.ABOUT.name}" ||
+            key == "tab_${AppTab.WATCH_STATS.name}" ||
             key == "tab_${AppTab.PLAY_HISTORY.name}" || key == "tab_${AppTab.LOCAL_FAVORITES.name}" -> 1
         else -> 0
     }

@@ -91,6 +91,7 @@ private fun MyPage(
         Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
             TvButton("我的收藏", { model.selectTab(AppTab.LOCAL_FAVORITES) })
             TvButton("观看历史", model::openPlayHistory)
+            TvButton("观看统计", model::openWatchStats, Modifier.testTag("tv_my_watch_stats"))
             if (signed) TvButton("我的预约", { account.selectSection(AccountSection.RESERVATIONS); model.selectTab(AppTab.ACCOUNT) })
         }
         Text("应用与更新", color = Color.White, fontWeight = FontWeight.SemiBold)
