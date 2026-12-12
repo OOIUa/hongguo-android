@@ -117,6 +117,8 @@ internal fun PlayerInteractionLayer(
     enabled: Boolean = true,
     onTap: (Float) -> Unit,
     onHoldSpeedChange: (Boolean) -> Unit,
+    /** 长按后继续下滑时回调，用于锁定或解除加速。 */
+    onHoldSwipeDown: (() -> Boolean)? = null,
     tapLabel: String = "播放或暂停",
     onDoubleTap: ((Float) -> Unit)? = null,
     /** The screen-reader click; a tap in the middle by default. */
@@ -137,6 +139,7 @@ internal fun PlayerInteractionLayer(
     val currentDoubleTap by rememberUpdatedState(onDoubleTap)
     val currentAccessibilityClick by rememberUpdatedState(onAccessibilityClick)
     val currentHoldChange by rememberUpdatedState(onHoldSpeedChange)
+    val currentHoldSwipeDown by rememberUpdatedState(onHoldSwipeDown)
     val currentEnabled by rememberUpdatedState(enabled)
     val currentSeekDrag by rememberUpdatedState(onSeekDrag)
     val currentLandscapeGestures by rememberUpdatedState(landscapeGestures)
@@ -204,12 +207,15 @@ internal fun PlayerInteractionLayer(
                 } else false
             }
         }
-        .pointerInput(enabled, foreground, lifecycle, hasLandscapeGestures, onSeekDrag != null, windowFocused) {
-            if (!enabled || !foreground || !windowFocused || hasLandscapeGestures || onSeekDrag == null) return@pointerInput
+        .pointerInput(enabled, foreground, lifecycle, hasLandscapeGestures, onSeekDrag != null, onHoldSwipeDown != null, windowFocused) {
+            val portraitSeek = !hasLandscapeGestures && onSeekDrag != null
+            if (!enabled || !foreground || !windowFocused || (!portraitSeek && onHoldSwipeDown == null)) return@pointerInput
+            val lockDistance = 56.dp.toPx()
             val slop = maxOf(16.dp.toPx(), viewConfiguration.touchSlop * 2f)
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                val canSeek = seekDragMayStart(down.position.y, size.height.toFloat(), currentEdges.top, currentEdges.bottom)
+                val canSeek = portraitSeek && seekDragMayStart(down.position.y, size.height.toFloat(), currentEdges.top, currentEdges.bottom)
+                var downward = false
                 var seeking = false
                 var fraction = 0f
                 var commit = false
@@ -217,9 +223,12 @@ internal fun PlayerInteractionLayer(
                     while (true) {
                         // Read before detectTapGestures consumes movement following a long press.
                         val event = awaitPointerEvent(PointerEventPass.Initial)
-                        val change = event.changes.singleOrNull() ?: break
-                        if (change.id != down.id || change.isConsumed || !currentWindowFocused || !currentEnabled ||
-                            !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) break
+                        val change = event.changes.singleOrNull()
+                        if (change == null || change.id != down.id || change.isConsumed || !currentWindowFocused ||
+                            !currentEnabled || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                            releaseHold()
+                            break
+                        }
                         if (!change.pressed) {
                             commit = true
                             break
@@ -227,6 +236,7 @@ internal fun PlayerInteractionLayer(
                         val delta = change.position - down.position
                         if (!holding && !seeking) {
                             if (delta.getDistance() > viewConfiguration.touchSlop) {
+                                if (!portraitSeek) break
                                 // Cancel taps and holds only after the parent pager has seen this move.
                                 awaitPointerEvent(PointerEventPass.Final).changes.firstOrNull { it.id == down.id }?.consume()
                                 break
@@ -234,13 +244,26 @@ internal fun PlayerInteractionLayer(
                             continue
                         }
                         change.consume()
-                        if (!seeking) {
-                            if (kotlin.math.abs(delta.y) >= slop && !isSidewaysDrag(delta.x, delta.y)) break
-                            if (kotlin.math.abs(delta.x) < slop || !isSidewaysDrag(delta.x, delta.y)) continue
-                            if (!canSeek || currentSeekDrag?.invoke(SeekDragPhase.START, 0f) != true) break
-                            seeking = true
-                            releaseHold()
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        // Choose one axis per hold. A diagonal tail cannot change a seek into a speed lock.
+                        if (!seeking && !downward) {
+                            if (isSidewaysDrag(delta.x, delta.y)) {
+                                if (kotlin.math.abs(delta.x) < slop) continue
+                                if (!canSeek || currentSeekDrag?.invoke(SeekDragPhase.START, 0f) != true) break
+                                seeking = true
+                                releaseHold()
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            } else {
+                                if (kotlin.math.abs(delta.y) < slop) continue
+                                if (delta.y < 0f || kotlin.math.abs(delta.x) > delta.y) break
+                                downward = true
+                            }
+                        }
+                        if (downward) {
+                            if (delta.y < lockDistance) continue
+                            if (currentHoldSwipeDown?.invoke() == true) {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            }
+                            break
                         }
                         fraction = (delta.x - delta.x.coerceIn(-slop, slop)) / size.width.coerceAtLeast(1)
                         currentSeekDrag?.invoke(SeekDragPhase.MOVE, fraction)

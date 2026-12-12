@@ -17,6 +17,7 @@ import androidx.media3.ui.PlayerView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.hongguo.api.core.Safeguards
 import com.hongguo.api.util.Config
 import java.io.File
 import java.io.RandomAccessFile
@@ -49,6 +50,53 @@ class BackgroundAutoAdvanceTest {
             scenario.onActivity { activity ->
                 val requestId = requireNotNull(model.state.value.video).requestId.toString()
                 assertSame(player, findPlayer(activity.window.decorView, requestId))
+            }
+        }
+    }
+
+    @Test fun stoppedPlayerKeepsSpeedLockForNextEpisodeAndResetsItForNewSeries() {
+        withPlayback(autoPlayNext = true) { scenario, model, player ->
+            val original = model.state.value
+            val series = requireNotNull(original.detail)
+            // Reuse the third local audio file as the first episode of a different series.
+            val next = DramaCard(System.nanoTime().toULong().toString(), "后台换剧回归", "", 1, "")
+            val nextVideoId = series.episodes.last().id
+            Safeguards.cacheSet(Safeguards.cacheKey("episodes", next.id), mapOf(
+                "meta" to mapOf("title" to next.title),
+                "episodes" to listOf(mapOf("vid" to nextVideoId, "index" to 1, "title" to "第 1 集")),
+            ), 120)
+            try {
+                scenario.onActivity {
+                    val video = requireNotNull(model.state.value.video)
+                    model.onFirstFrame(video.episodeId, video.requestId)
+                    model.setPlaybackSpeed(1.25f)
+                    model.togglePlaybackSpeedLock(video.requestId)
+                }
+                await("Speed lock did not reach the player") { player.playbackParameters.speed == 2f }
+                whileOnHome(scenario) {
+                    seekToEnd(player)
+                    awaitNextEpisode(model, player, nextPosition = 1)
+                    instrumentation.runOnMainSync {
+                        assertEquals(2f, model.state.value.effectivePlaybackSpeed, .001f)
+                        assertEquals(2f, player.playbackParameters.speed, .001f)
+                        // The same path is used when auto-play opens the next season.
+                        model.playDrama(next)
+                    }
+                    await("The new series inherited the old series' speed lock") {
+                        val state = model.state.value
+                        val video = state.video ?: return@await false
+                        state.detail?.id == next.id && video.episodeId == nextVideoId &&
+                            player.currentMediaItem?.mediaId == video.requestId.toString() &&
+                            state.sessionPlaybackSpeed == null && player.isPlaying && player.playbackParameters.speed == 1.25f
+                    }
+                    assertEquals(Lifecycle.State.CREATED, scenario.state)
+                }
+            } finally {
+                instrumentation.runOnMainSync {
+                    model.setPlaybackSpeed(original.playbackSpeed)
+                    model.removeHistory(series.id)
+                    model.removeHistory(next.id)
+                }
             }
         }
     }

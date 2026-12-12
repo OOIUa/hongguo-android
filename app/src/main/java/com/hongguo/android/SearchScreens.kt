@@ -39,6 +39,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -80,6 +85,15 @@ internal fun SearchScreen(state: HongguoUiState, model: HongguoViewModel, trendi
     val play: (DramaCard) -> Unit = { keyboard?.hide(); focus.clearFocus(); model.playDrama(it) }
     val pickKeyword: (String) -> Unit = { keyboard?.hide(); focus.clearFocus(); model.pickSuggestion(it) }
     val list = rememberLazyListState()
+    val wide = isWideLayout()
+    val showSuggestions = state.suggestions.isNotEmpty() && !state.searching
+    // 只有竖屏会把联想词插入结果列表。记住显示状态，避免从详情返回时覆盖已恢复的滚动位置。
+    var hadSuggestions by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(showSuggestions, wide) {
+        val inserted = showSuggestions && !hadSuggestions
+        hadSuggestions = showSuggestions
+        if (inserted && !wide) list.scrollToItem(0)
+    }
     LoadAheadEffect(
         FeedState(
             items = state.results,
@@ -97,14 +111,14 @@ internal fun SearchScreen(state: HongguoUiState, model: HongguoViewModel, trendi
     Column(Modifier.fillMaxSize().background(Canvas).testTag("search_screen")) {
         SearchHeroHeader(state = state, model = model, onBack = close, onSubmit = submit)
 
-        if (isWideLayout()) {
+        if (wide) {
             WarmTwoPane(
                 left = {
                     Column(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
                         verticalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
-                        if (state.suggestions.isNotEmpty() && !state.searching) {
+                        if (showSuggestions) {
                             SuggestionRows(state.suggestions, state.query, Modifier.fillMaxWidth(), pickKeyword)
                         }
                         if (!state.searching && state.searchedQuery.isBlank() && state.searchHistory.isNotEmpty()) {
@@ -142,7 +156,7 @@ internal fun SearchScreen(state: HongguoUiState, model: HongguoViewModel, trendi
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                if (state.suggestions.isNotEmpty() && !state.searching) {
+                if (showSuggestions) {
                     item(key = "search_suggestions_block") {
                         SuggestionRows(state.suggestions, state.query, Modifier.fillMaxWidth(), pickKeyword)
                     }

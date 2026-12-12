@@ -177,7 +177,7 @@ private fun MoreMainView(
     val summary = buildString {
         append(if (state.offlinePlayback) "离线播放" else moreQualityShortLabel(state.playbackQuality))
         append(" · ")
-        append(playbackSpeedLabel(state.playbackSpeed))
+        append(playbackSpeedLabel(state.effectivePlaybackSpeed))
         if (state.sleepTimer.isActive) append(" · 定时")
     }
     Row(
@@ -360,7 +360,7 @@ private fun MoreMainView(
                     rowSpeeds.forEach { speed ->
                         MoreSegmentItem(
                             text = playbackSpeedLabel(speed),
-                            selected = state.playbackSpeed == speed,
+                            selected = state.effectivePlaybackSpeed == speed,
                             tag = "player_more_speed_${playbackSpeedLabel(speed)}",
                             modifier = Modifier.weight(1f),
                             onClick = { onSelectSpeed(speed) },

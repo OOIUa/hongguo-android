@@ -1,7 +1,9 @@
+// SPDX-License-Identifier: GPL-3.0-only
 package com.hongguo.android
 
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
+import android.view.ViewConfiguration
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -13,17 +15,22 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.dp
+import androidx.core.view.allViews
 import androidx.lifecycle.ViewModelProvider
+import androidx.media3.common.Player
+import androidx.media3.ui.PlayerView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.hongguo.api.util.Config
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class PortraitEpisodeSwipeTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
     private val surface get() = compose.onNodeWithTag("player_toggle")
@@ -70,6 +77,115 @@ class PortraitEpisodeSwipeTest {
         }
     }
 
+    @Test fun holdDownLocksOnceAndRepeatingUnlocksEvenAfterPause() = withPlayer { model, player ->
+        val preference = model.state.value.playbackSpeed
+        val expectedSpeed = maxOf(2f, preference)
+        hold()
+        dragDown()
+        assertEquals(expectedSpeed, model.state.value.sessionPlaybackSpeed)
+        assertEquals(preference, model.state.value.playbackSpeed)
+        compose.runOnIdle {
+            assertEquals(expectedSpeed, player.playbackParameters.speed, .001f)
+            player.pause()
+        }
+        compose.waitForIdle()
+        assertEquals(expectedSpeed, model.state.value.sessionPlaybackSpeed)
+        compose.runOnIdle { player.play() }
+        compose.waitUntil(5_000) { compose.runOnIdle { player.isPlaying } }
+        hold()
+        dragDown()
+        assertNull(model.state.value.sessionPlaybackSpeed)
+        compose.runOnIdle { assertEquals(preference, player.playbackParameters.speed, .001f) }
+    }
+
+    @Test fun landscapeHoldDownLocksAndManualSelectionClearsTheLock() = withPlayer { model, player ->
+        val preference = model.state.value.playbackSpeed
+        val expectedSpeed = maxOf(2f, preference)
+        try {
+            fullScreen.performTouchInput { click(center) }
+            compose.waitUntil(8_000) { compose.activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE }
+            compose.waitUntil(5_000) { compose.runOnIdle { player.isPlaying } }
+            hold()
+            dragDown()
+            assertEquals(expectedSpeed, model.state.value.sessionPlaybackSpeed)
+            compose.runOnIdle { model.setPlaybackSpeed(1.5f) }
+            compose.waitUntil(5_000) { compose.runOnIdle { player.playbackParameters.speed == 1.5f } }
+            assertNull(model.state.value.sessionPlaybackSpeed)
+        } finally {
+            compose.runOnIdle { model.setPlaybackSpeed(preference) }
+        }
+    }
+
+    @Test fun horizontalScrubCannotAlsoLockSpeed() = withPlayer { model, player ->
+        hold()
+        surface.performTouchInput {
+            moveTo(center + Offset(width * .25f, 0f))
+            moveTo(center + Offset(width * .25f, 100.dp.toPx()))
+            up()
+        }
+        compose.waitForIdle()
+        assertNull(model.state.value.sessionPlaybackSpeed)
+        compose.runOnIdle { assertTrue(player.currentPosition > 2_000) }
+    }
+
+    @Test fun pinchDuringHoldNeverLocksSpeed() = withPlayer { model, _ ->
+        hold()
+        surface.performTouchInput {
+            down(1, center - Offset(0f, 60.dp.toPx()))
+            moveTo(1, center - Offset(0f, 120.dp.toPx()))
+            moveTo(0, center + Offset(0f, 100.dp.toPx()))
+            up(0)
+            up(1)
+        }
+        compose.waitForIdle()
+        assertTrue(model.state.value.playerNotice?.contains("已进入竖屏沉浸") == true)
+        assertNull(model.state.value.sessionPlaybackSpeed)
+    }
+
+    @Test fun pausingDuringHoldCancelsTemporarySpeed() = withPlayer { model, player ->
+        hold()
+        compose.runOnIdle { player.pause() }
+        compose.mainClock.advanceTimeBy(650)
+        dragDown()
+        assertNull(model.state.value.sessionPlaybackSpeed)
+    }
+
+    @Test fun endingDuringHoldCancelsTemporarySpeed() = withPlayer { model, player ->
+        hold()
+        compose.runOnIdle { player.seekTo(player.duration) }
+        compose.waitUntil(5_000) { compose.runOnIdle { player.playbackState == Player.STATE_ENDED } }
+        dragDown()
+        assertNull(model.state.value.sessionPlaybackSpeed)
+    }
+
+    private fun hold() {
+        compose.mainClock.autoAdvance = false
+        try {
+            surface.performTouchInput { down(center) }
+            compose.mainClock.advanceTimeBy(ViewConfiguration.getLongPressTimeout() + 150L)
+            compose.mainClock.advanceTimeByFrame()
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+    }
+
+    private fun dragDown() {
+        surface.performTouchInput {
+            moveTo(center + Offset(0f, 75.dp.toPx()))
+            moveTo(center + Offset(0f, 105.dp.toPx()))
+            up()
+        }
+        compose.waitForIdle()
+    }
+
+    private fun withPlayer(check: (HongguoViewModel, Player) -> Unit) = withWideVideo(expectedPosition = 0, videoFrames = 180) { model ->
+        val player = compose.runOnIdle {
+            compose.activity.window.decorView.allViews.filterIsInstance<PlayerView>().mapNotNull { it.player }.single()
+        }
+        compose.waitUntil(5_000) { compose.runOnIdle { player.isPlaying } }
+        check(model, player)
+    }
+
     private fun rotateToPortrait() {
         compose.runOnIdle {
             compose.activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
@@ -78,7 +194,11 @@ class PortraitEpisodeSwipeTest {
         compose.waitForIdle()
     }
 
-    private fun withWideVideo(swipeToNext: () -> Unit) {
+    private fun withWideVideo(
+        expectedPosition: Int = 1,
+        videoFrames: Int = 12,
+        action: (HongguoViewModel) -> Unit,
+    ) {
         val id = System.nanoTime().toULong().toString()
         val episodes = (1..2).map { Episode("$id$it", it, "第 $it 集") }
         val card = DramaCard(id, "竖屏切集测试", "", episodes.size, "")
@@ -91,7 +211,7 @@ class PortraitEpisodeSwipeTest {
         val key = if (quality == "best") "best.resolution" else "$quality.exact"
         val sources = episodes.map { File(cache, "${it.id}_$key.play.mp4") }
         try {
-            writeDownloadFixtureMp4(sources.first())
+            writeDownloadFixtureMp4(sources.first(), videoFrames = videoFrames)
             sources.first().copyTo(sources.last())
             compose.runOnIdle {
                 model.setAutoPlayNext(false)
@@ -101,13 +221,13 @@ class PortraitEpisodeSwipeTest {
             compose.waitUntil(12_000) { fullScreen.isDisplayed() }
             assertNull(model.state.value.playbackError)
             assertEquals(0, model.state.value.episodePosition)
-            swipeToNext()
+            action(model)
             compose.waitUntil(12_000) {
                 val state = model.state.value
-                state.episodePosition == 1 && (state.firstFrameRendered || state.playbackError != null)
+                state.episodePosition == expectedPosition && (state.firstFrameRendered || state.playbackError != null)
             }
             assertNull(model.state.value.playbackError)
-            assertEquals(episodes.last().id, model.state.value.video?.episodeId)
+            assertEquals(episodes[expectedPosition].id, model.state.value.video?.episodeId)
         } finally {
             compose.runOnIdle {
                 model.closePlayer()

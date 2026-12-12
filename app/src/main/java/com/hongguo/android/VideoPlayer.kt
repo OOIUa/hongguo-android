@@ -297,6 +297,7 @@ private data class BackgroundMediaSelection(
     val playWhenReady: Boolean,
     val autoPlayNext: Boolean,
     val preparing: Boolean,
+    val speed: Float,
 )
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
@@ -717,6 +718,7 @@ internal fun rememberVideoPlayback(
         positionMs: Long,
         playWhenReady: Boolean,
         autoPlayNext: Boolean,
+        speed: Float = latestSpeed.value,
     ) {
         if (video == null) {
             if (slots.current == null) return
@@ -760,7 +762,7 @@ internal fun rememberVideoPlayback(
                 } else {
                     active.seekTo(0, startPosition)
                 }
-                active.setPlaybackSpeed(latestSpeed.value)
+                active.setPlaybackSpeed(speed)
                 active.playWhenReady = playWhenReady
                 armFirstFrame(active, video.requestId)
                 releaseMediaSlot(currentSlot)
@@ -785,7 +787,7 @@ internal fun rememberVideoPlayback(
                 slots.gestureHold = false
                 slots.frameArmed.set(false)
                 active.setMediaSource(newSlot.handle.mediaSource, startPosition)
-                active.setPlaybackSpeed(latestSpeed.value)
+                active.setPlaybackSpeed(speed)
                 active.prepare()
                 active.playWhenReady = playWhenReady
                 armFirstFrame(active, video.requestId)
@@ -837,7 +839,8 @@ internal fun rememberVideoPlayback(
             combine(lifecycle.currentStateFlow, model.state) { lifecycleState, state ->
                 if (lifecycleState == Lifecycle.State.CREATED && state.playerOpen && state.backgroundPlayback) {
                     BackgroundMediaSelection(state.video, state.queuedNextVideo, state.resumePositionMs,
-                        state.resumePlayWhenReady, state.autoPlayNext && !state.sleepTimer.blocksAutoAdvance, state.preparing)
+                        state.resumePlayWhenReady, state.autoPlayNext && !state.sleepTimer.blocksAutoAdvance,
+                        state.preparing, state.effectivePlaybackSpeed)
                 } else null
             }.distinctUntilChanged().collect { selection ->
                 if (!isCurrent(active) || lifecycle.currentState != Lifecycle.State.CREATED || selection == null) {
@@ -855,7 +858,10 @@ internal fun rememberVideoPlayback(
                 }
                 slots.boundInBackground = true
                 bindMedia(active, selection.video, selection.queued, selection.positionMs, selection.playWhenReady,
-                    selection.autoPlayNext)
+                    selection.autoPlayNext, selection.speed)
+                if (selection.video != null && active.playbackParameters.speed != selection.speed) {
+                    active.setPlaybackSpeed(selection.speed)
+                }
                 if (!selection.preparing || !selection.playWhenReady) releaseHandoffLock()
             }
         } finally {
