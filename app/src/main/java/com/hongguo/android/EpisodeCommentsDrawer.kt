@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -116,6 +117,7 @@ internal fun EpisodeCommentsDrawer(
     accountKey: String?,
     onLogin: () -> Unit,
     onDismiss: () -> Unit,
+    side: Boolean = false,
     modifier: Modifier = Modifier,
     loadPage: suspend (String?) -> EpisodeCommentPage,
     sendComment: suspend (String) -> EpisodeComment?,
@@ -166,6 +168,7 @@ internal fun EpisodeCommentsDrawer(
             canClose = !sending,
             onRefresh = if (thread.loading) null else thread::refresh,
             onDismiss = onDismiss,
+            side = side,
         ) {
             EpisodeCommentsList(thread, emojiReady, Modifier.weight(1f))
             EpisodeCommentComposer(
@@ -195,10 +198,11 @@ internal fun EpisodeCommentsDrawerPlaceholder(
     loading: Boolean,
     onRetry: () -> Unit,
     onDismiss: () -> Unit,
+    side: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     EpisodeDrawerFrame("试播", canClose = true, onRefresh = if (loading) null else onRetry,
-        onDismiss = onDismiss, modifier = modifier) {
+        onDismiss = onDismiss, side = side, modifier = modifier) {
         Box(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
             if (loading) DrawerLoading(message) else DrawerFailure(message, onRetry)
         }
@@ -211,6 +215,7 @@ private fun EpisodeDrawerFrame(
     canClose: Boolean,
     onRefresh: (() -> Unit)?,
     onDismiss: () -> Unit,
+    side: Boolean = false,
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -223,13 +228,15 @@ private fun EpisodeDrawerFrame(
     Column(
         modifier.fillMaxSize()
             .offset { IntOffset(0, dragOffset.roundToInt()) }
-            .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
+            .clip(if (side) RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp)
+                else RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
             .background(Brush.verticalGradient(listOf(DrawerTopColor, EpisodeCommentsFooterColor)))
             .testTag("episodeComments.drawer"),
     ) {
         Column(
-            Modifier.fillMaxWidth().testTag("episodeComments.header").draggable(
-                dragState, Orientation.Vertical, enabled = canClose,
+            Modifier.fillMaxWidth().then(if (side) Modifier.statusBarsPadding() else Modifier)
+                .testTag("episodeComments.header").draggable(
+                dragState, Orientation.Vertical, enabled = canClose && !side,
                 onDragStopped = { velocity ->
                     if (dragOffset >= dismissDistance || (dragOffset >= minimumFlingDistance && velocity >= flingVelocity)) {
                         onDismiss()
@@ -240,7 +247,7 @@ private fun EpisodeDrawerFrame(
             ),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Box(Modifier.padding(top = 8.dp).width(34.dp).height(4.dp)
+            if (!side) Box(Modifier.padding(top = 8.dp).width(34.dp).height(4.dp)
                 .background(DrawerInk.copy(alpha = .28f), CircleShape))
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {

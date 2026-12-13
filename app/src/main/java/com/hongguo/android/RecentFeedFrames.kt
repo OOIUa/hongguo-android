@@ -284,15 +284,12 @@ internal class FeedFramePlacement(private val playerSize: IntSize, private val v
 
 @Composable
 internal fun ReturnFeedFrame(
-    frame: RecentFeedFrames.Frame, hostInWindow: Rect, pagerOriginInWindow: Offset, usePageViewport: Boolean, modifier: Modifier,
+    frame: RecentFeedFrames.Frame, modifier: Modifier,
 ) {
     val bitmap = remember(frame) { frame.bitmap.asImageBitmap() }
     Canvas(modifier) {
-        // The video host fills the window while the feed may end above a navigation bar or start after a rail.
-        // Anchor to the stationary pager so this rectangle travels with its page during a drag.
-        val pageViewport = usePageViewport || hostInWindow.isEmpty
-        val viewport = if (pageViewport) Rect(Offset.Zero, size) else hostInWindow
-        val video = frame.placement.inPage(viewport, if (pageViewport) Offset.Zero else pagerOriginInWindow)
+        // The shared video surface is placed exactly on the feed page, so the still uses the page rect.
+        val video = frame.placement.inPage(Rect(Offset.Zero, size), Offset.Zero)
         drawImage(bitmap, dstOffset = video.topLeft, dstSize = video.size)
     }
 }

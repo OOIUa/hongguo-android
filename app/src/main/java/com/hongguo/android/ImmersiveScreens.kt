@@ -1,5 +1,6 @@
 package com.hongguo.android
 
+import android.content.res.Configuration
 import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -75,15 +76,17 @@ import androidx.compose.material3.TextButton
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -100,7 +103,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
-import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -186,9 +189,14 @@ internal fun ImmersiveHome(
             .clipToBounds()
             .testTag("immersive_home"),
     ) {
+        // 竖屏沿用底部抽屉，横屏才从右侧打开；视频区域跟着让出高度或宽度。
+        val landscapeHome = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
         val drawerHeight = episodeCommentsDrawerHeight(maxHeight)
-        val revealHeight = if (commentsVisible) drawerHeight * drawerFraction else 0.dp
+        val sideDrawerWidth = minOf(maxWidth * .45f, 400.dp)
+        val revealHeight = if (commentsVisible && !landscapeHome) drawerHeight * drawerFraction else 0.dp
+        val revealWidth = if (commentsVisible && landscapeHome) sideDrawerWidth * drawerFraction else 0.dp
         val previewHeight = (maxHeight - revealHeight).coerceAtLeast(1.dp)
+        val previewWidth = (maxWidth - revealWidth).coerceAtLeast(1.dp)
         when {
             items.isEmpty() && (state.home.loading || !state.home.loaded) -> Column(
                 Modifier.align(Alignment.Center).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally,
@@ -280,9 +288,7 @@ internal fun ImmersiveHome(
                         onDispose { onVideoSurfaceVisible(false) }
                     }
                 }
-                var pagerOriginInWindow by remember { mutableStateOf(Offset.Zero) }
-                VerticalPager(state = pager, modifier = Modifier.fillMaxSize()
-                    .onGloballyPositioned { pagerOriginInWindow = it.positionInWindow() }.testTag("immersive_feed"), userScrollEnabled = !commentsVisible,
+                VerticalPager(state = pager, modifier = Modifier.fillMaxSize().testTag("immersive_feed"), userScrollEnabled = !commentsVisible,
                     key = { items.getOrNull(it)?.id ?: it }, beyondViewportPageCount = 1) { page ->
                     val card = items.getOrNull(page) ?: return@VerticalPager
                     val watched = model.immersiveHistoryFor(card.id)
@@ -290,15 +296,17 @@ internal fun ImmersiveHome(
                     val visible by remember(pager, page) {
                         derivedStateOf { kotlin.math.abs(pager.currentPage - page + pager.currentPageOffsetFraction) < 1f }
                     }
-                    // The pager retains its full page size; only the settled player's viewport is resized.
+                    // The pager retains its full page size; the shared surface tracks that rect exactly.
                     Box(Modifier.fillMaxSize()) {
                         ImmersiveFeedPage(card, page, state.chaseFavorites.any { it.entry.card.id == card.id }, watched, model,
                             preview.takeIf { it.cardId == card.id }, railClearance, drawerOpen,
                             frame = frames?.find(card, watched, playingEpisodeId.takeIf { preview.cardId == card.id }),
-                            pagerOriginInWindow = pagerOriginInWindow,
                             visible = visible && previewEnabled,
                             openingPlayer = state.selectedCard?.id == card.id && !state.playerReturnsToDetail,
-                            modifier = if (drawerOpen) Modifier.fillMaxWidth().height(previewHeight) else Modifier.fillMaxSize(),
+                            modifier = if (drawerOpen) {
+                                if (landscapeHome) Modifier.width(previewWidth).fillMaxHeight()
+                                else Modifier.fillMaxWidth().height(previewHeight)
+                            } else Modifier.fillMaxSize(),
                             onDismissComments = dismissComments,
                             onOpenComments = {
                                 if (previewEnabled && pager.settledPage == page && !pager.isScrollInProgress) {
@@ -338,8 +346,17 @@ internal fun ImmersiveHome(
                         accountModel = accountModel,
                         onLogin = onCommentsLogin,
                         onDismiss = dismissComments,
-                        modifier = Modifier.align(Alignment.BottomCenter).offset(y = drawerHeight - revealHeight)
-                            .fillMaxWidth().height(drawerHeight),
+                        side = landscapeHome,
+                        modifier = if (landscapeHome) {
+                            Modifier.align(Alignment.CenterEnd)
+                                .offset(x = sideDrawerWidth * (1f - drawerFraction))
+                                .width(sideDrawerWidth).fillMaxHeight()
+                                .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
+                        } else {
+                            Modifier.align(Alignment.BottomCenter)
+                                .offset(y = drawerHeight - revealHeight)
+                                .fillMaxWidth().height(drawerHeight)
+                        },
                     )
                 }
             }
@@ -423,6 +440,7 @@ private fun ImmersiveEpisodeComments(
     accountModel: AccountViewModel,
     onLogin: () -> Unit,
     onDismiss: () -> Unit,
+    side: Boolean = false,
     modifier: Modifier,
 ) {
     val currentDetail = previewDetail?.takeIf { it.id == card.id && it.episodes.isNotEmpty() }
@@ -452,6 +470,7 @@ private fun ImmersiveEpisodeComments(
             loading = !failed,
             onRetry = { failed = false; attempt++ },
             onDismiss = onDismiss,
+            side = side,
             modifier = modifier,
         )
         return
@@ -465,6 +484,7 @@ private fun ImmersiveEpisodeComments(
         accountKey = owner,
         onLogin = onLogin,
         onDismiss = onDismiss,
+        side = side,
         modifier = modifier,
         loadPage = { cursor -> model.loadEpisodeComments(detail.id, episode.id, cursor, expectedOwner = owner) },
         sendComment = { text -> model.sendEpisodeComment(detail.id, episode.id, text, expectedOwner = owner) },
@@ -474,19 +494,19 @@ private fun ImmersiveEpisodeComments(
 @Composable
 private fun ImmersiveFeedPage(card: DramaCard, page: Int, favorite: Boolean, watched: LibraryEntry?,
                               model: HongguoViewModel, preview: FeedPreviewUi?, railClearance: Dp,
-                              commentsVisible: Boolean, frame: RecentFeedFrames.Frame?, pagerOriginInWindow: Offset, visible: Boolean,
+                              commentsVisible: Boolean, frame: RecentFeedFrames.Frame?, visible: Boolean,
                               openingPlayer: Boolean, modifier: Modifier,
                               onDismissComments: () -> Unit, onOpenComments: () -> Unit) {
     val playing = preview?.player
     val surfaceHosted = LocalImmersiveSurfaceHosted.current
     val sharedSurface = surfaceHosted && model.immersivePlayback.hasSurfaceFor(card.id)
     val sharedPicture = sharedSurface && model.immersivePlayback.surfaceHasFrame
+    // Track the page rect exactly at all times: the page may start after the wide rail or end above
+    // the bottom nav bar, so sizing or centring the surface in the full window puts the picture
+    // off-centre there, and switching sizes on settle made it jump. Same size settled or dragging.
     val viewport = if (sharedSurface && playing != null) {
-        if (commentsVisible) Modifier.onGloballyPositioned {
+        Modifier.onGloballyPositioned {
             model.immersivePlayback.updateSurfaceViewport(playing, Rect(it.positionInRoot(), it.size.toSize()))
-        } else {
-            SideEffect { model.immersivePlayback.updateSurfaceViewport(playing, null) }
-            Modifier
         }
     } else Modifier
     val wide = isWideLayout()
@@ -501,8 +521,7 @@ private fun ImmersiveFeedPage(card: DramaCard, page: Int, favorite: Boolean, wat
             else preview?.rendered != true && preview?.waitingForReturnedFrame != true
         if (!openingPlayer && showPoster) {
             if (frame != null && preview?.failed != true) {
-                ReturnFeedFrame(frame, model.immersivePlayback.hostBoundsInWindow, pagerOriginInWindow, commentsVisible,
-                    Modifier.fillMaxSize().testTag("immersive_return_frame_$page"))
+                ReturnFeedFrame(frame, Modifier.fillMaxSize().testTag("immersive_return_frame_$page"))
                 if (BuildConfig.DEBUG && visible) LaunchedEffect(card.id, frame.episodeId) {
                     Log.d("FeedPreload", "return_frame card=${card.id} episode=${frame.episodeId} page=$page")
                 }

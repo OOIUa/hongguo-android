@@ -17,6 +17,7 @@ import java.io.File
 import kotlin.math.abs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -49,9 +50,14 @@ class LandscapeEpisodePagerTest {
                 model.playFromPreview(card, episodes.first(), 0, preloadedDetail = detail)
             }
             awaitFrame(model, 0)
+            val portraitView = compose.runOnIdle { playerViews(compose.activity.window.decorView).single() }
             compose.runOnIdle { compose.activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
             compose.waitUntil(10_000) { compose.activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE }
             compose.waitForIdle()
+            compose.runOnIdle {
+                assertSame("Rotation must keep the player view and its Surface",
+                    portraitView, playerViews(compose.activity.window.decorView).single())
+            }
 
             val initialRequest = model.state.value.video?.requestId
             val originY = compose.runOnIdle {

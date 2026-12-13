@@ -30,7 +30,6 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
-import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -148,8 +147,6 @@ internal class ImmersivePlaybackHandoff {
         private set
     private var surfaceCardId: String? by mutableStateOf(null)
     private var hostedView: WeakReference<PlayerView>? = null
-    var hostBoundsInWindow by mutableStateOf(Rect.Zero)
-        internal set
     var surfaceViewport: Rect? by mutableStateOf(null)
         private set
     var surfaceAspectMode by mutableStateOf(PlayerAspectMode.FIT)
@@ -939,7 +936,6 @@ internal fun ImmersiveVideoHost(handoff: ImmersivePlaybackHandoff, content: @Com
     }
     Box(Modifier.fillMaxSize().clipToBounds().onGloballyPositioned {
         origin = it.positionInRoot()
-        handoff.hostBoundsInWindow = Rect(it.positionInWindow(), it.size.toSize())
     },
         contentAlignment = Alignment.TopStart) {
         val viewport = handoff.surfaceViewport

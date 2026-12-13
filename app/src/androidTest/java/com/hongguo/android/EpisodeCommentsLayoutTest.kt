@@ -4,9 +4,11 @@ package com.hongguo.android
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
@@ -19,6 +21,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
+import androidx.core.view.allViews
 import androidx.lifecycle.ViewModelProvider
 import androidx.media3.common.Player
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -51,7 +54,12 @@ class EpisodeCommentsLayoutTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
     private var localMedia: File? = null
 
-    @After fun removeLocalMedia() { localMedia?.delete() }
+    @After fun removeLocalMedia() {
+        localMedia?.delete()
+        compose.activityRule.scenario.onActivity {
+            it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
+    }
 
     @Test fun portraitDrawerResizesTheSamePlayerAndClosesWithVideoTapButtonOrBack() {
         val model = portraitModel()
@@ -113,6 +121,62 @@ class EpisodeCommentsLayoutTest {
         assertFalse(compose.runOnIdle { player.playWhenReady })
     }
 
+    @Test fun landscapeDrawerOnRightResizesWidthAndClosesFromOutsideTap() {
+        val model = landscapeModel()
+        val episode = Episode("landscape-comments-episode", 1, "第一集")
+        val detail = DramaDetail("landscape-comments-drama", "横屏评论布局回归", "", "", listOf(episode))
+        val media = createSilentAudio()
+        val state = HongguoUiState(
+            detail = detail,
+            playerOpen = true,
+            playerAspectMode = PlayerAspectMode.ZOOM,
+            firstFrameRendered = true,
+            video = PreparedVideo(episode.id, media.absolutePath, 1),
+            danmaku = DanmakuSettings(enabled = false),
+        )
+        compose.setContent { HongguoTheme(applyToWindow = false) { EpisodePlayerScreen(state, model) } }
+        compose.onNodeWithTag("player_view").assertIsDisplayed()
+        val player = attachedPlayerFromView(AspectRatioFrameLayout.RESIZE_MODE_ZOOM)
+        compose.waitUntil(8_000) { compose.runOnIdle { player.isPlaying } }
+        val originalStage = bounds("player_video_stage")
+        val originalSurface = bounds("player_view")
+        // Pausing keeps the landscape controls on screen instead of racing the clean-screen timeout.
+        compose.runOnIdle { player.pause() }
+        compose.waitForIdle()
+
+        compose.onNodeWithTag("player_episode_comments").performClick()
+        compose.onNodeWithTag("episodeComments.drawer").assertIsDisplayed()
+        compose.waitForIdle()
+        val stage = bounds("player_video_stage")
+        val drawer = bounds("episodeComments.drawer")
+        // The drawer frame may be inset from the stage by the display cutout on that side.
+        assertTrue("The drawer must sit right of the stage", drawer.left >= stage.right - 2f)
+        assertEquals("The drawer must reach the right edge", originalStage.right, drawer.right, 2f)
+        assertEquals(stage.top, drawer.top, 2f)
+        assertEquals(stage.bottom, drawer.bottom, 2f)
+        assertTrue("The side drawer must shrink the stage width", stage.width < originalStage.width)
+        assertTrue("The actual video surface must also shrink in width", bounds("player_view").width < originalSurface.width)
+        assertSame("Opening the drawer must not replace the player", player, attachedPlayerFromView(AspectRatioFrameLayout.RESIZE_MODE_FIT))
+
+        // Tapping inside the drawer does not close it.
+        compose.onNodeWithTag("episodeComments.drawer").performTouchInput { click() }
+        compose.waitForIdle()
+        compose.onNodeWithTag("episodeComments.drawer").assertIsDisplayed()
+
+        // Tapping the video area outside the drawer closes it without changing pause intent.
+        compose.onNodeWithTag("player_video_stage").performTouchInput { click() }
+        compose.onNodeWithTag("episodeComments.drawer").assertDoesNotExist()
+        assertSame(player, attachedPlayerFromView(AspectRatioFrameLayout.RESIZE_MODE_ZOOM))
+        assertFalse(compose.runOnIdle { player.playWhenReady })
+
+        compose.onNodeWithTag("player_episode_comments").performClick()
+        compose.onNodeWithTag("episodeComments.drawer").assertIsDisplayed()
+        compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        compose.onNodeWithTag("episodeComments.drawer").assertDoesNotExist()
+        assertEquals(originalSurface.width, bounds("player_view").width, 2f)
+        assertSame(player, attachedPlayerFromView())
+    }
+
     @Test fun immersiveActionsPutCommentsBetweenFavoritesAndEpisodeSelection() {
         val model = portraitModel()
         val card = DramaCard("offline-preview", "评论布局回归", "", 2, "")
@@ -141,7 +205,13 @@ class EpisodeCommentsLayoutTest {
         val card = DramaCard("offline-preview", "评论布局回归", "", 1, "", firstEpisodeVid = episodeId)
         val state = HongguoUiState(home = FeedState(items = listOf(card), loaded = true))
         compose.setContent {
-            HongguoTheme(style = AppThemeStyle.IMMERSIVE, applyToWindow = false) { ImmersiveHome(state, model) }
+            HongguoTheme(style = AppThemeStyle.IMMERSIVE, applyToWindow = false) {
+                ImmersiveVideoHost(model.immersivePlayback) {
+                    // The real home sits above the bottom navigation bar; the shared surface must
+                    // track the shorter page, including its resized comments layout.
+                    Box(Modifier.fillMaxSize().padding(bottom = 80.dp)) { ImmersiveHome(state, model) }
+                }
+            }
         }
         val preview = compose.onNodeWithTag("immersive_preview_0")
         compose.waitUntil(8_000) { preview.isDisplayed() }
@@ -151,16 +221,57 @@ class EpisodeCommentsLayoutTest {
         val comments = compose.onNodeWithTag("immersive_comments_0")
         val drawer = compose.onNodeWithTag("episodeComments.drawer")
         val closeFromPreview = compose.onNodeWithTag("immersive_comment_video")
+        val originalPage = bounds("immersive_page_0")
+        val originalSurface = bounds("player_view")
+        assertEquals(originalPage.center.x, originalSurface.center.x, 2f)
+        assertEquals(originalPage.center.y, originalSurface.center.y, 2f)
         for (playing in listOf(true, false)) {
             if (!playing) preview.performTouchInput { click() }
             compose.runOnIdle { assertEquals(playing, player.playWhenReady) }
             comments.performClick()
             drawer.assertIsDisplayed()
+            compose.waitForIdle()
+            val page = bounds("immersive_page_0")
+            val drawerBounds = bounds("episodeComments.drawer")
+            assertTrue("The bottom drawer must shrink the page height", page.height < originalPage.height)
+            assertEquals("The page must keep its width", originalPage.width, page.width, 2f)
+            assertEquals("The drawer must start below the page", page.bottom, drawerBounds.top, 2f)
+            assertEquals("The drawer must span the page width", originalPage.left, drawerBounds.left, 2f)
+            assertEquals("The drawer must reach the right edge", originalPage.right, drawerBounds.right, 2f)
+            assertEquals(originalPage.bottom, drawerBounds.bottom, 2f)
+            val surface = bounds("player_view")
+            assertEquals(page.center.x, surface.center.x, 2f)
+            assertEquals(page.center.y, surface.center.y, 2f)
+            assertEquals(page.width, surface.width, 2f)
+            assertEquals(page.height, surface.height, 2f)
             closeFromPreview.performTouchInput { click() }
             drawer.assertDoesNotExist()
             assertSame(player, attachedPlayer())
+            val restored = bounds("player_view")
+            assertEquals(originalPage.center.x, restored.center.x, 2f)
+            assertEquals(originalPage.center.y, restored.center.y, 2f)
             compose.runOnIdle { assertEquals(playing, player.playWhenReady) }
         }
+    }
+
+    @Test fun landscapeImmersiveCommentsOpenOnRight() {
+        val model = landscapeModel()
+        val card = DramaCard("landscape-home-comments", "横屏首页评论", "", 1, "")
+        val state = HongguoUiState(home = FeedState(items = listOf(card), loaded = true))
+        compose.setContent {
+            HongguoTheme(style = AppThemeStyle.IMMERSIVE, applyToWindow = false) { ImmersiveHome(state, model) }
+        }
+        val originalPage = bounds("immersive_page_0")
+        compose.onNodeWithTag("immersive_comments_0").performClick()
+        compose.onNodeWithTag("episodeComments.drawer").assertIsDisplayed()
+        compose.waitForIdle()
+        val page = bounds("immersive_page_0")
+        val drawer = bounds("episodeComments.drawer")
+        assertTrue("The landscape drawer must shrink the page width", page.width < originalPage.width)
+        assertTrue("The landscape drawer must sit right of the page", drawer.left >= page.right - 2f)
+        assertEquals(originalPage.right, drawer.right, 2f)
+        assertEquals(page.top, drawer.top, 2f)
+        assertEquals(page.bottom, drawer.bottom, 2f)
     }
 
     @Test fun firstPageStartsAtItsFirstCommentAfterLoading() {
@@ -268,6 +379,12 @@ class EpisodeCommentsLayoutTest {
         EpisodeComment(it.toString(), "测试用户 $it", null, "测试评论 $it", null, 0)
     }, nextCursor)
 
+    private fun landscapeModel(): HongguoViewModel {
+        compose.activityRule.scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
+        compose.waitUntil(8_000) { compose.activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE }
+        return compose.runOnIdle { ViewModelProvider(compose.activity)[HongguoViewModel::class.java] }
+    }
+
     private fun portraitModel(): HongguoViewModel {
         compose.activityRule.scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT }
         compose.waitUntil(8_000) { compose.activity.resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT }
@@ -275,6 +392,15 @@ class EpisodeCommentsLayoutTest {
     }
 
     private fun bounds(tag: String) = compose.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+
+    // Espresso's onView waits for window focus, which the landscape player does not reliably hold.
+    private fun attachedPlayerFromView(expectedResizeMode: Int? = null): Player {
+        val playerView = compose.runOnIdle {
+            compose.activity.window.decorView.allViews.filterIsInstance<PlayerView>().single { it.player != null }
+        }
+        if (expectedResizeMode != null) assertEquals(expectedResizeMode, playerView.resizeMode)
+        return requireNotNull(playerView.player)
+    }
 
     private fun attachedPlayer(expectedResizeMode: Int? = null): Player {
         var result: Player? = null
