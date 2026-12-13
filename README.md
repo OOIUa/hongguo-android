@@ -6,7 +6,7 @@
 
 **在手机上发现好剧，随时接着看。**
 
-基于 Kotlin、Jetpack Compose 与 Media3 构建的原生 Android 短剧客户端。<br>请求、媒体处理、缓存与播放均在本机完成，无需部署服务器或配置 API key。
+基于 Kotlin、Jetpack Compose 与 Media3 构建的原生 Android 短剧客户端。<br>问题及需求反馈请提交issue，在此感谢各位提交的issue及PR。
 
 [![Release](https://img.shields.io/github/v/release/OOIUa/hongguo-android?label=Release&color=F15A2B)](https://github.com/OOIUa/hongguo-android/releases/latest) [![Android](https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white)](#下载与安装) [![UI](https://img.shields.io/badge/UI-Jetpack%20Compose-4285F4)](#功能一览) [![License](https://img.shields.io/badge/License-GPL--3.0--only-blue)](LICENSE)
 
@@ -200,10 +200,6 @@ scripts/prepare-release.ps1       # 发布资产生成脚本
 
 ## 常见问题
 
-**需要部署后端或安装 Node.js / FFmpeg 吗？**
-
-不需要。请求、签名、媒体处理、缓存与播放在 APK 内执行，手机仍需联网访问内容源。
-
 **为什么有些剧集需要等待较久？**
 
 支持渐进播放的片源可以边播边缓存；不兼容时会先下载整集并处理。网络、上游响应与媒体格式都会影响准备时间，不能保证所有片源都能立即起播。
@@ -211,14 +207,6 @@ scripts/prepare-release.ps1       # 发布资产生成脚本
 **能离线保存剧集或同步收藏吗？**
 
 缓存仅用于播放加速，不提供永久离线保存。登录个人账号后可读取云端片单，并主动开启本次观看进度上报。本机旧记录不会自动上传，历史与预约按固定批次读取。卸载或清除应用数据会删除本机记录。
-
-**播放提示“匿名播放设备注册失败”或“空响应”？**
-
-0.7.34 起，播放接口返回空正文、现有备用请求也未取得片源时，客户端会自动尝试官网向访客开放的同一集。正片、推荐预览与下一集预加载都支持这个回退。官网未开放该集时会给出提示。遇到注册失败、明确拒绝或要求稍后重试时，本次取源会停止。
-
-**为什么官网能打开，应用却提示未取得分集列表？**
-
-官网页面可能只列出少量预览集。应用通过目录接口读取搜索结果和完整选集，详情暂时不可用时请稍后重试。官网访客播放仍可作为已知分集的备用片源。
 
 **怎么切换界面主题？**
 
