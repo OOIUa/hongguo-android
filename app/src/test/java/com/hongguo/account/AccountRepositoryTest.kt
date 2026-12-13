@@ -13,6 +13,7 @@ import com.hongguo.account.protocol.GuessBatch
 import com.hongguo.account.protocol.GuessCursor
 import com.hongguo.account.protocol.GuessCard
 import com.hongguo.account.protocol.PhoneLogin
+import com.hongguo.account.protocol.ReservationOrigin
 import com.hongguo.account.protocol.Series
 import com.hongguo.account.protocol.WebLogin
 import com.hongguo.android.DramaCard
@@ -79,7 +80,9 @@ class AccountRepositoryTest {
             if (applyReserve) reservationsValue = reservationsValue + CloudReservation(work.series, false, 0)
             afterReserve?.invoke()
         }
-        override fun cancelReservation(credentials: AccountCredentials, reservation: CloudReservation) {
+        val cancelOrigins = mutableListOf<ReservationOrigin>()
+        override fun cancelReservation(credentials: AccountCredentials, reservation: CloudReservation, origin: ReservationOrigin) {
+            cancelOrigins += origin
             cancelledReservations += reservation.itemId to reservation.online
             if (completeCancellation) reservationsValue = reservationsValue.filterNot { it.itemId == reservation.itemId }
             afterCancellation?.invoke()
@@ -228,6 +231,20 @@ class AccountRepositoryTest {
         val repo = repository(signedStore(), api); runCurrent()
         repo.reserve(upcomingWork, repo.ownerKey); runCurrent()
         assertTrue(api.reserved.isEmpty())
+    }
+
+    @Test fun calendarCancelRequiresTheSameItemOnTheFreshRead() = runTest {
+        val itemId = "7500000000000000001"
+        for (changed in listOf(false, true)) {
+            val row = CloudReservation(series, false, 0, itemId = itemId)
+            val api = Gateway().apply { reservationsValue = listOf(row) }
+            val repo = repository(signedStore(), api); runCurrent()
+            assertEquals(card.id, repo.state.value.reservationCard(itemId)?.id)
+            if (changed) api.reservationsValue = listOf(row.copy(itemId = "7500000000000000002"))
+            repo.cancelReservation(card, repo.ownerKey, ReservationOrigin.DRAMA_CALENDAR); runCurrent()
+            if (changed) assertTrue(api.cancelOrigins.isEmpty())
+            else assertEquals(listOf(ReservationOrigin.DRAMA_CALENDAR), api.cancelOrigins)
+        }
     }
 
     @Test fun cancellingAListedWorkUsesItsRawReservationIdentityAndRefreshesTheShelf() = runTest {

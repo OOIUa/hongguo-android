@@ -25,6 +25,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -51,8 +52,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hongguo.account.AccountSessionStatus
+import com.hongguo.account.AccountState
 import com.hongguo.account.AccountViewModel
+import com.hongguo.account.protocol.RelatedWork
+import com.hongguo.account.protocol.ReservationOrigin
 import com.hongguo.account.protocol.UpcomingRankEntry
+import com.hongguo.account.protocol.dramaCalendarId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -234,9 +239,7 @@ internal fun UpcomingCalendarContent(
                         entry = entry,
                         showConnector = index < board.entries.lastIndex,
                         reservationAction = {
-                            if (signedIn) account.reservationCard(entry.series.id)?.let {
-                                CancelReservationButton(it, account, accountModel)
-                            }
+                            if (signedIn) CalendarReservationAction(entry, account, accountModel)
                         },
                     )
                 }
@@ -255,6 +258,67 @@ internal fun UpcomingCalendarContent(
                 }
             }
         }
+    }
+}
+
+private val NonLiveActionTag = Regex("动漫|动画|漫画|漫剧|AI|合集", RegexOption.IGNORE_CASE)
+
+/** The first tag on the mixed ranking is the format. Genre tags alone cannot identify a live-action drama. */
+internal fun UpcomingRankEntry.isLiveActionReservation(): Boolean =
+    series.tags.substringBefore('·').trim() == "真人剧" && !NonLiveActionTag.containsMatchIn(series.tags) &&
+        dramaCalendarId(series.id) != null
+
+@Composable
+private fun CalendarReservationAction(entry: UpcomingRankEntry, account: AccountState, accountModel: AccountViewModel) {
+    val series = entry.series
+    val liveAction = entry.isLiveActionReservation()
+    val card = account.reservationCard(series.id)
+    if (card != null) {
+        val itemId = account.reservationItemIds[card.id] ?: card.id.removePrefix("reservation:")
+        val origin = if (liveAction && itemId == series.id && card.id !in account.reservationOnlineIds) {
+            ReservationOrigin.DRAMA_CALENDAR
+        } else ReservationOrigin.DEFAULT
+        CancelReservationButton(card, account, accountModel, origin)
+        return
+    }
+    if (!liveAction) return
+
+    val owner = accountModel.ownerKey
+    val busy = series.id in account.reservationBusyIds
+    val enabled = owner != null && !account.busy && !busy
+    var confirming by remember(series.id, owner, enabled) { mutableStateOf(false) }
+    TextButton(
+        onClick = { confirming = true },
+        enabled = enabled,
+        modifier = Modifier.testTag("calendar_reserve_${series.id}"),
+    ) { Text(if (busy) "处理中…" else "预约", fontSize = 12.sp) }
+
+    if (confirming) {
+        val work = RelatedWork(
+            series = series,
+            season = "",
+            upcoming = true,
+            releaseText = entry.expectedPublishText,
+            reservationOrigin = ReservationOrigin.DRAMA_CALENDAR,
+        )
+        AlertDialog(
+            onDismissRequest = { confirming = false },
+            title = { Text("预约这部作品？") },
+            text = {
+                val release = work.releaseText.takeIf { it.isNotBlank() }?.let { "（$it）" }.orEmpty()
+                Text("将在红果账号中预约《${series.title}》$release，上线后可在账号的预约列表查看。")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirming = false
+                        accountModel.reserve(work, expectedOwner = owner)
+                    },
+                    modifier = Modifier.testTag("calendar_reserve_confirm"),
+                ) { Text("预约") }
+            },
+            dismissButton = { TextButton(onClick = { confirming = false }) { Text("取消") } },
+        )
     }
 }
 

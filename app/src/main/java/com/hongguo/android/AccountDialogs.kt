@@ -15,6 +15,7 @@ import androidx.compose.ui.unit.sp
 import com.hongguo.account.AccountState
 import com.hongguo.account.AccountViewModel
 import com.hongguo.account.ReservationResult
+import com.hongguo.account.protocol.ReservationOrigin
 
 /** Owned by the app shell so scrolling or leaving a detail page cannot hide the result. */
 @Composable
@@ -33,19 +34,26 @@ internal fun ReservationResultDialog(result: ReservationResult?, onDismiss: (Res
 }
 
 @Composable
-internal fun CancelReservationButton(card: DramaCard, account: AccountState, accountModel: AccountViewModel) {
+internal fun CancelReservationButton(
+    card: DramaCard,
+    account: AccountState,
+    accountModel: AccountViewModel,
+    origin: ReservationOrigin = ReservationOrigin.DEFAULT,
+) {
     val owner = accountModel.ownerKey
-    val busy = card.id.removePrefix("reservation:") in account.reservationBusyIds
-    var confirming by remember(card.id, owner) { mutableStateOf(false) }
+    val busy = card.id.removePrefix("reservation:") in account.reservationBusyIds ||
+        account.reservationItemIds[card.id].orEmpty() in account.reservationBusyIds
+    val enabled = owner != null && !account.busy && !busy
+    var confirming by remember(card.id, owner, origin, enabled) { mutableStateOf(false) }
     TextButton(
         onClick = { confirming = true },
-        enabled = owner != null && !busy,
+        enabled = enabled,
         modifier = Modifier.testTag("reservation_cancel_${card.id}"),
     ) { Text(if (busy) "处理中…" else "取消预约", fontSize = 12.sp) }
     if (confirming) {
         CancelReservationDialog(card.title, onDismiss = { confirming = false }) {
             confirming = false
-            accountModel.cancelReservation(card, expectedOwner = owner)
+            accountModel.cancelReservation(card, expectedOwner = owner, origin = origin)
         }
     }
 }

@@ -14,11 +14,17 @@ data class Series(val id: String, val title: String, val cover: String = "", val
     }
 }
 
+/** Only the drama calendar uses the short-play card API. Search suggestions and list actions differ. */
+enum class ReservationOrigin { DEFAULT, DRAMA_CALENDAR }
+
+internal fun dramaCalendarId(value: String): Long? = value.toLongOrNull()?.takeIf { it > 0 && it.toString() == value }
+
 /** [seasonNumber] is N when the platform labels the work 第N季, otherwise 0 (such as 同IP). */
 data class RelatedWork(val series: Series, val season: String, val upcoming: Boolean,
     val seasonNumber: Int = 0, val episodeCount: Int = 0,
     /** Expected release of an upcoming work, such as 预计11月21日上线; empty until known. */
-    val releaseText: String = "")
+    val releaseText: String = "",
+    val reservationOrigin: ReservationOrigin = ReservationOrigin.DEFAULT)
 
 /** Contains only safe, locally generated messages; no raw provider response or signed URL. */
 class AccountProtocolException(message: String, val errorCode: Int? = null, val requiresLogin: Boolean = false,

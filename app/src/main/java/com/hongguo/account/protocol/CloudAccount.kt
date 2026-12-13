@@ -96,6 +96,7 @@ data class CloudReservation(
     val publishText: String = "",
     /** Deletion uses the reservation item key, which can differ from the playback series ID. */
     val itemId: String = "",
+    val itemType: Int? = null,
 )
 
 class CloudAccountClient internal constructor(
@@ -349,9 +350,9 @@ class CloudAccountClient internal constructor(
             .put("modify_time",System.currentTimeMillis()).put("video_shelf_operate_type",if(add) 0 else 1)
         if(!add) entry.put("group_name","")
         val body=JSONObject().put("is_cancelled",false).put("update_bookshelf_video_list",JSONArray().put(entry))
-        if(add) body.put("shark_extra",JSONObject().put("enter_from","MainFragmentActivity")
-            .put("previous_page","").put("page_list","MainFragmentActivity").put("is_active_behavior","true").put("inactive_type","0"))
-        json(credentials,"/reading/bookapi/bookshelf/video/update/v1/",body=body.toString().toByteArray())
+        if(add) body.put("shark_extra",JSONObject().put("enter_from","MainActivity")
+            .put("previous_page","").put("page_list","MainActivity").put("is_active_behavior","true").put("inactive_type","0"))
+        json(credentials,"/reading/bookapi/bookshelf/video/update/v",body=body.toString().toByteArray(),gzip=true)
     }
     /** Protocol reference: charlie901208/HGTV feat/phone-login, accountReserves.
      * Keep the two upstream categories separate; an unpublished series is never playable.
@@ -433,14 +434,31 @@ class CloudAccountClient internal constructor(
      */
     fun reserve(credentials: AccountCredentials,work: RelatedWork) {
         require(work.upcoming && work.series.id.matches(Regex("[0-9]{1,19}")))
+        if (work.reservationOrigin == ReservationOrigin.DRAMA_CALENDAR) {
+            return updateDramaCard(credentials, work.series.id, subscribe = true)
+        }
         val id=java.math.BigInteger(work.series.id)
         val body=JSONObject().put("item_id",id).put("item_type",3).put("op_type",1)
             .put("subscribe_source",0).toString().toByteArray()
         json(credentials,"/reading/bookapi/search/uncover_subscribe/v1/",body=body,gzip=true)
     }
 
-    fun cancelReservation(credentials: AccountCredentials, reservation: CloudReservation) {
+    private fun updateDramaCard(credentials: AccountCredentials, itemId: String, subscribe: Boolean) {
+        val id = requireNotNull(dramaCalendarId(itemId)) { "预约编号无效" }
+        val page = "UpcomingCalendarContent"
+        val source = JSONObject().put("enter_from", page).put("previous_page", "").put("page_list", page)
+        val body = JSONObject().put("item_id", id).put("item_type", SHORT_PLAY)
+            .put("op_type", if (subscribe) 1 else 2).put("wish_list_all_del", 0).put("shark_param", source)
+        json(credentials, "/reading/bookapi/search/uncover_subscribe/v", body = body.toString().toByteArray(), gzip = true)
+    }
+
+    fun cancelReservation(credentials: AccountCredentials, reservation: CloudReservation,
+                          origin: ReservationOrigin = ReservationOrigin.DEFAULT) {
         require(reservation.itemId.isNotBlank()) { "预约记录缺少可取消的编号" }
+        if (origin == ReservationOrigin.DRAMA_CALENDAR && !reservation.online &&
+            (reservation.itemType == null || reservation.itemType == SHORT_PLAY) && dramaCalendarId(reservation.itemId) != null) {
+            return updateDramaCard(credentials, reservation.itemId, subscribe = false)
+        }
         val body = JSONObject().put("item_id", JSONArray().put(reservation.itemId))
             .put("all_select", false).put("not_del_item_id", JSONArray())
             .put("is_online", reservation.online).put("tab_type", 13)
@@ -464,6 +482,7 @@ class CloudAccountClient internal constructor(
         json(credentials,"/reading/bookapi/read_progress/upload/v1/",body=body)
     }
     companion object {
+        private const val SHORT_PLAY = 1
         private const val RESERVATION_DELETE_PATH = "/reading/user/subscribe/delete/v0/"
         private const val FAVORITE_DETAIL_LIMIT = 200
         private const val DETAIL_BATCH_SIZE = 20
@@ -551,11 +570,14 @@ class CloudAccountClient internal constructor(
             val rows=reservationItems(data)
             val result=rows.objects().mapNotNull { row ->
                 val video=row.optJSONObject("subscribe_data") ?: row.optJSONObject("video_data") ?: row
-                val itemId = when (val item = row.opt("item_id")) {
-                    is String -> item
-                    is Number -> item.toString()
-                    else -> ""
+                val itemId = (row.opt("item_id_str") as? String)?.trim()?.takeIf(::validIdentifier) ?: run {
+                    when (val item = row.opt("item_id")) {
+                        is String -> item
+                        is Number -> item.toString()
+                        else -> ""
+                    }
                 }
+                val itemType = if (row.isNull("item_type")) null else row.str("item_type").toIntOrNull() ?: -1
                 val seriesId=video.str("series_id").ifBlank { row.str("series_id") }.ifBlank { row.str("book_id") }
                 // Unpublished entries use a flat reservation item, without a playable series ID.
                 // Namespace that key so it can never be mistaken for a playback ID.
@@ -580,7 +602,7 @@ class CloudAccountClient internal constructor(
                     row.str("online_time_text"), video.str("online_time_text"),
                 ).firstOrNull { it.isNotBlank() }.orEmpty()
                 val series=Series(id,title,cleanUrl(cover),video.str("video_desc").ifBlank { row.str("abstract") }.ifBlank { row.str("item_desc") },if(online) episodeBadge(video).ifBlank { episodeBadge(row) }.ifBlank { "已上线" } else "待上线",video.str("category"))
-                CloudReservation(series,online,stamp,publishText,itemId)
+                CloudReservation(series, online, stamp, publishText, itemId, itemType)
             }
             if(rows.length()>0 && result.isEmpty()) throw IOException("预约条目格式已变化，请稍后重试")
             return result

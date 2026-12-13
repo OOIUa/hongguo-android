@@ -19,6 +19,7 @@ import com.hongguo.account.protocol.GuessImpression
 import com.hongguo.account.protocol.AppPhoneLogin
 import com.hongguo.account.protocol.PhoneLogin
 import com.hongguo.account.protocol.RelatedWork
+import com.hongguo.account.protocol.ReservationOrigin
 import com.hongguo.account.protocol.Series
 import com.hongguo.account.protocol.WebLogin
 import com.hongguo.account.protocol.WebsiteProfile
@@ -68,7 +69,7 @@ internal interface AccountGateway {
     fun stats(credentials: AccountCredentials): CloudStats
     fun setFavorite(credentials: AccountCredentials, id: String, add: Boolean)
     fun reserve(credentials: AccountCredentials, work: RelatedWork)
-    fun cancelReservation(credentials: AccountCredentials, reservation: CloudReservation)
+    fun cancelReservation(credentials: AccountCredentials, reservation: CloudReservation, origin: ReservationOrigin)
     fun upload(credentials: AccountCredentials, progress: CloudProgress, episodeCount: Int)
     /** 猜你喜欢；credentials 为 null 时请求匿名推荐流。 */
     fun recommendations(credentials: AccountCredentials?, cursor: GuessCursor): GuessBatch
@@ -104,8 +105,8 @@ private class LiveAccountGateway(http: OkHttpClient) : AccountGateway {
     override fun stats(credentials: AccountCredentials) = client.stats(credentials)
     override fun setFavorite(credentials: AccountCredentials, id: String, add: Boolean) = client.setFavorite(credentials, id, add)
     override fun reserve(credentials: AccountCredentials, work: RelatedWork) = client.reserve(credentials, work)
-    override fun cancelReservation(credentials: AccountCredentials, reservation: CloudReservation) =
-        client.cancelReservation(credentials, reservation)
+    override fun cancelReservation(credentials: AccountCredentials, reservation: CloudReservation, origin: ReservationOrigin) =
+        client.cancelReservation(credentials, reservation, origin)
     override fun upload(credentials: AccountCredentials, progress: CloudProgress, episodeCount: Int) = client.upload(credentials, progress, episodeCount)
     private val guess = GuessFeedClient(http)
     override fun recommendations(credentials: AccountCredentials?, cursor: GuessCursor) = guess.page(credentials, cursor)
@@ -718,11 +719,12 @@ class AccountRepository internal constructor(
         changeReservation(work.series.id, work.series.title, expectedOwner, work)
     }
 
-    fun cancelReservation(card: DramaCard, expectedOwner: String? = ownerKey) {
-        changeReservation(card.id, card.title, expectedOwner, workToReserve = null)
+    fun cancelReservation(card: DramaCard, expectedOwner: String? = ownerKey, origin: ReservationOrigin = ReservationOrigin.DEFAULT) {
+        changeReservation(card.id, card.title, expectedOwner, workToReserve = null, cancelOrigin = origin)
     }
 
-    private fun changeReservation(displayId: String, title: String, expectedOwner: String?, workToReserve: RelatedWork?) {
+    private fun changeReservation(displayId: String, title: String, expectedOwner: String?, workToReserve: RelatedWork?,
+                                  cancelOrigin: ReservationOrigin = ReservationOrigin.DEFAULT) {
         val id = displayId.removePrefix("reservation:")
         val action = if (workToReserve == null) "取消预约" else "预约"
         val key = "reserve:$id"
@@ -740,7 +742,7 @@ class AccountRepository internal constructor(
             scope.launch(io, start = CoroutineStart.LAZY) {
                 try {
                     reservationWrites.withLock {
-                        if (current(g)) updateReservation(g, credentials, displayId, title, itemIdHint, workToReserve)
+                        if (current(g)) updateReservation(g, credentials, displayId, title, itemIdHint, workToReserve, cancelOrigin)
                     }
                 } finally {
                     synchronized(lock) {
@@ -763,6 +765,7 @@ class AccountRepository internal constructor(
         title: String,
         itemIdHint: String?,
         workToReserve: RelatedWork?,
+        cancelOrigin: ReservationOrigin,
     ) {
         val id = displayId.removePrefix("reservation:")
         val cancelling = workToReserve == null
@@ -784,6 +787,10 @@ class AccountRepository internal constructor(
                     reservationResult(g, id, title, "红果返回多项匹配的预约，请刷新后重试")
                     return
                 }
+                if (cancelOrigin == ReservationOrigin.DRAMA_CALENDAR && existing?.itemId != (itemIdHint ?: id)) {
+                    reservationResult(g, id, title, "这项预约的编号已变化，请刷新后重新确认")
+                    return
+                }
                 if (existing?.itemId.isNullOrBlank()) {
                     reservationResult(g, id, title, "红果未返回这项预约的编号，请刷新后重试")
                     return
@@ -793,7 +800,7 @@ class AccountRepository internal constructor(
             submitted = true
             runInterruptible(io) {
                 if (workToReserve != null) gateway.reserve(credentials, workToReserve)
-                else gateway.cancelReservation(credentials, checkNotNull(existing))
+                else gateway.cancelReservation(credentials, checkNotNull(existing), cancelOrigin)
             }
             acknowledged = true
             if (!current(g)) return

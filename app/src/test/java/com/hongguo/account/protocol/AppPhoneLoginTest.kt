@@ -165,8 +165,10 @@ class AppPhoneLoginTest {
         server.enqueue(MockResponse().setBody("""{"code":0,"data":{"video_shelf_info":[]}}"""))
         server.enqueue(MockResponse().setBody("""{"code":0,"data":{"video_shelf_info":[]}}"""))
         cloud.setFavorite(credentials, series, true)
+        assertEquals(3, server.requestCount)
         assertEquals(series, cloud.favoriteShelf(credentials).single().series.id)
         cloud.setFavorite(credentials, series, false)
+        assertEquals(5, server.requestCount)
         assertTrue(cloud.favoriteShelf(credentials).isEmpty())
         val add = server.takeRequest()
         val readAdded = server.takeRequest()
@@ -179,12 +181,27 @@ class AppPhoneLoginTest {
             assertEquals(device.device.getValue("cdid"), request.requestUrl!!.queryParameter("cdid"))
             assertEquals("sessionid=verified; ttreq=registration-fixture; install_id=${device.installId}", request.getHeader("Cookie"))
         }
-        assertEquals("/reading/bookapi/bookshelf/video/update/v1/", add.requestUrl!!.encodedPath)
-        assertEquals("/reading/bookapi/bookshelf/video/update/v1/", remove.requestUrl!!.encodedPath)
         for ((request, expected) in listOf(add to 0, remove to 1)) {
-            val entry = parseObject(request.body.readUtf8()).getJSONArray("update_bookshelf_video_list").getJSONObject(0)
-            assertEquals(series, entry.getString("book_id"))
-            assertEquals(expected, entry.getInt("video_shelf_operate_type"))
+            val body = request.readGzipWrite("/reading/bookapi/bookshelf/video/update/v")
+            assertEquals(false, body.get("is_cancelled"))
+            val entries = body.getJSONArray("update_bookshelf_video_list")
+            assertEquals(1, entries.length())
+            val entry = entries.getJSONObject(0)
+            assertEquals(series, entry.get("book_id"))
+            assertEquals(2, entry.get("book_type"))
+            assertTrue(entry.get("modify_time") is Number)
+            assertEquals(13, entry.get("modify_time").toString().length)
+            assertEquals(expected, entry.get("video_shelf_operate_type"))
+            if (expected == 0) {
+                assertFalse(entry.has("group_name"))
+                val source = body.getJSONObject("shark_extra")
+                for (key in listOf("enter_from", "previous_page", "page_list", "is_active_behavior", "inactive_type")) {
+                    assertTrue(key, source.get(key) is String)
+                }
+            } else {
+                assertFalse(body.has("shark_extra"))
+                assertEquals("", entry.get("group_name"))
+            }
         }
         assertEquals(7, server.requestCount)
     }
