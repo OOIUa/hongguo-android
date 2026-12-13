@@ -125,6 +125,8 @@ internal fun NewDramaCalendarScreen(
     val gridState = key(tab, genre) { rememberLazyGridState() }
     val todayStamp = remember { currentCalendarStamp() }
     val tabIndicator = rememberTabIndicator()
+    val palette = LocalHongguoPalette.current
+    val ink = palette.heroInk
 
     fun loadFeed(resumeOffset: Int? = null) {
         if (tab == CalendarTab.UPCOMING) return
@@ -167,7 +169,6 @@ internal fun NewDramaCalendarScreen(
     }
 
     Column(Modifier.fillMaxSize().background(Canvas).testTag("new_drama_calendar_screen")) {
-        // Unified Scheme-A warm cinema gradient hero header with tear-off date badge and 3-way pill tabs
         EditorialHeroHeader(
             onBack = model::closeNewDramaCalendar,
             backTag = "calendar_back",
@@ -177,30 +178,33 @@ internal fun NewDramaCalendarScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     // Tear-off calendar badge
+                    val stampShape = RoundedCornerShape(10.dp)
+                    val stampBorder = palette.heroSelectionBorder ?: Color.White.copy(alpha = 0.28f)
                     Column(
                         modifier = Modifier
                             .size(36.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .border(1.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(10.dp))
-                            .background(Color.White.copy(alpha = 0.14f)),
+                            .clip(stampShape)
+                            .border(1.dp, stampBorder, stampShape)
+                            .background(if (palette.isDark) palette.card else Color.White.copy(alpha = 0.14f)),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(Color.White.copy(alpha = 0.24f))
+                                .background(if (palette.isDark) palette.accentText.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.24f))
                                 .padding(vertical = 1.dp),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Text(todayStamp.monthLabel, color = Color.White, fontSize = 8.sp, fontWeight = FontWeight.Bold, lineHeight = 10.sp)
+                            Text(todayStamp.monthLabel, color = if (palette.isDark) palette.accentText else Color.White,
+                                fontSize = 8.sp, fontWeight = FontWeight.Bold, lineHeight = 10.sp)
                         }
                         Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                            Text(todayStamp.dayLabel, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Black, lineHeight = 14.sp)
+                            Text(todayStamp.dayLabel, color = ink, fontSize = 13.sp, fontWeight = FontWeight.Black, lineHeight = 14.sp)
                         }
                     }
                     Column {
-                        Text("新剧上新日历", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Black)
-                        Text("${todayStamp.weekdayLabel}上新 · 热剧排期抢先看", color = Color.White.copy(alpha = 0.78f), fontSize = 11.sp)
+                        Text("新剧上新日历", color = ink, fontSize = 17.sp, fontWeight = FontWeight.Black)
+                        Text("${todayStamp.weekdayLabel}上新 · 热剧排期抢先看", color = ink.copy(alpha = 0.78f), fontSize = 11.sp)
                     }
                 }
             },
@@ -210,30 +214,32 @@ internal fun NewDramaCalendarScreen(
                         modifier = Modifier
                             .size(36.dp)
                             .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.16f))
+                            .background(palette.heroControl)
                             .clickable(enabled = !feed.loading, role = Role.Button) { loadFeed() },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(AppIcons.Refresh, contentDescription = "刷新新剧", tint = Color.White, modifier = Modifier.size(18.dp))
+                        Icon(AppIcons.Refresh, contentDescription = "刷新新剧", tint = ink, modifier = Modifier.size(18.dp))
                     }
                 }
             } else {
                 null
             },
             bottomContent = {
+                val trackBorder = if (palette.isDark) Modifier.border(0.8.dp, Color.White.copy(alpha = 0.14f), CircleShape) else Modifier
+                val inactiveInk = ink.copy(alpha = if (palette.isDark) 0.80f else 0.90f)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp)
                         .clip(CircleShape)
                         .background(Color.Black.copy(alpha = 0.22f))
+                        .then(trackBorder)
                         .padding(3.dp)
-                        .slidingPill(tabIndicator, tab, Color.White, corner = 18.dp),
+                        .slidingPill(tabIndicator, tab, palette.heroSelection, corner = 18.dp, border = palette.heroSelectionBorder),
                 ) {
                     CalendarTab.entries.forEach { item ->
                         val selected = tab == item
-                        val activeInk = Color(0xFFA8321B)
-                        val textColor by animatedTabColor(selected, activeInk, Color.White.copy(alpha = 0.9f))
+                        val textColor by animatedTabColor(selected, palette.heroSelectionInk, inactiveInk)
                         Box(
                             modifier = Modifier
                                 .weight(1f)

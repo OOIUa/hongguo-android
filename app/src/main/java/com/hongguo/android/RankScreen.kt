@@ -89,13 +89,14 @@ internal fun RankScreen(state: HongguoUiState, model: HongguoViewModel) {
 @Composable
 private fun RankHeroHeader(state: HongguoUiState, model: HongguoViewModel) {
     val boards = RankBoard.entries
+    val ink = LocalHongguoPalette.current.heroInk
     EditorialHeroHeader(
         onBack = model::closeRank,
         backTag = "rank_back",
         centerContent = {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("红果热播榜单", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Black)
-                Text("每日实时更新 · 发现当下最火", color = Color.White.copy(alpha = 0.78f), fontSize = 11.sp)
+                Text("红果热播榜单", color = ink, fontSize = 17.sp, fontWeight = FontWeight.Black)
+                Text("每日实时更新 · 发现当下最火", color = ink.copy(alpha = 0.78f), fontSize = 11.sp)
             }
         },
         bottomContent = {
@@ -127,11 +128,14 @@ private fun RankHeroHeader(state: HongguoUiState, model: HongguoViewModel) {
 
 @Composable
 private fun RankBoardPill(label: String, selected: Boolean, tag: String, onClick: () -> Unit) {
-    val selectedText = Color(0xFFA8321B)
+    val palette = LocalHongguoPalette.current
+    val border = if (selected) palette.heroSelectionBorder else null
+    val inactiveInk = palette.heroInk.copy(alpha = if (palette.isDark) 0.80f else 0.92f)
     Box(
         modifier = Modifier
             .clip(CircleShape)
-            .background(if (selected) Color.White else Color.White.copy(alpha = 0.16f))
+            .background(if (selected) palette.heroSelection else palette.heroControl)
+            .then(if (border != null) Modifier.border(1.dp, border, CircleShape) else Modifier)
             .clickable(role = Role.Tab, onClick = onClick)
             .semantics { this.selected = selected }
             .heightIn(min = 34.dp)
@@ -141,7 +145,7 @@ private fun RankBoardPill(label: String, selected: Boolean, tag: String, onClick
     ) {
         Text(
             text = label,
-            color = if (selected) selectedText else Color.White.copy(alpha = 0.92f),
+            color = if (selected) palette.heroSelectionInk else inactiveInk,
             fontSize = 13.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
             maxLines = 1,

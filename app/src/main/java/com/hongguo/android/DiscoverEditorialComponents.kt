@@ -35,7 +35,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -434,10 +434,52 @@ internal fun EditorialPosterTile(
     }
 }
 
-/**
- * Shared warm-red cinema gradient header for RankScreen and NewDramaCalendarScreen.
- * Extends cleanly under the transparent status bar with matching light status icons.
- */
+// These three headers share a softer dark treatment without changing the account page.
+internal val HongguoPalette.heroInk get() = if (isDark) ink else Color.White
+internal val HongguoPalette.heroControl get() = Color.White.copy(alpha = if (isDark) 0.08f else 0.16f)
+internal val HongguoPalette.heroSelection get() = if (isDark) accentText.copy(alpha = 0.16f) else Color.White
+internal val HongguoPalette.heroSelectionInk get() = if (isDark) accentText else Color(0xFFA8321B)
+internal val HongguoPalette.heroSelectionBorder get() = if (isDark) accentText.copy(alpha = 0.42f) else null
+
+internal fun Modifier.editorialHeroBackground(palette: HongguoPalette, compact: Boolean = false) = drawWithCache {
+    val gradient = Brush.linearGradient(
+        if (palette.isDark) listOf(palette.softAccent, palette.canvas)
+        else listOf(palette.accountHeroStart, palette.accountHeroEnd),
+    )
+    val glow = if (palette.isDark) palette.accentText.copy(alpha = 0.10f) else palette.accountHeroGlow
+    val center = when {
+        palette.isDark -> Offset(size.width, 0f)
+        compact -> Offset(size.width * 0.86f, size.height * 0.14f)
+        else -> Offset(size.width * 0.85f, size.height * 0.12f)
+    }
+    val radius = when {
+        palette.isDark -> if (compact) 200.dp.toPx() else 220.dp.toPx()
+        compact -> size.width * 0.60f
+        else -> size.width * 0.65f
+    }
+    val highlight = Brush.radialGradient(listOf(glow, Color.Transparent), center, radius)
+    onDrawBehind {
+        drawRect(gradient)
+        drawRect(highlight)
+    }
+}
+
+@Composable
+internal fun EditorialBackButton(tag: String, onBack: () -> Unit, size: Dp = 36.dp) {
+    val palette = LocalHongguoPalette.current
+    Box(
+        modifier = Modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(palette.heroControl)
+            .clickable(role = Role.Button, onClick = onBack)
+            .testTag(tag),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(AppIcons.ArrowBack, contentDescription = "返回", tint = palette.heroInk, modifier = Modifier.size(20.dp))
+    }
+}
+
 @Composable
 internal fun EditorialHeroHeader(
     onBack: () -> Unit,
@@ -446,24 +488,10 @@ internal fun EditorialHeroHeader(
     trailingAction: (@Composable () -> Unit)? = null,
     bottomContent: @Composable ColumnScope.() -> Unit,
 ) {
-    val start = AccountHeroStart
-    val end = AccountHeroEnd
-    val glow = AccountHeroGlow
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(Brush.linearGradient(listOf(start, end)))
-            .drawBehind {
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(glow, Color.Transparent),
-                        center = Offset(size.width * 0.85f, size.height * 0.12f),
-                        radius = size.width * 0.65f,
-                    ),
-                    radius = size.width * 0.65f,
-                    center = Offset(size.width * 0.85f, size.height * 0.12f),
-                )
-            }
+            .editorialHeroBackground(LocalHongguoPalette.current)
             .statusBarsPadding()
             .padding(top = 8.dp, bottom = 14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -473,17 +501,7 @@ internal fun EditorialHeroHeader(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.16f))
-                    .clickable(role = Role.Button, onClick = onBack)
-                    .testTag(backTag),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(AppIcons.ArrowBack, contentDescription = "返回", tint = Color.White, modifier = Modifier.size(20.dp))
-            }
+            EditorialBackButton(backTag, onBack)
             Row(
                 modifier = Modifier.weight(1f),
                 verticalAlignment = Alignment.CenterVertically,

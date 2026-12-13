@@ -3,6 +3,7 @@ package com.hongguo.android
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -42,12 +43,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -170,10 +172,6 @@ internal fun SearchScreen(state: HongguoUiState, model: HongguoViewModel, trendi
     }
 }
 
-/**
- * Scheme-2 warm cinema gradient header matching RankScreen and NewDramaCalendarScreen,
- * housing a high-contrast pure white pill search bar with embedded clear and submit pill buttons.
- */
 @Composable
 private fun SearchHeroHeader(
     state: HongguoUiState,
@@ -181,28 +179,31 @@ private fun SearchHeroHeader(
     onBack: () -> Unit,
     onSubmit: () -> Unit,
 ) {
-    val start = AccountHeroStart
-    val end = AccountHeroEnd
-    val glow = AccountHeroGlow
-    val fieldInk = Color(0xFF292421)
-    val fieldMuted = Color(0xFF6B625C)
+    val palette = LocalHongguoPalette.current
+    val dark = palette.isDark
+    var focused by remember { mutableStateOf(false) }
+    val fieldInk = if (dark) palette.ink else Color(0xFF292421)
+    val fieldMuted = if (dark) palette.muted else Color(0xFF6B625C)
+    val fieldBorder = if (dark) {
+        val color = if (focused) palette.accentText.copy(alpha = 0.70f) else palette.ink.copy(alpha = 0.18f)
+        Modifier.border(1.dp, color, CircleShape)
+    } else Modifier
     val canSubmit = state.query.isNotBlank()
+    val submitFill = when {
+        !dark -> if (canSubmit) Orange else Orange.copy(alpha = 0.45f)
+        canSubmit -> palette.accentText
+        else -> palette.ink.copy(alpha = 0.08f)
+    }
+    val submitInk = when {
+        !dark -> Color.White
+        canSubmit -> palette.canvas
+        else -> fieldMuted
+    }
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .background(Brush.linearGradient(listOf(start, end)))
-            .drawBehind {
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(glow, Color.Transparent),
-                        center = Offset(size.width * 0.86f, size.height * 0.14f),
-                        radius = size.width * 0.6f,
-                    ),
-                    radius = size.width * 0.6f,
-                    center = Offset(size.width * 0.86f, size.height * 0.14f),
-                )
-            }
+            .editorialHeroBackground(palette, compact = true)
             .statusBarsPadding()
             .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 14.dp),
     ) {
@@ -211,25 +212,15 @@ private fun SearchHeroHeader(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.16f))
-                    .clickable(role = Role.Button, onClick = onBack)
-                    .testTag("search_back"),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(AppIcons.ArrowBack, contentDescription = "返回", tint = Color.White, modifier = Modifier.size(20.dp))
-            }
-
-            // Pure white high-contrast search capsule
+            EditorialBackButton("search_back", onBack, size = 38.dp)
             Row(
                 modifier = Modifier
                     .weight(1f)
                     .heightIn(min = 42.dp)
+                    .testTag("search_field")
                     .clip(CircleShape)
-                    .background(Color.White)
+                    .background(palette.card)
+                    .then(fieldBorder)
                     .padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -242,7 +233,7 @@ private fun SearchHeroHeader(
                     if (state.query.isEmpty()) {
                         Text(
                             text = "搜索剧名、演员或关键词",
-                            color = fieldMuted.copy(alpha = 0.8f),
+                            color = if (dark) fieldMuted else fieldMuted.copy(alpha = 0.8f),
                             fontSize = 14.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -253,10 +244,10 @@ private fun SearchHeroHeader(
                         onValueChange = model::updateQuery,
                         singleLine = true,
                         textStyle = TextStyle(color = fieldInk, fontSize = 14.sp, lineHeight = 20.sp),
-                        cursorBrush = SolidColor(Orange),
+                        cursorBrush = SolidColor(AccentInk),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                         keyboardActions = KeyboardActions(onSearch = { if (canSubmit) onSubmit() }),
-                        modifier = Modifier.fillMaxWidth().testTag("search_input"),
+                        modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }.testTag("search_input"),
                     )
                 }
                 if (state.query.isNotEmpty()) {
@@ -264,7 +255,7 @@ private fun SearchHeroHeader(
                         modifier = Modifier
                             .size(24.dp)
                             .clip(CircleShape)
-                            .background(Color(0xFFF0EAE4))
+                            .background(if (dark) palette.cream else Color(0xFFF0EAE4))
                             .clickable(role = Role.Button, onClickLabel = "清空搜索词") { model.updateQuery("") }
                             .testTag("search_clear"),
                         contentAlignment = Alignment.Center,
@@ -275,7 +266,7 @@ private fun SearchHeroHeader(
                 Box(
                     modifier = Modifier
                         .clip(CircleShape)
-                        .background(if (canSubmit) Orange else Orange.copy(alpha = 0.45f))
+                        .background(submitFill)
                         .clickable(enabled = canSubmit, role = Role.Button, onClick = onSubmit)
                         .padding(horizontal = 14.dp, vertical = 7.dp)
                         .testTag("search_button"),
@@ -283,7 +274,7 @@ private fun SearchHeroHeader(
                 ) {
                     Text(
                         text = "搜索",
-                        color = Color.White,
+                        color = submitInk,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,

@@ -24,6 +24,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -149,13 +150,21 @@ internal fun Modifier.pagerSlidingIndicator(
 /** Filled capsule behind the selected segment of a segmented control, sliding between segments. */
 @Composable
 internal fun Modifier.slidingPill(state: TabIndicatorState, selected: Any, color: Color, corner: Dp,
-                                  vertical: Dp = 0.dp): Modifier {
+                                  vertical: Dp = 0.dp, border: Color? = null): Modifier {
     val track = rememberIndicatorTrack(state, selected)
     return drawBehind {
         val (left, w) = track.current() ?: return@drawBehind
         val inset = vertical.toPx()
-        drawRoundRect(color, topLeft = Offset(left, inset), size = Size(w, size.height - inset * 2),
+        val h = size.height - inset * 2
+        drawRoundRect(color, topLeft = Offset(left, inset), size = Size(w, h),
             cornerRadius = CornerRadius(corner.toPx()))
+        if (border != null) {
+            val stroke = 1.dp.toPx()
+            val half = stroke / 2
+            drawRoundRect(border, topLeft = Offset(left + half, inset + half),
+                size = Size(w - stroke, h - stroke), cornerRadius = CornerRadius((corner.toPx() - half).coerceAtLeast(0f)),
+                style = Stroke(stroke))
+        }
     }
 }
 
