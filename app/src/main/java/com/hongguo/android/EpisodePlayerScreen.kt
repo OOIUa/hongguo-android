@@ -144,6 +144,7 @@ import com.hongguo.android.danmaku.DanmakuOverlay
 import com.hongguo.android.danmaku.DanmakuPrefs
 import androidx.media3.common.Player
 import android.widget.Toast
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
@@ -154,6 +155,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 @Composable
@@ -1569,8 +1571,7 @@ private fun SyncEpisodeBackgroundPlayback(
         var notifiedSeriesId: String? = null
         var sleepTimerPauseToken = model.state.value.sleepTimerPauseToken
         var stoppingForTimer = false
-        // The player and ViewModel keep updating after ON_STOP, when the screen's state collection is suspended.
-        combine(model.state, playbackEvents, lifecycle.currentStateFlow) { _, _, _ -> Unit }.collect {
+        fun syncPlayback() {
             val current = model.state.value
             val detail = current.detail
             val episode = detail?.episodes?.getOrNull(current.episodePosition)
@@ -1584,7 +1585,7 @@ private fun SyncEpisodeBackgroundPlayback(
                 notifiedSeriesId = null
                 BackgroundPlaybackService.stop()
                 if (player?.playWhenReady != true) stoppingForTimer = false
-                return@collect
+                return
             }
 
             val foreground = lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
@@ -1616,6 +1617,12 @@ private fun SyncEpisodeBackgroundPlayback(
                     BackgroundPlaybackService.stop()
                 }
             }
+        }
+
+        // Media progress can arrive from IO even after ON_STOP. Always read ExoPlayer on its main looper.
+        withContext(Dispatchers.Main.immediate) {
+            combine(model.state, playbackEvents, lifecycle.currentStateFlow) { _, _, _ -> Unit }
+                .collect { syncPlayback() }
         }
     }
 }
