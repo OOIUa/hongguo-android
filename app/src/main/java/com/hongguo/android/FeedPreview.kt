@@ -307,11 +307,12 @@ internal fun rememberFeedPreview(
             scope.cancel()
             owner.detach()?.let { media ->
                 try {
-                    if (card != null && key != null && visibleKey != null && visibleKey != key && visibleFeed == feedKey &&
+                    if (card != null && key != null && visibleFeed == feedKey &&
                         ownerId == visibleOwner && quality == visibleQuality && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) &&
                         rendered && media.player.playerError == null && !media.slot.handle.failed) {
                         val positionMs = media.player.currentPosition.coerceAtLeast(0L)
-                        model.rememberRecentFeedPreview(card, ownerId, quality, detail, media.slot.video, positionMs, historyAtStart)
+                        model.rememberRecentFeedPreview(card, ownerId, quality, detail, media.slot.video, positionMs,
+                            historyAtStart, feedKey, switchedCard = visibleKey != null && visibleKey != key)
                     }
                 } finally {
                     model.immersivePlayback.releaseMedia(media)

@@ -65,13 +65,13 @@ internal class RecentFeedPreviews(
 
     fun remember(
         card: DramaCard, ownerId: String?, quality: String, detail: DramaDetail?, video: PreparedVideo,
-        positionMs: Long, resumeAtStart: LibraryEntry?,
+        positionMs: Long, resumeAtStart: LibraryEntry?, keepMedia: Boolean = true,
     ) {
         if (detail != null && detail.id != card.id) return
         val point = Checkpoint(ownerId, video.episodeId, positionMs.coerceAtLeast(0L), resumeAtStart?.watchPoint())
         checkpoints[card.id] = point
         val previous = sources.remove(card.id)
-        val retained = retain(video)
+        val retained = keepMedia && retain(video)
         previous?.let { release(it.video) }
         if (retained) {
             // Completed files already have an independent disk quota. Keep only their locator while idle.
@@ -131,6 +131,11 @@ internal class RecentFeedPreviews(
         }
         if (BuildConfig.DEBUG) Log.d("FeedPreload", "take-recent card=${card.id} episode=${video.episodeId} positionMs=${entry.positionMs}")
         return entry
+    }
+
+    fun forget(cardId: String) {
+        checkpoints.remove(cardId)
+        sources.remove(cardId)?.let { release(it.video) }
     }
 
     fun clearMedia() {

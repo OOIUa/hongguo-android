@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package com.hongguo.android
 
+import android.app.Instrumentation
+import android.content.Context
+import android.content.ContextWrapper
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.getValue
@@ -18,13 +22,17 @@ import androidx.compose.ui.test.performClick
 import androidx.core.view.allViews
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
 import androidx.media3.common.Player
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.hongguo.account.AccountViewModel
 import com.hongguo.api.core.Safeguards
 import com.hongguo.api.util.Config
 import java.io.File
+import java.nio.file.Files
+import kotlinx.coroutines.cancel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -38,6 +46,79 @@ import org.junit.runner.RunWith
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class ImmersivePlaybackResumeTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test fun leavingHomeAcrossTabsRestoresThePreviewWithoutWritingHistory() {
+        val id = System.nanoTime().toULong().toString()
+        val card = DramaCard(id, "切页续播", "", 1, "", firstEpisodeVid = "${id}1")
+        val target = compose.activity.applicationContext
+        val files = Files.createTempDirectory(target.cacheDir.toPath(), "tab-resume").toFile()
+        val prefs = "tab-resume-$id"
+        val context = object : ContextWrapper(target) {
+            override fun getApplicationContext(): Context = this
+            override fun getFilesDir(): File = files
+            override fun getNoBackupFilesDir(): File = files
+            override fun getSharedPreferences(name: String, mode: Int) = target.getSharedPreferences(prefs, mode)
+        }
+        val app = Instrumentation.newApplication(HongguoApplication::class.java, context) as HongguoApplication
+        // Seed the real feed so the ViewModel can check its owner and list before disposing the preview.
+        RecommendationHistory(files.resolve("recommendations")).rememberHomeCards("anonymous", listOf(card))
+        Safeguards.cacheSet(Safeguards.cacheKey("episodes", id), mapOf(
+            "meta" to mapOf("title" to card.title),
+            "episodes" to listOf(mapOf("vid" to card.firstEpisodeVid, "index" to 1, "title" to "第 1 集")),
+        ), 120)
+        val cache = File(requireNotNull(Config.str("runtime.data_dir", null)), "stream-cache").apply { mkdirs() }
+        val video = cache.resolve("${card.firstEpisodeVid}_best.resolution.play.mp4")
+        // Keep the process-wide download manager on the normal application directory.
+        OfflineDownloadManager.get(target)
+        val model = compose.runOnIdle { HongguoViewModel(app) }
+        val account = AccountViewModel(app)
+        try {
+            writeDownloadFixtureMp4(video, videoFrames = 180)
+            compose.waitUntil(10_000) { model.state.value.home.items.firstOrNull()?.id == id }
+            compose.setContent {
+                val state by model.state.collectAsStateWithLifecycle()
+                HongguoTheme(style = AppThemeStyle.IMMERSIVE, applyToWindow = false) {
+                    ImmersiveVideoHost(model.immersivePlayback) {
+                        AnimatedContent(state.tab, label = "test_tab") { tab ->
+                            if (tab == AppTab.HOME) {
+                                val home = FeedState(items = state.home.items.take(1), loaded = true, hasMore = false)
+                                ImmersiveHome(state.copy(home = home), model, account)
+                            }
+                        }
+                    }
+                }
+            }
+            val preview = awaitPlayingSurface { model.immersivePlayback.hasSurfaceFor(id) }.player
+            val before = seek(preview, 10_000L)
+            compose.runOnIdle { model.selectTab(AppTab.MINE) }
+            compose.onNodeWithTag("immersive_home").assertDoesNotExist()
+            compose.runOnIdle {
+                assertNull(model.immersivePlayback.surfacePlayer)
+                assertFalse(model.recentFeedPreviews.contains(card, null, "", null))
+                model.selectTab(AppTab.SETTINGS)
+            }
+            compose.runOnIdle { model.selectTab(AppTab.HOME) }
+            val resumed = awaitPlayingSurface { model.immersivePlayback.hasSurfaceFor(id) }.player
+            compose.runOnIdle {
+                assertTrue("Preview restarted after switching tabs", resumed.currentPosition >= before - 400L)
+                assertNull(model.immersiveHistoryFor(id))
+                assertTrue(model.state.value.history.isEmpty())
+                model.selectTab(AppTab.MINE)
+            }
+            compose.onNodeWithTag("immersive_home").assertDoesNotExist()
+            compose.runOnIdle {
+                model.clearHistory()
+                assertNull(model.recentFeedPreviews.checkpointPosition(id, null, card.firstEpisodeVid, null))
+            }
+        } finally {
+            compose.runOnIdle { model.selectTab(AppTab.MINE) }
+            compose.waitForIdle()
+            model.viewModelScope.cancel()
+            video.delete()
+            target.deleteSharedPreferences(prefs)
+            files.deleteRecursively()
+        }
+    }
 
     @Test fun samePlayerReturnsToFeedAndReopensOnTheLastWatchedEpisode() {
         val id = System.nanoTime().toULong().toString()

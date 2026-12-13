@@ -16,6 +16,33 @@ class RecentFeedPreviewsTest {
     private val detail = DramaDetail("A", "A", "", "", (1..3).map { Episode("A$it", it, "") })
     private val watched = LibraryEntry(card, "A2", 2, 12_300L, updatedAt = 5L)
 
+    @Test fun leavingHomeKeepsOnlyTheMatchingPositionUntilHistoryOrTheFeedChanges() {
+        val positions = RecentFeedPreviews(retain = { error("Navigation must not retain a source") })
+        val video = PreparedVideo("A2", "")
+        positions.remember(card, "user", "720p", detail, video, 18_500L, watched, keepMedia = false)
+        positions.clearMedia()
+        assertNull(positions.take(card, "user", "720p", watched))
+        assertEquals(18_500L, positions.checkpointPosition(card.id, "user", "A2", watched))
+        assertNull(positions.checkpointPosition(card.id, null, "A2", watched))
+        assertNull(positions.checkpointPosition(card.id, "user", "A3", watched))
+        assertNull(positions.checkpointPosition(card.id, "user", "A2", watched.copy(positionMs = 22_000L)))
+        assertNull(positions.checkpointPosition(card.id, "user", "A2", watched.copy(completed = true)))
+        assertNull(positions.checkpointPosition(card.id, "user", "A2", null))
+        positions.clear()
+        assertNull(positions.checkpointPosition(card.id, "user", "A2", watched))
+    }
+
+    @Test fun forgettingOneCardDropsItsPositionAndMediaOnly() {
+        cache.remember(card, null, "", detail, PreparedVideo("A1", ""), 7_000L, null)
+        val other = card.copy(id = "B", firstEpisodeVid = "B1")
+        cache.remember(other, null, "", null, PreparedVideo("B1", ""), 8_000L, null, keepMedia = false)
+        cache.forget(card.id)
+        assertEquals(listOf("A1"), released)
+        assertNull(cache.take(card, null, "", null))
+        assertNull(cache.checkpointPosition(card.id, null, "A1", null))
+        assertEquals(8_000L, cache.checkpointPosition(other.id, null, "B1", null))
+    }
+
     @Test fun anyNumberOfResidentSourcesCanBeRevisitedWithoutPreparingAgain() {
         val cards = (1..80).map { card.copy(id = it.toString(), firstEpisodeVid = "ep$it") }
         val sources = cards.map { PreparedVideo(it.firstEpisodeVid, "") }

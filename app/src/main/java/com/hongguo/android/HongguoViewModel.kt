@@ -551,7 +551,9 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
 
     private fun navigate(tab: AppTab, rememberOrigin: Boolean) {
         if (tab != AppTab.HOME) {
-            clearRecommendationPreloads(includeSelected = true)
+            // The feed survives tab navigation. Keep its positions, but release media and pending loads.
+            recommendationPreloads.clear()
+            recentFeedPreviews.clearMedia()
             immersivePlayback.clear()
         }
         val enteringSearchFresh = rememberOrigin && tab == AppTab.SEARCH && state.value.tab != AppTab.SEARCH
@@ -855,6 +857,7 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
         val view = state.value
         if (view.historyOwnerId != accounts.state.value.profile?.id) return
         val entry = view.history.firstOrNull { it.card.id == id } ?: return
+        recentFeedPreviews.forget(id)
         mutableState.update { it.copy(immersiveResume = it.immersiveResume?.takeUnless { saved -> saved.card.id == id }) }
         library.forHistoryOwner(view.historyOwnerId).deleteHistory(entry)
     }
@@ -877,6 +880,7 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
     fun clearHistory() {
         val view = state.value
         if (view.historyOwnerId != accounts.state.value.profile?.id) return
+        recentFeedPreviews.clear()
         mutableState.update { it.copy(immersiveResume = null) }
         library.forHistoryOwner(view.historyOwnerId).clearHistory(view.history)
     }
@@ -954,14 +958,21 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
 
     internal fun rememberRecentFeedPreview(
         card: DramaCard, ownerId: String?, quality: String, detail: DramaDetail?, video: PreparedVideo,
-        positionMs: Long, resumeAtStart: LibraryEntry? = immersiveHistoryFor(card.id),
+        positionMs: Long, resumeAtStart: LibraryEntry?, feedKey: String, switchedCard: Boolean,
     ) {
         val current = state.value
-        if (current.themeStyle != AppThemeStyle.IMMERSIVE ||
-            current.tab != AppTab.HOME || current.homeFeed != HomeFeed.GUESS || current.selectedCard != null ||
+        if (current.themeStyle != AppThemeStyle.IMMERSIVE || current.playerOpen ||
             current.historyOwnerId != ownerId || accounts.state.value.profile?.id != ownerId ||
-            current.playbackQuality != quality || current.home.items.none { it.id == card.id }) return
-        recentFeedPreviews.remember(card, ownerId, quality, detail, video, positionMs, resumeAtStart)
+            current.playbackQuality != quality || current.home.items.firstOrNull()?.id != feedKey ||
+            current.home.items.none { it.id == card.id }) return
+        // The full player owns its own handoff. Only a swipe within recommendations keeps a media source.
+        val keepMedia = when {
+            current.tab != AppTab.HOME -> false
+            current.selectedCard != null && current.playerReturnsToDetail -> false
+            current.selectedCard == null && switchedCard && current.homeFeed == HomeFeed.GUESS -> true
+            else -> return
+        }
+        recentFeedPreviews.remember(card, ownerId, quality, detail, video, positionMs, resumeAtStart, keepMedia)
     }
 
     fun setPreloadNext(enabled: Boolean) {
