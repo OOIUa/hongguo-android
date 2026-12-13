@@ -11,9 +11,6 @@ import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -29,7 +26,6 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -146,24 +142,29 @@ private fun Ranking(state: HongguoUiState, model: HongguoViewModel, entry: Focus
 @Composable
 private fun Search(state: HongguoUiState, model: HongguoViewModel, entry: FocusRequester) {
     val keyboard = LocalSoftwareKeyboardController.current
-    val submit = { keyboard?.hide(); model.search() }
     val resultFocus = remember { FocusRequester() }
     var moveToResults by remember { mutableStateOf(false) }
+    fun pickSuggestion(value: String) {
+        keyboard?.hide()
+        moveToResults = true
+        model.pickSuggestion(value)
+    }
     Column(Modifier.fillMaxSize().testTag("tv_search"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Title("搜索")
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(value = state.query, onValueChange = model::updateQuery,
-                placeholder = { Text("输入剧名或关键词") }, singleLine = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { moveToResults = true; submit() }),
-                modifier = Modifier.weight(1f).focusRequester(entry).testTag("tv_search_query"))
-            TvButton("搜索", { moveToResults = true; submit() }, enabled = state.query.isNotBlank())
-            if (state.searching) TvButton("取消", model::cancelSearch)
-        }
+        TvSearchInput(
+            query = state.query,
+            onQueryChange = model::updateQuery,
+            onSubmit = { moveToResults = true; model.search() },
+            entry = entry,
+            searching = state.searching,
+            onCancel = model::cancelSearch,
+            suggestions = state.suggestions,
+            onSuggestion = ::pickSuggestion,
+        )
         if (state.suggestions.isNotEmpty() && !state.searching) {
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(3.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 state.suggestions.forEach { value ->
-                    TvButton(value, { keyboard?.hide(); moveToResults = true; model.pickSuggestion(value) })
+                    TvButton(value, { pickSuggestion(value) })
                 }
             }
         }
