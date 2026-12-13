@@ -463,6 +463,8 @@ public final class Client {
     }
 
     private static final String DETAIL_PATH = "/novel/player/multi_video_detail/v1";
+    public static final int EPISODE_BATCH_SIZE = 20;
+    private static final int EPISODE_TTL_SECONDS = 6 * 60 * 60;
 
     /** 剧集详情请求体（image_shrink 为抓包中的固定值）。 */
     private static final String IMAGE_SHRINK = "W3siaW1hZ2VfdHlwZSI6MywiaW1hZ2Vfd2lkdGgiOjkwMCwic2hyaW5rX3R5cGUiOjN9LHsiaW1hZ2VfdHlwZSI6NCwiaW1hZ2Vfd2lkdGgiOjU0LCJzaHJpbmtfdHlwZSI6NH1d";
@@ -553,7 +555,16 @@ public final class Client {
         meta.put("abstract", str(vd, "series_intro"));
         long epCnt = num(vd, "episode_cnt");
         meta.put("episode_cnt", epCnt != 0 ? epCnt : eps.size());
-        meta.put("status", Json.optLong(vd.get("series_status"), 0) == 1 ? "完结" : "连载中");
+        // Only series_status describes the series. "status" can be 1 on a running series, too.
+        String seriesStatus = str(vd, "series_status").trim();
+        if ("0".equals(seriesStatus)) {
+            meta.put("status", "连载中");
+            Map<String, Object> update = Json.optObj(vd.get("update_info"));
+            String frequency = strip(str(update, "show_update_frequency"), 64);
+            if (!frequency.isEmpty()) meta.put("update_frequency", frequency);
+        } else if ("1".equals(seriesStatus)) {
+            meta.put("status", "完结");
+        }
         meta.put("play_cnt", num(vd, "series_play_cnt"));
         meta.put("followed_cnt", num(vd, "followed_cnt"));
         meta.put("hot_score", num(vd, "hot_score"));
@@ -762,7 +773,7 @@ public final class Client {
             Map<String, Object> response = api("POST", DETAIL_PATH, episodesBody(sid), null, 2, true);
             Map<String, Object> result = parseEpisodeResponse(sid, response);
             if (Json.optArr(result.get("episodes")).isEmpty()) continue;
-            Safeguards.cacheSet(cacheKey, result, 21600);
+            Safeguards.cacheSet(cacheKey, result, EPISODE_TTL_SECONDS);
             return result;
         }
         throw new Safeguards.UpstreamResponseError("App 未返回剧集列表");
@@ -776,6 +787,29 @@ public final class Client {
         return parseEpisodeDetail(sid, video);
     }
 
+    /** Fetch one fresh batch for the follow list. Missing or unusable series keep their last good catalogue. */
+    public static Map<String, Map<String, Object>> refreshEpisodesBatch(List<String> ids) throws Exception {
+        Map<String, Map<String, Object>> out = new LinkedHashMap<>();
+        if (ids.isEmpty()) return out;
+        if (ids.size() > EPISODE_BATCH_SIZE) throw new IllegalArgumentException("剧集数量超出单次查询上限");
+        for (String sid : ids) {
+            if (sid == null || !sid.matches("[0-9]{1,30}")) throw new IllegalArgumentException("剧集编号无效");
+        }
+        Map<String, Object> response = api("POST", DETAIL_PATH, episodesBody(String.join(",", ids)), null, 2, true);
+        for (String sid : ids) {
+            if (Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException("请求已取消");
+            Map<String, Object> parsed = parseEpisodeResponse(sid, response);
+            List<Object> episodes = Json.optArr(parsed.get("episodes"));
+            if (episodes.isEmpty()) continue;
+            String key = Safeguards.cacheKey("episodes", sid);
+            Map<String, Object> old = Json.optObj(Safeguards.cacheGet(key));
+            if (old != null && Json.optArr(old.get("episodes")).size() > episodes.size()) continue;
+            Safeguards.cacheSet(key, parsed, EPISODE_TTL_SECONDS);
+            out.put(sid, parsed);
+        }
+        return out;
+    }
+
     /** 批量取剧集元数据。 */
     public static Object[] getEpisodesBatch(List<String> seriesIds, int batchSizeArg) throws Exception {
         List<String> ids = new ArrayList<>();
@@ -784,7 +818,7 @@ public final class Client {
             String sid = s == null ? "" : s.trim();
             if (!sid.isEmpty() && seen.add(sid)) ids.add(sid);
         }
-        int bs = Math.max(1, Math.min(batchSizeArg > 0 ? batchSizeArg : 20, 20));
+        int bs = batchSizeArg > 0 ? Math.min(batchSizeArg, EPISODE_BATCH_SIZE) : EPISODE_BATCH_SIZE;
         Map<String, Object> out = Json.obj();
         List<Object> failed = new ArrayList<>();
         List<String> todo = new ArrayList<>();
@@ -801,31 +835,20 @@ public final class Client {
         for (int i = 0; i < todo.size(); i += bs) {
             List<String> batch = todo.subList(i, Math.min(i + bs, todo.size()));
             try {
-                Map<String, Object> j = api("POST", DETAIL_PATH,
-                        episodesBody(String.join(",", batch)), null, 3, true);
-                Map<String, Object> data = Json.optObj(j.get("data"));
+                Map<String, Map<String, Object>> details = refreshEpisodesBatch(batch);
                 for (String sid : batch) {
-                    Map<String, Object> entry = data == null ? null : Json.optObj(data.get(sid));
-                    Map<String, Object> vd = entry == null ? null : Json.optObj(entry.get("video_data"));
-                    if (vd == null || vd.isEmpty()) {
-                        Map<String, Object> f = Json.obj();
-                        f.put("series_id", sid);
-                        f.put("error", "empty detail");
-                        failed.add(f);
-                        continue;
-                    }
-                    Map<String, Object> parsed = parseEpisodeDetail(sid, vd);
-                    if (Json.optArr(parsed.get("episodes")).isEmpty()) {
+                    Map<String, Object> parsed = details.get(sid);
+                    if (parsed == null) {
                         Map<String, Object> f = Json.obj();
                         f.put("series_id", sid);
                         f.put("error", "empty episodes");
                         failed.add(f);
                         continue;
                     }
-                    Safeguards.cacheSet(Safeguards.cacheKey("episodes", sid), parsed, 21600);
                     out.put(sid, parsed.get("meta"));
                 }
             } catch (Exception e) {
+                if (Thread.currentThread().isInterrupted()) throw e;
                 for (String sid : batch) {
                     Map<String, Object> f = Json.obj();
                     f.put("series_id", sid);

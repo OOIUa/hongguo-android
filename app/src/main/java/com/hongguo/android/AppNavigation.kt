@@ -57,7 +57,7 @@ internal fun AppNavigation(selected: AppTab, onSelect: (AppTab) -> Unit, modifie
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = LocalFocusManager.current
     val active = when (selected) {
-        AppTab.HISTORY -> AppTab.FAVORITES
+        AppTab.HISTORY, AppTab.OVERVIEW, AppTab.FOLLOWING -> AppTab.FAVORITES
         AppTab.ACCOUNT, AppTab.SETTINGS, AppTab.THEME_STYLE, AppTab.PLAYBACK_SETTINGS, AppTab.ACCOUNT_SETTINGS,
         AppTab.STORAGE_SETTINGS, AppTab.ABOUT, AppTab.PLAY_HISTORY, AppTab.LOCAL_FAVORITES, AppTab.WATCH_STATS -> AppTab.MINE
         else -> selected
@@ -195,7 +195,7 @@ internal fun AppNavigationRail(selected: AppTab, onSelect: (AppTab) -> Unit, sty
     val focus = LocalFocusManager.current
     val tabs = navTabs(style)
     val active = when (selected) {
-        AppTab.HISTORY -> AppTab.FAVORITES
+        AppTab.HISTORY, AppTab.OVERVIEW, AppTab.FOLLOWING -> AppTab.FAVORITES
         AppTab.ACCOUNT, AppTab.SETTINGS, AppTab.THEME_STYLE, AppTab.PLAYBACK_SETTINGS, AppTab.ACCOUNT_SETTINGS,
         AppTab.STORAGE_SETTINGS, AppTab.ABOUT, AppTab.PLAY_HISTORY, AppTab.LOCAL_FAVORITES, AppTab.WATCH_STATS -> AppTab.MINE
         else -> selected

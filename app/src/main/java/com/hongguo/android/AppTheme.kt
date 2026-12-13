@@ -86,25 +86,47 @@ internal object ThemePreferences {
     const val CURRENT_ONBOARDING_VERSION = 2
     /** 底栏样式; absent until the user picks one, so the device default can still apply. */
     const val NAV_BAR_STYLE = "nav_bar_style"
-    /** 片单页顶部「收藏 / 历史」标签顺序；首位同时决定进入片单时的默认标签。 */
+    /** The first channel in the order opens when the bottom library tab is tapped. */
     const val LIBRARY_TAB_ORDER = "library_tab_order"
 }
 
-/** 片单页顶部「收藏 / 历史」标签的先后顺序；首位同时作为进入片单页时的默认标签。 */
-enum class LibraryTabOrder(val key: String, val tabs: List<AppTab>) {
-    FAVORITES_FIRST("favorites_first", listOf(AppTab.FAVORITES, AppTab.HISTORY)),
-    HISTORY_FIRST("history_first", listOf(AppTab.HISTORY, AppTab.FAVORITES));
+internal val AppTab.isLibrary get() = this in LibraryTabOrder.DEFAULT.tabs
+internal val AppTab.channelLabel: String get() = when (this) {
+    AppTab.OVERVIEW -> "概览"
+    AppTab.FOLLOWING -> "追更"
+    AppTab.FAVORITES -> "收藏"
+    AppTab.HISTORY -> "历史"
+    else -> error("Not a library channel: $this")
+}
 
+data class LibraryTabOrder(val tabs: List<AppTab>) {
+    init { require(tabs.size == CHANNELS.size && tabs.toSet() == CHANNELS.toSet()) }
+    val key: String get() = tabs.joinToString(",") { it.name.lowercase() }
     val defaultTab: AppTab get() = tabs.first()
 
     fun indexOf(tab: AppTab): Int = tabs.indexOf(tab).takeIf { it >= 0 } ?: 0
 
     fun tabAt(index: Int): AppTab = tabs[index.coerceIn(0, tabs.lastIndex)]
 
-    fun toggled(): LibraryTabOrder = if (this == FAVORITES_FIRST) HISTORY_FIRST else FAVORITES_FIRST
+    fun moved(from: Int, to: Int): LibraryTabOrder {
+        if (from !in tabs.indices || to !in tabs.indices || from == to) return this
+        return LibraryTabOrder(tabs.toMutableList().apply { add(to, removeAt(from)) })
+    }
 
     companion object {
-        fun fromKey(key: String?): LibraryTabOrder = entries.firstOrNull { it.key == key } ?: FAVORITES_FIRST
+        private val CHANNELS = listOf(AppTab.OVERVIEW, AppTab.FOLLOWING, AppTab.FAVORITES, AppTab.HISTORY)
+        val DEFAULT = LibraryTabOrder(CHANNELS)
+
+        fun fromKey(key: String?): LibraryTabOrder {
+            // Keep an explicitly chosen legacy default. New installs start on the overview.
+            val channels = when (key) {
+                null -> return DEFAULT
+                "favorites_first" -> listOf(AppTab.FAVORITES, AppTab.HISTORY, AppTab.OVERVIEW, AppTab.FOLLOWING)
+                "history_first" -> listOf(AppTab.HISTORY, AppTab.FAVORITES, AppTab.OVERVIEW, AppTab.FOLLOWING)
+                else -> key.split(',').map { part -> CHANNELS.firstOrNull { it.name.lowercase() == part } ?: return DEFAULT }
+            }
+            return if (channels.size == CHANNELS.size && channels.containsAll(CHANNELS)) LibraryTabOrder(channels) else DEFAULT
+        }
     }
 }
 

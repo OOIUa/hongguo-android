@@ -79,22 +79,38 @@ class AppThemeStyleTest {
 
     @Test
     fun libraryTabOrderPersistsStableKeysAndResolvesDefaultTab() {
-        assertEquals(listOf("favorites_first", "history_first"), LibraryTabOrder.entries.map { it.key })
-        LibraryTabOrder.entries.forEach { assertEquals(it, LibraryTabOrder.fromKey(it.key)) }
-        assertEquals(LibraryTabOrder.FAVORITES_FIRST, LibraryTabOrder.fromKey(null))
-        assertEquals(LibraryTabOrder.FAVORITES_FIRST, LibraryTabOrder.fromKey("unknown"))
+        val order = LibraryTabOrder.DEFAULT
+        assertEquals(listOf(AppTab.OVERVIEW, AppTab.FOLLOWING, AppTab.FAVORITES, AppTab.HISTORY), order.tabs)
+        assertEquals(AppTab.OVERVIEW, order.defaultTab)
+        assertEquals("overview,following,favorites,history", order.key)
+        val historyFirst = order.moved(3, 0)
+        assertEquals(AppTab.HISTORY, historyFirst.defaultTab)
+        assertEquals(2, historyFirst.indexOf(AppTab.FOLLOWING))
+        assertEquals(AppTab.FAVORITES, historyFirst.tabAt(3))
+        assertEquals(order, historyFirst.moved(0, 3))
+        assertEquals(order, order.moved(0, -1))
+        assertEquals(order, order.moved(4, 0))
 
-        assertEquals(AppTab.FAVORITES, LibraryTabOrder.FAVORITES_FIRST.defaultTab)
-        assertEquals(0, LibraryTabOrder.FAVORITES_FIRST.indexOf(AppTab.FAVORITES))
-        assertEquals(1, LibraryTabOrder.FAVORITES_FIRST.indexOf(AppTab.HISTORY))
-        assertEquals(AppTab.HISTORY, LibraryTabOrder.FAVORITES_FIRST.tabAt(1))
-        assertEquals(LibraryTabOrder.HISTORY_FIRST, LibraryTabOrder.FAVORITES_FIRST.toggled())
+        // Each of the four choices for the first tab and all six remaining permutations.
+        val permutations = order.tabs.indices.flatMap { first ->
+            (1..3).flatMap { second ->
+                (2..3).map { third -> order.moved(first, 0).moved(second, 1).moved(third, 2) }
+            }
+        }
+        assertEquals(24, permutations.toSet().size)
+        permutations.forEach { assertEquals(it, LibraryTabOrder.fromKey(it.key)) }
+    }
 
-        assertEquals(AppTab.HISTORY, LibraryTabOrder.HISTORY_FIRST.defaultTab)
-        assertEquals(0, LibraryTabOrder.HISTORY_FIRST.indexOf(AppTab.HISTORY))
-        assertEquals(1, LibraryTabOrder.HISTORY_FIRST.indexOf(AppTab.FAVORITES))
-        assertEquals(AppTab.FAVORITES, LibraryTabOrder.HISTORY_FIRST.tabAt(1))
-        assertEquals(LibraryTabOrder.FAVORITES_FIRST, LibraryTabOrder.HISTORY_FIRST.toggled())
+    @Test
+    fun legacyLibraryOrderKeepsBothOldChannelsAndMalformedOrdersResetToOverview() {
+        assertEquals(listOf(AppTab.FAVORITES, AppTab.HISTORY, AppTab.OVERVIEW, AppTab.FOLLOWING),
+            LibraryTabOrder.fromKey("favorites_first").tabs)
+        assertEquals(listOf(AppTab.HISTORY, AppTab.FAVORITES, AppTab.OVERVIEW, AppTab.FOLLOWING),
+            LibraryTabOrder.fromKey("history_first").tabs)
+        listOf(null, "", "unknown", "history,overview,favorites", "history,overview,favorites,history",
+            "history,overview,favorites,home", "history,overview,favorites,following,following").forEach { key ->
+            assertEquals(key, LibraryTabOrder.DEFAULT, LibraryTabOrder.fromKey(key))
+        }
     }
 
     private fun contrast(a: Color, b: Color): Double {

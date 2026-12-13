@@ -647,6 +647,10 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
         .coerceIn(detail.episodes.indices)
     val visibleEpisode = detail.episodes[visibleIndex]
     val favorite = state.chaseFavorites.any { it.entry.card.id == detail.id }
+    val following = state.following.firstOrNull { it.card.id == detail.id }
+    val toggleFollowing: (() -> Unit)? = if (active && state.followingReady) {
+        { model.toggleFollowing(detail) }
+    } else null
     val cloudState = accountModel?.state?.collectAsStateWithLifecycle()?.value
     LaunchedEffect(active, cloudState?.message) {
         val msg = cloudState?.message ?: return@LaunchedEffect
@@ -993,6 +997,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
         if (!touchLocked) AnimatedVisibility(!chromeHidden, Modifier.align(Alignment.TopCenter), enter = fadeIn(tween(180)), exit = fadeOut(tween(180))) {
             if (landscape) {
                 PlayerTopBar(episodeIndex = visibleEpisode.index.takeUnless { switching }, episodeCount = detail.episodes.size,
+                    episodeCountLabel = detail.episodeCountLabel(),
                     statusBarInsets = WindowInsets(0, 0, 0, 0),
                     onBack = onPlayerBack,
                     onShowEpisodes = { showEpisodes = true },
@@ -1224,7 +1229,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                         ) {
                             Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                                 Icon(AppIcons.FormatListBulleted, null, tint = Orange, modifier = Modifier.size(16.dp))
-                                Text("选集 · 共 ${detail.episodes.size} 集", color = Color.White, fontSize = 12.sp,
+                                Text("选集 · ${detail.episodeCountLabel()}", color = Color.White, fontSize = 12.sp,
                                     fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             Icon(AppIcons.ExpandLess, null, tint = Color.White.copy(alpha = 0.62f), modifier = Modifier.size(18.dp))
@@ -1295,7 +1300,9 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
         }
 
         PlayerSidePanel(visible = landscape && showEpisodes, onDismiss = { showEpisodes = false }, tag = "player_episode_panel") {
-            EpisodeChooser(detail, selected, Modifier.weight(1f), downloadedEpisodeIds = downloadedEpisodeIds) { index ->
+            EpisodeChooser(detail, selected, Modifier.weight(1f), downloadedEpisodeIds = downloadedEpisodeIds,
+                following = following != null, onToggleFollowing = toggleFollowing,
+                newAfter = following?.baseline) { index ->
                 showEpisodes = false
                 model.playEpisode(index)
             }
@@ -1418,7 +1425,9 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
     if (showEpisodes && !landscape) {
         ModalBottomSheet(onDismissRequest = { showEpisodes = false }, containerColor = PlayerPanelColor, contentColor = Color.White) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).navigationBarsPadding()) {
-                EpisodeChooser(detail, selected, maxGridHeight = (LocalConfiguration.current.screenHeightDp * .52f).dp, downloadedEpisodeIds = downloadedEpisodeIds) { index ->
+                EpisodeChooser(detail, selected, maxGridHeight = (LocalConfiguration.current.screenHeightDp * .52f).dp,
+                    downloadedEpisodeIds = downloadedEpisodeIds, following = following != null,
+                    onToggleFollowing = toggleFollowing, newAfter = following?.baseline) { index ->
                     showEpisodes = false
                     model.playEpisode(index)
                 }
@@ -1749,7 +1758,7 @@ private fun DramaInfo(detail: DramaDetail, selected: Int, modifier: Modifier = M
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(detail.title, modifier = Modifier.testTag("player_info_title"), fontSize = 19.sp, lineHeight = 26.sp,
                 fontWeight = FontWeight.Bold, maxLines = 3, overflow = TextOverflow.Ellipsis)
-            Text("共 ${detail.episodes.size} 集 · 正在看第 ${detail.episodes[selected].index} 集",
+            Text("${detail.episodeCountLabel()} · 正在看第 ${detail.episodes[selected].index} 集",
                 color = Color.White.copy(alpha = .62f), fontSize = 13.sp)
         }
     }
@@ -1760,7 +1769,7 @@ private fun DramaInfo(detail: DramaDetail, selected: Int, modifier: Modifier = M
             color = Color.White.copy(alpha = .72f), fontSize = 14.sp, lineHeight = 23.sp)
     }
     TextButton(onClick = onEpisodes, modifier = Modifier.fillMaxWidth().padding(top = 8.dp).testTag("player_info_episodes")) {
-        Text("选集 · 全 ${detail.episodes.size} 集", color = Color.White, fontSize = 14.sp)
+        Text("选集 · ${detail.episodeCountLabel("全")}", color = Color.White, fontSize = 14.sp)
         Icon(AppIcons.ChevronRight, null, tint = Color.White.copy(alpha = .8f), modifier = Modifier.size(20.dp))
     }
 }
@@ -1822,11 +1831,28 @@ private fun PlayerEpisodeRanges(episodes: List<Episode>, selected: Int, grid: La
 @Composable
 internal fun EpisodeChooser(detail: DramaDetail, selected: Int, modifier: Modifier = Modifier, maxGridHeight: Dp? = null,
                            downloadedEpisodeIds: Set<String> = emptySet(),
+                           following: Boolean = false,
+                           onToggleFollowing: (() -> Unit)? = null,
+                           newAfter: Int? = null,
                            onChoose: (Int) -> Unit) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(13.dp)) {
-        Text(detail.title, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(detail.title, modifier = Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.Bold,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (onToggleFollowing != null && (detail.serializing == true || following)) {
+                FollowSeriesButton(detail, following, onToggleFollowing)
+            }
+        }
         val cachedNote = if (downloadedEpisodeIds.isNotEmpty()) " · 已缓存 ${downloadedEpisodeIds.size} 集" else ""
-        Text("共 ${detail.episodes.size} 集 · 当前第 ${detail.episodes[selected].index} 集$cachedNote", color = Color.White.copy(alpha = .65f), fontSize = 12.sp)
+        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text("${detail.episodeCountLabel()} · 当前第 ${detail.episodes[selected].index} 集$cachedNote",
+                color = Color.White.copy(alpha = .65f), fontSize = 12.sp)
+            if (detail.serializing == true && detail.updateFrequency.isNotBlank()) {
+                Text(detail.updateFrequency, color = Color.White.copy(alpha = .8f), fontSize = 12.sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
         val grid = key(detail.id, selected) { rememberLazyGridState(initialFirstVisibleItemIndex = (selected / 5) * 5) }
         if (detail.episodes.size > PlayerEpisodeRangeSize) PlayerEpisodeRanges(detail.episodes, selected, grid)
         LazyVerticalGrid(columns = GridCells.Fixed(5), state = grid,
@@ -1835,16 +1861,25 @@ internal fun EpisodeChooser(detail: DramaDetail, selected: Int, modifier: Modifi
             horizontalArrangement = Arrangement.spacedBy(9.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
             itemsIndexed(detail.episodes, key = { _, episode -> episode.id }) { index, episode ->
                 val isCached = episode.id in downloadedEpisodeIds
+                val newEpisode = following && newAfter != null && episode.index > newAfter
                 val playing = index == selected
                 Surface(color = if (playing) Orange else Color.White.copy(alpha = .08f), shape = RoundedCornerShape(11.dp),
                     modifier = Modifier.height(44.dp).testTag("player_episode_$index")
                         .semantics {
                             this.selected = playing
-                            if (isCached) stateDescription = "已缓存"
+                            when {
+                                newEpisode && isCached -> stateDescription = "新集，已缓存"
+                                newEpisode -> stateDescription = "新集"
+                                isCached -> stateDescription = "已缓存"
+                            }
                         }
                         .clip(RoundedCornerShape(11.dp)).clickable { onChoose(index) }) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Text("${episode.index}", color = Color.White, fontSize = 14.sp)
+                        if (newEpisode) {
+                            Box(Modifier.align(Alignment.TopStart).padding(4.dp).size(6.dp)
+                                .clip(CircleShape).background(if (playing) Color.White else Orange))
+                        }
                         if (isCached) {
                             Box(
                                 Modifier
@@ -1887,6 +1922,7 @@ internal fun PlayerTopBar(
     showSystemStatus: Boolean = false,
     /** Opens the More settings side panel in landscape full screen. */
     onMore: (() -> Unit)? = null,
+    episodeCountLabel: String = "共 $episodeCount 集",
 ) {
     val safeInsets = statusBarInsets.union(cutoutInsets).only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
     Column(modifier.fillMaxWidth().testTag("player_top_bar")
@@ -1911,7 +1947,7 @@ internal fun PlayerTopBar(
                     }
                     Spacer(Modifier.width(10.dp))
                 }
-                if (episodeIndex != null) Text("第 $episodeIndex 集 / 共 $episodeCount 集", color = Color.White, fontSize = labelSize,
+                if (episodeIndex != null) Text("第 $episodeIndex 集 / $episodeCountLabel", color = Color.White, fontSize = labelSize,
                     fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
             }
             if (showSystemStatus) {

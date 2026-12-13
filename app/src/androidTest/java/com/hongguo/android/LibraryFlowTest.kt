@@ -1,9 +1,17 @@
 package com.hongguo.android
 
 import android.content.Context
+import android.content.res.Configuration
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -11,6 +19,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.hongguo.account.AccountViewModel
@@ -43,6 +54,7 @@ class LibraryFlowTest {
             assertEquals(card.id, reloaded.history.single().card.id)
             assertEquals(12_345L, reloaded.history.single().positionMs)
             compose.onNodeWithTag("nav_favorites").performClick()
+            compose.onNodeWithTag("library_favorites").performClick()
             compose.waitUntil(5_000) { model.state.value.favorites.size == 2 }
             compose.onNodeWithTag("favorite_item_0").assertExists()
             compose.onNodeWithTag("library_manage").performClick()
@@ -84,6 +96,83 @@ class LibraryFlowTest {
 @RunWith(AndroidJUnit4::class)
 class ChaseFavoritesUiTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test fun portraitHistoryPlacesThreePostersPerRowAndKeepsProgressAndRemoval() {
+        val provider = ViewModelProvider(compose.activity)
+        val model = compose.runOnIdle { provider[HongguoViewModel::class.java] }
+        val account = compose.runOnIdle { provider[AccountViewModel::class.java] }
+        val now = System.currentTimeMillis()
+        val history = listOf(3, 6, 2, 1).mapIndexed { index, episode ->
+            LibraryEntry(
+                card = DramaCard("80$index", "剧集$index", "", 6, ""),
+                episodeId = "80$index$episode", episodeIndex = episode, completed = index < 3,
+                updatedAt = now - index * 86_400_000L,
+            )
+        }
+        val serial = FollowingEntry(history[2].card.copy(episodeCount = 2), baseline = 2, updatedAt = now, serializing = true)
+        val state = HongguoUiState(tab = AppTab.HISTORY, history = history, following = listOf(serial))
+        compose.setContent {
+            val portrait = Configuration(LocalConfiguration.current).apply { orientation = Configuration.ORIENTATION_PORTRAIT }
+            CompositionLocalProvider(LocalConfiguration provides portrait) {
+                HongguoTheme(applyToWindow = false) {
+                    Box(Modifier.width(360.dp)) { CinemaChaseScreen(state, model, account) }
+                }
+            }
+        }
+
+        val posters = history.indices.map { index ->
+            compose.onNodeWithTag("history_item_$index").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        }
+        val (first, second, third, fourth) = posters
+        assertEquals(first.top, second.top, 1f)
+        assertEquals(first.top, third.top, 1f)
+        assertTrue(first.right <= second.left && second.right <= third.left)
+        assertTrue(fourth.top >= maxOf(first.bottom, second.bottom, third.bottom))
+        assertEquals(first.left, fourth.left, 1f)
+        compose.onNodeWithTag("history_item_0").assertTextContains("接着看第 4 集")
+        compose.onNodeWithTag("history_item_1").assertTextContains("已看完")
+        compose.onNodeWithTag("history_item_2").assertTextContains("已追平")
+        compose.onNodeWithTag("history_remove_0").assertDoesNotExist()
+        compose.onNodeWithTag("library_manage").performClick()
+        compose.onNodeWithTag("history_remove_0").assertIsDisplayed()
+    }
+
+    @Test fun overviewLinksAndBottomAlignedChannelsFollowSelectionWithoutOverlappingActions() {
+        val provider = ViewModelProvider(compose.activity)
+        val model = compose.runOnIdle { provider[HongguoViewModel::class.java] }
+        val account = compose.runOnIdle { provider[AccountViewModel::class.java] }
+        val history = LibraryEntry(DramaCard("111", "继续看的剧", "", 8, ""), episodeIndex = 3)
+        val update = FollowingEntry(DramaCard("222", "连载剧", "", 9, ""), baseline = 7, updatedAt = 10, serializing = true)
+        val saved = LibraryEntry(DramaCard("333", "新收藏", "", 6, ""))
+        val favorites = listOf(history, LibraryEntry(update.card), saved)
+        val sample = HongguoUiState(
+            history = listOf(history), following = listOf(update), favorites = favorites,
+            chaseFavorites = LibraryCodec.mergedFavorites(favorites, emptyList()),
+        )
+        compose.runOnIdle { model.selectTab(AppTab.OVERVIEW) }
+        compose.setContent {
+            val tab = model.state.collectAsState().value.tab
+            PortraitChannelTestContent { CinemaChaseScreen(sample.copy(tab = tab), model, account) }
+        }
+        val channels = LibraryTabOrder.DEFAULT.tabs.map { "library_${it.name.lowercase()}" to it.channelLabel }
+        fun assertChannels(active: AppTab, vararg actions: String) {
+            compose.assertChannelHeader(channels, "library_${active.name.lowercase()}", *actions)
+        }
+        assertChannels(AppTab.OVERVIEW, "library_tab_order")
+        compose.onNodeWithTag("chase_resume_111").assertIsDisplayed()
+        compose.onNodeWithTag("overview_update_222").assertIsDisplayed()
+        compose.onNodeWithTag("overview_favorite_333").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("overview_favorite_111").assertDoesNotExist()
+        compose.onNodeWithTag("overview_favorite_222").assertDoesNotExist()
+        compose.onNodeWithTag("overview_all_following").performScrollTo().performClick()
+        assertChannels(AppTab.FOLLOWING, "library_manage")
+        compose.onNodeWithTag("library_pager").performTouchInput { swipeLeft() }
+        assertChannels(AppTab.FAVORITES, "library_tab_order", "library_manage")
+        compose.onNodeWithTag("library_history").performClick()
+        assertChannels(AppTab.HISTORY, "library_tab_order", "library_manage")
+        compose.onNodeWithTag("library_overview").performClick()
+        assertChannels(AppTab.OVERVIEW, "library_tab_order")
+    }
 
     @Test fun chaseWallDeduplicatesAcrossSourcesAndShowsOnlyTheCurrentAccountsFavorites() {
         val shared = LibraryEntry(DramaCard("601", "两边收藏", "", 8, ""), updatedAt = 10)

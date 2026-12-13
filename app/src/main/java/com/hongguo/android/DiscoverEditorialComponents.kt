@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package com.hongguo.android
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -69,7 +70,7 @@ internal fun editorialRankMedalColor(rank: Int): Color {
 
 /**
  * Shared Scheme-A editorial header used across all three Discover themes (Warm / Immersive / Cards):
- * 1) Genre segmented pill + compact search entry
+ * 1) Genre channels + compact search entry
  * 2) Dual visual entry cards for 新剧上新日历 and 热门榜单
  * 3) Quick single-row tag chips + filter sheet button
  */
@@ -87,7 +88,13 @@ internal fun DiscoverSharedHeader(
     onOpenFilters: () -> Unit,
 ) {
     val palette = LocalHongguoPalette.current
-    val tabs = rememberTabIndicator()
+    val genreIndex = DiscoverGenres.indexOfFirst { it.first == state.browseDraft.genre }.coerceAtLeast(0)
+    val genrePosition by animateFloatAsState(
+        targetValue = genreIndex.toFloat(),
+        animationSpec = ChannelScrollSpec,
+        visibilityThreshold = 0.001f,
+        label = "discover_genre",
+    )
     val appliedCount = state.browseApplied.options.values.count { it.isNotBlank() }
     val quickGroup = state.filterGroups.firstOrNull { it.key == "theme" }
         ?: state.filterGroups.firstOrNull { it.key == "sort" }
@@ -98,44 +105,21 @@ internal fun DiscoverSharedHeader(
         modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        // Row 1: Genre sliding segmented pill + Search pill button
+        // Row 1: Genre channels and search
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Row(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(Cream)
-                    .padding(3.dp)
-                    .slidingPill(tabs, state.browseDraft.genre, CardSurface, corner = 18.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                DiscoverGenres.forEach { (genre, label) ->
-                    val selected = state.browseDraft.genre == genre
-                    val textColor by animatedTabColor(selected, Ink, Muted)
-                    Box(
-                        modifier = Modifier
-                            .tabAnchor(tabs, genre)
-                            .clip(CircleShape)
-                            .quietSelectable(selected) { model.changeGenre(genre) }
-                            .heightIn(min = 34.dp)
-                            .padding(horizontal = 14.dp)
-                            .testTag("$genreTagPrefix$genre"),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = label,
-                            color = textColor,
-                            fontSize = 13.sp,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            maxLines = 1,
-                        )
-                    }
-                }
-            }
-            Spacer(Modifier.weight(1f))
+            ChannelTabs(
+                channels = DiscoverGenres,
+                selectedIndex = genreIndex,
+                position = { genrePosition },
+                label = { it.second },
+                tag = { genreTagPrefix + it.first },
+                modifier = Modifier.weight(1f),
+                onSelect = { model.changeGenre(it.first) },
+            )
             Surface(
                 onClick = { model.selectTab(AppTab.SEARCH) },
                 shape = CircleShape,

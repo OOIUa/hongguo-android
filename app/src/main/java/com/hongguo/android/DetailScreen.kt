@@ -35,6 +35,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -68,6 +69,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -80,6 +82,54 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.hongguo.account.AccountViewModel
+
+internal fun DramaDetail.episodeCountLabel(fullPrefix: String = "共"): String =
+    if (serializing == true) {
+        val latest = episodes.lastOrNull()?.index?.takeIf { it > 0 } ?: episodes.size
+        "更新至 $latest 集"
+    } else "$fullPrefix ${episodes.size} 集"
+
+/** Shared by the detail page and both player pickers. Finished shows can still be unfollowed. */
+@Composable
+internal fun FollowSeriesButton(
+    detail: DramaDetail,
+    following: Boolean,
+    onToggle: () -> Unit,
+) {
+    var confirming by remember(detail.id, following) { mutableStateOf(false) }
+    val ink = if (following) Ink else AccentInk
+    Surface(
+        onClick = { if (following) confirming = true else onToggle() },
+        shape = CircleShape,
+        color = if (following) Cream else SoftOrange,
+        modifier = Modifier.testTag("follow_toggle").semantics {
+            contentDescription = if (following) "取消追更" else "追更"
+        },
+    ) {
+        Row(
+            Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(if (following) AppIcons.Check else AppIcons.Add, null, Modifier.size(16.dp), tint = ink)
+            Text(if (following) "已追更" else "追更", color = ink, fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold, maxLines = 1)
+        }
+    }
+    if (confirming) {
+        AlertDialog(
+            onDismissRequest = { confirming = false },
+            title = { Text("取消追更《${detail.title}》？") },
+            text = { Text("收藏和观看历史会保留。") },
+            confirmButton = {
+                TextButton(onClick = { confirming = false; onToggle() }, modifier = Modifier.testTag("unfollow_confirm")) {
+                    Text("取消追更")
+                }
+            },
+            dismissButton = { TextButton(onClick = { confirming = false }) { Text("保留追更") } },
+        )
+    }
+}
 
 @Composable
 internal fun DetailScreen(state: HongguoUiState, model: HongguoViewModel, accountModel: AccountViewModel) {
@@ -126,6 +176,7 @@ private fun CinemaDetailContent(
     val title = detail?.title?.takeIf { it.isNotBlank() } ?: card.title
     val totalEpisodes = detail?.episodes?.size ?: card.episodeCount
     val favorite = state.chaseFavorites.any { it.entry.card.id == card.id }
+    val following = state.following.firstOrNull { it.card.id == card.id }
 
     var range by rememberSaveable(card.id) { mutableIntStateOf(-1) }
     var reverseOrder by rememberSaveable(card.id) { mutableStateOf(false) }
@@ -161,6 +212,7 @@ private fun CinemaDetailContent(
             detailEpisodes(
                 detail = detail,
                 episodePosition = state.episodePosition,
+                newAfter = following?.baseline,
                 range = range,
                 reverseOrder = reverseOrder,
                 downloadedEpisodeIds = downloadedEpisodeIds,
@@ -325,6 +377,7 @@ private fun CinemaDetailContent(
                                     ) {
                                         Text(
                                             text = when {
+                                                detail?.serializing == true -> detail.episodeCountLabel()
                                                 totalEpisodes > 0 -> "全 $totalEpisodes 集"
                                                 state.loadingDetail -> "正在读取剧集"
                                                 else -> "短剧详情"
@@ -362,12 +415,27 @@ private fun CinemaDetailContent(
 
                 // 2. Primary Action Row cleanly below the Hero
                 item(key = "title_and_actions") {
-                    Box(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp),
                     ) {
                         DetailActions(card, detail, favorite, episodeLabel, state.loadingDetail, model, accountModel)
+                        if (state.followingReady && detail != null && (detail.serializing == true || following != null)) {
+                            val status = when (detail.serializing) {
+                                true -> listOf("连载中", detail.updateFrequency).filter { it.isNotBlank() }.joinToString(" · ")
+                                false -> "已完结"
+                                null -> "我的追更"
+                            }
+                            Row(
+                                Modifier.fillMaxWidth().padding(top = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Text(status, color = Muted, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                                FollowSeriesButton(detail, following != null) { model.toggleFollowing(detail) }
+                            }
+                        }
                     }
                 }
 
@@ -628,6 +696,7 @@ private fun DetailSummary(
 private fun LazyListScope.detailEpisodes(
     detail: DramaDetail,
     episodePosition: Int,
+    newAfter: Int?,
     range: Int,
     reverseOrder: Boolean,
     downloadedEpisodeIds: Set<String>,
@@ -716,11 +785,13 @@ private fun LazyListScope.detailEpisodes(
             row.forEach { index ->
                 val selected = episodePosition == index
                 val cached = detail.episodes[index].id in downloadedEpisodeIds
+                val newEpisode = newAfter != null && detail.episodes[index].index > newAfter
                 Surface(
                     onClick = { onPlay(index) },
                     shape = RoundedCornerShape(10.dp),
                     color = if (selected) Orange else Cream,
-                    modifier = Modifier.weight(1f).heightIn(min = 44.dp).testTag("episode_$index"),
+                    modifier = Modifier.weight(1f).heightIn(min = 44.dp).testTag("episode_$index")
+                        .semantics { if (newEpisode) stateDescription = if (cached) "新集，已缓存" else "新集" },
                 ) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Text(
@@ -730,6 +801,10 @@ private fun LazyListScope.detailEpisodes(
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                             modifier = Modifier.padding(vertical = 10.dp),
                         )
+                        if (newEpisode) {
+                            Box(Modifier.align(Alignment.TopStart).padding(4.dp).size(6.dp)
+                                .clip(CircleShape).background(if (selected) OnOrange else Orange))
+                        }
                         if (cached) {
                             Box(
                                 Modifier

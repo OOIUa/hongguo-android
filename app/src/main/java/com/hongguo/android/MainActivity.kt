@@ -169,7 +169,7 @@ class MainActivity : ComponentActivity() {
                         state.tab == AppTab.DOWNLOADS -> model.closeDownloadManager()
                         state.tab == AppTab.ABOUT -> model.closeAbout()
                         state.tab == AppTab.WATCH_STATS -> model.closeWatchStats()
-                        state.tab in setOf(AppTab.HISTORY, AppTab.FAVORITES) -> model.closeLibrary()
+                        state.tab.isLibrary -> model.closeLibrary()
                         state.tab in setOf(AppTab.PLAY_HISTORY, AppTab.LOCAL_FAVORITES) -> model.closeMyLibrary()
                         else -> model.selectTab(AppTab.HOME)
                     }
@@ -244,12 +244,12 @@ class MainActivity : ComponentActivity() {
                         var lastLibraryTab by remember { mutableStateOf(state.libraryTabOrder.defaultTab) }
                         SideEffect {
                             if (showDetailPage) state.selectedCard?.let { lastDetail.key = "detail_${it.id}"; lastDetail.state = state }
-                            if (state.tab == AppTab.FAVORITES || state.tab == AppTab.HISTORY) lastLibraryTab = state.tab
+                            if (state.tab.isLibrary) lastLibraryTab = state.tab
                         }
-                        // Favorites and History share one page host so switching tabs animates inside CinemaChaseScreen.
+                        // Keep the four library channels inside the same pager and transition host.
                         val screenKey = when {
                             showDetailPage -> "detail_${state.selectedCard!!.id}"
-                            state.tab == AppTab.HISTORY -> "tab_${AppTab.FAVORITES.name}"
+                            state.tab.isLibrary -> "tab_${AppTab.FAVORITES.name}"
                             else -> "tab_${state.tab.name}"
                         }
                         Column(Modifier.fillMaxSize()
@@ -285,7 +285,7 @@ class MainActivity : ComponentActivity() {
                             else {
                             val keyTab = AppTab.valueOf(key.removePrefix("tab_"))
                             val resolvedTab = if (keyTab == AppTab.FAVORITES) {
-                                if (state.tab == AppTab.FAVORITES || state.tab == AppTab.HISTORY) state.tab else lastLibraryTab
+                                if (state.tab.isLibrary) state.tab else lastLibraryTab
                             } else keyTab
                             val tabState = if (state.tab == resolvedTab) state else state.copy(tab = resolvedTab)
                             when (keyTab) {
@@ -311,7 +311,7 @@ class MainActivity : ComponentActivity() {
                                 AppTab.NEW_DRAMA_CALENDAR -> NewDramaCalendarScreen(model, accountModel)
                                 AppTab.SEARCH -> SearchScreen(state, model,
                                     trending = state.home.items.ifEmpty { state.category.items }.take(10))
-                                AppTab.FAVORITES, AppTab.HISTORY -> when (layout) {
+                                AppTab.FAVORITES, AppTab.HISTORY, AppTab.OVERVIEW, AppTab.FOLLOWING -> when (layout) {
                                     AppThemeStyle.IMMERSIVE -> ImmersiveLibrary(tabState, model, accountModel)
                                     AppThemeStyle.CARDS -> CardsLibrary(tabState, model, accountModel)
                                     AppThemeStyle.WARM -> LibraryScreen(tabState, model, accountModel)
