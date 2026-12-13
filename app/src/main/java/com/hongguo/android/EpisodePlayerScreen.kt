@@ -785,13 +785,15 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
             )
         },
     ) { resizingForComments ->
+        // Keep the whole frame visible in the reduced comment and picture-in-picture windows.
+        val aspectMode = if (inPip || resizingForComments) PlayerAspectMode.FIT else state.playerAspectMode
         // One persistent surface across the drama; moves with the active page during manual drags and stays
         // completely untouched during automatic sequential连播.
         if (playback.player != null) {
             val shouldTrackViewport = sharedSurface && active &&
                 (resizingForComments || pager.isScrollInProgress || pager.currentPage != videoPage)
             if (sharedSurface && active && !shouldTrackViewport) {
-                SideEffect { surfaceHandoff.updateSurfaceViewport(playback.player, null) }
+                SideEffect { surfaceHandoff.updateSurfaceViewport(playback.player, null, aspectMode) }
             }
             val placement = Modifier.fillMaxSize().offset {
                 val offsetPages = if (dragging) (videoPage - pager.currentPage) - pager.currentPageOffsetFraction else 0f
@@ -800,10 +802,10 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
             }.then(if (shouldTrackViewport) Modifier.onGloballyPositioned { coordinates ->
                 val topLeft = coordinates.positionInRoot()
                 val bottomRight = coordinates.localToRoot(Offset(coordinates.size.width.toFloat(), coordinates.size.height.toFloat()))
-                surfaceHandoff.updateSurfaceViewport(playback.player, Rect(topLeft, bottomRight))
+                surfaceHandoff.updateSurfaceViewport(playback.player, Rect(topLeft, bottomRight), aspectMode)
             } else Modifier)
             Box(placement) {
-                if (!sharedSurface) VideoSurface(playback, Modifier.fillMaxSize(), keepContentOnReset = true)
+                if (!sharedSurface) VideoSurface(playback, Modifier.fillMaxSize(), keepContentOnReset = true, aspectMode = aspectMode)
                 Box(Modifier.fillMaxSize().graphicsLayer { alpha = pictureCover.value }.background(Color.Black))
             }
         }
@@ -889,6 +891,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                         ) BoxWithConstraints(Modifier.fillMaxSize()) {
                             val top = fullScreenButtonTop(maxWidth.value, maxHeight.value, playback.videoWidth, playback.videoHeight, 14f)
                             FullScreenWatchButton(onClick = { activity?.requestPlayerFullScreen(true) },
+                                overPicture = aspectMode == PlayerAspectMode.ZOOM,
                                 modifier = Modifier.align(Alignment.TopCenter).padding(top = top.dp))
                         }
                     }
@@ -1315,6 +1318,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                 isPortrait = false,
                 subview = moreSubview,
                 onSubviewChange = { moreSubview = it },
+                onSelectAspectMode = model::setPlayerAspectMode,
                 onSelectQuality = applyQualitySelection,
                 onSelectSpeed = model::setPlaybackSpeed,
                 onToggleBackgroundPlayback = { model.setBackgroundPlayback(!state.backgroundPlayback) },
@@ -1451,6 +1455,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                     isPortrait = true,
                     subview = moreSubview,
                     onSubviewChange = { moreSubview = it },
+                    onSelectAspectMode = model::setPlayerAspectMode,
                     onSelectQuality = applyQualitySelection,
                     onSelectSpeed = model::setPlaybackSpeed,
                     onToggleBackgroundPlayback = { model.setBackgroundPlayback(!state.backgroundPlayback) },

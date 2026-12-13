@@ -173,6 +173,7 @@ data class HongguoUiState(
     /** 长按手势锁定的倍速，仅在本次播放会话内有效，不随 [playbackSpeed] 持久化。 */
     val sessionPlaybackSpeed: Float? = null,
     val playbackQuality: String = "",
+    val playerAspectMode: PlayerAspectMode = PlayerAspectMode.FIT,
     val resumePlayWhenReady: Boolean = true,
     /** 弹幕 rendering preferences; the per-episode comments themselves live in the player layer. */
     val danmaku: DanmakuSettings = DanmakuSettings(),
@@ -223,6 +224,7 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
             finishCurrentEpisodeAfterCountdown = preferences.getBoolean("sleep_timer_finish_episode", true),
         ),
         playbackQuality = preferences.getString("playback_quality", "").orEmpty().takeIf { it in PlaybackQualities } ?: "",
+        playerAspectMode = PlayerAspectMode.fromKey(preferences.getString("player_aspect_mode", null)),
         playbackSpeed = runCatching { preferences.getFloat("playback_speed", 1f) }.getOrDefault(1f)
             .takeIf { it in PlaybackSpeeds } ?: 1f,
         danmaku = DanmakuSettings(
@@ -1112,6 +1114,12 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
         }
     }
     fun consumeThemeHint() = mutableState.update { it.copy(themeHint = null) }
+
+    fun setPlayerAspectMode(mode: PlayerAspectMode) {
+        if (state.value.playerAspectMode == mode) return
+        preferences.edit { putString("player_aspect_mode", mode.key) }
+        mutableState.update { it.copy(playerAspectMode = mode) }
+    }
 
     fun setPlaybackSpeed(speed: Float) {
         if (speed !in PlaybackSpeeds) return

@@ -83,8 +83,9 @@ internal fun backReturnsToPortrait(requestedOrientation: Int?): Boolean =
     requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
 
 @Composable
-internal fun FullScreenWatchButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
-    Surface(onClick = onClick, color = Color.White.copy(alpha = .14f), contentColor = Color.White, shape = RoundedCornerShape(8.dp),
+internal fun FullScreenWatchButton(onClick: () -> Unit, overPicture: Boolean, modifier: Modifier = Modifier) {
+    val background = if (overPicture) Color.Black.copy(alpha = .55f) else Color.White.copy(alpha = .14f)
+    Surface(onClick = onClick, color = background, contentColor = Color.White, shape = RoundedCornerShape(8.dp),
         modifier = modifier.testTag("player_full_screen").semantics { role = Role.Button; contentDescription = "全屏观看" }) {
         Row(Modifier.padding(horizontal = 13.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(AppIcons.ScreenRotation, null, modifier = Modifier.size(17.dp))

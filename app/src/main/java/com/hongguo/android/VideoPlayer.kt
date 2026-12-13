@@ -152,6 +152,8 @@ internal class ImmersivePlaybackHandoff {
         internal set
     var surfaceViewport: Rect? by mutableStateOf(null)
         private set
+    var surfaceAspectMode by mutableStateOf(PlayerAspectMode.FIT)
+        private set
 
     fun isSurfaceRoute(cardId: String): Boolean = route?.cardId == cardId
     fun hasSurfaceFor(cardId: String): Boolean = surfaceCardId == cardId
@@ -172,6 +174,7 @@ internal class ImmersivePlaybackHandoff {
     fun attachSurface(player: ExoPlayer, cardId: String) {
         if (surfacePlayer === player) return
         surfaceViewport = null
+        surfaceAspectMode = PlayerAspectMode.FIT
         surfaceHasFrame = false
         surfacePlayer = player
         surfaceCardId = cardId
@@ -181,8 +184,11 @@ internal class ImmersivePlaybackHandoff {
         if (surfacePlayer === player) surfaceHasFrame = true
     }
 
-    fun updateSurfaceViewport(player: ExoPlayer, bounds: Rect?) {
-        if (surfacePlayer === player) surfaceViewport = bounds
+    // Home and the episode screen reuse one PlayerView. Returning it to Home restores the full picture.
+    fun updateSurfaceViewport(player: ExoPlayer, bounds: Rect?, aspectMode: PlayerAspectMode = PlayerAspectMode.FIT) {
+        if (surfacePlayer !== player) return
+        surfaceViewport = bounds
+        surfaceAspectMode = aspectMode
     }
 
     fun detachSurface(player: ExoPlayer) {
@@ -190,6 +196,7 @@ internal class ImmersivePlaybackHandoff {
         surfacePlayer = null
         surfaceCardId = null
         surfaceViewport = null
+        surfaceAspectMode = PlayerAspectMode.FIT
         surfaceHasFrame = false
     }
 
@@ -944,7 +951,7 @@ internal fun ImmersiveVideoHost(handoff: ImmersivePlaybackHandoff, content: @Com
         Box(Modifier.fillMaxSize().background(Color.Black))
         if (player != null) {
             VideoSurface(VideoPlaybackUi(player = player, isPlaying = playing), placement, keepContentOnReset = true,
-                handoff = handoff)
+                handoff = handoff, aspectMode = handoff.surfaceAspectMode)
         }
         CompositionLocalProvider(LocalImmersiveSurfaceHosted provides true, content = content)
     }
@@ -953,16 +960,19 @@ internal fun ImmersiveVideoHost(handoff: ImmersivePlaybackHandoff, content: @Com
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
 internal fun VideoSurface(playback: VideoPlaybackUi, modifier: Modifier = Modifier, keepContentOnReset: Boolean = false,
-                          handoff: ImmersivePlaybackHandoff? = null) {
+                          handoff: ImmersivePlaybackHandoff? = null, aspectMode: PlayerAspectMode = PlayerAspectMode.FIT) {
     AndroidView(factory = { context ->
         PlayerView(context).apply {
             useController = false
-            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
             setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
             setKeepContentOnPlayerReset(keepContentOnReset)
             player = playback.player
         }
     }, update = { view ->
+        view.resizeMode = when (aspectMode) {
+            PlayerAspectMode.FIT -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+            PlayerAspectMode.ZOOM -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+        }
         view.setKeepContentOnPlayerReset(keepContentOnReset)
         if (view.player !== playback.player) view.player = playback.player
         handoff?.bindSurfaceView(view)

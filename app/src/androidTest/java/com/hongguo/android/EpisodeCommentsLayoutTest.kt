@@ -21,6 +21,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
 import androidx.media3.common.Player
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import androidx.test.espresso.Espresso.onView
 import androidx.test.espresso.matcher.ViewMatchers.isAssignableFrom
@@ -60,13 +61,14 @@ class EpisodeCommentsLayoutTest {
         val state = HongguoUiState(
             detail = detail,
             playerOpen = true,
+            playerAspectMode = PlayerAspectMode.ZOOM,
             firstFrameRendered = true,
             video = PreparedVideo(episode.id, media.absolutePath, 1),
             danmaku = DanmakuSettings(enabled = false),
         )
         compose.setContent { HongguoTheme(applyToWindow = false) { EpisodePlayerScreen(state, model) } }
         compose.onNodeWithTag("player_view").assertIsDisplayed()
-        val player = attachedPlayer()
+        val player = attachedPlayer(AspectRatioFrameLayout.RESIZE_MODE_ZOOM)
         compose.waitUntil(8_000) { compose.runOnIdle { player.isPlaying } }
         val originalStage = bounds("player_video_stage")
         val originalSurface = bounds("player_view")
@@ -80,13 +82,13 @@ class EpisodeCommentsLayoutTest {
         assertTrue("Comments must reduce the stage height", smallerStage.height < originalStage.height)
         assertTrue("The actual video surface must also shrink", bounds("player_view").height < originalSurface.height)
         assertEquals("The drawer begins below the picture", smallerStage.bottom, bounds("episodeComments.drawer").top, 2f)
-        assertSame("Opening the drawer must not replace the player", player, attachedPlayer())
+        assertSame("Opening the drawer must not replace the player", player, attachedPlayer(AspectRatioFrameLayout.RESIZE_MODE_FIT))
         compose.waitUntil(8_000) { compose.runOnIdle { player.isPlaying && player.currentPosition > positionBeforeOpen + 200L } }
 
         compose.onNodeWithTag("episodeComments.done").performClick()
         compose.onNodeWithTag("episodeComments.drawer").assertDoesNotExist()
         assertEquals(originalStage.height, bounds("player_video_stage").height, 2f)
-        assertSame(player, attachedPlayer())
+        assertSame(player, attachedPlayer(AspectRatioFrameLayout.RESIZE_MODE_ZOOM))
 
         compose.onNodeWithTag("player_episode_comments").performClick()
         compose.onNodeWithTag("episodeComments.drawer").assertIsDisplayed()
@@ -274,11 +276,13 @@ class EpisodeCommentsLayoutTest {
 
     private fun bounds(tag: String) = compose.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
 
-    private fun attachedPlayer(): Player {
+    private fun attachedPlayer(expectedResizeMode: Int? = null): Player {
         var result: Player? = null
         onView(isAssignableFrom(PlayerView::class.java)).check { view, error ->
             if (error != null) throw error
-            result = (view as PlayerView).player
+            val playerView = view as PlayerView
+            if (expectedResizeMode != null) assertEquals(expectedResizeMode, playerView.resizeMode)
+            result = playerView.player
         }
         return requireNotNull(result)
     }

@@ -35,6 +35,15 @@ internal val PlaybackQualities = listOf("", "480p", "720p", "1080p")
 
 internal fun playbackQualityLabel(quality: String): String = quality.ifEmpty { "自动" }
 
+enum class PlayerAspectMode(val key: String, val label: String) {
+    FIT("fit", "原始比例"),
+    ZOOM("zoom", "等比铺满");
+
+    companion object {
+        fun fromKey(key: String?): PlayerAspectMode = entries.firstOrNull { it.key == key } ?: FIT
+    }
+}
+
 /** Notice when a manually chosen quality had to fall back to a nearby available track. */
 internal fun qualityFallbackNotice(requested: String, actualDefinition: String): String? {
     if (requested.isEmpty() || actualDefinition.isBlank()) return null

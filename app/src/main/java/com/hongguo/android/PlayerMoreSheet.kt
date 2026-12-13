@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -81,6 +83,7 @@ internal fun PlayerMoreContent(
     isPortrait: Boolean = true,
     subview: PlayerMoreSubview,
     onSubviewChange: (PlayerMoreSubview) -> Unit,
+    onSelectAspectMode: (PlayerAspectMode) -> Unit,
     onSelectQuality: (String) -> Unit,
     onSelectSpeed: (Float) -> Unit,
     onToggleBackgroundPlayback: () -> Unit,
@@ -115,6 +118,7 @@ internal fun PlayerMoreContent(
                 isPortrait = isPortrait,
                 onOpenTimer = { onSubviewChange(PlayerMoreSubview.TIMER) },
                 onOpenDanmaku = { onSubviewChange(PlayerMoreSubview.DANMAKU) },
+                onSelectAspectMode = onSelectAspectMode,
                 onSelectQuality = onSelectQuality,
                 onSelectSpeed = onSelectSpeed,
                 onToggleBackgroundPlayback = onToggleBackgroundPlayback,
@@ -164,6 +168,7 @@ private fun MoreMainView(
     isPortrait: Boolean,
     onOpenTimer: () -> Unit,
     onOpenDanmaku: () -> Unit,
+    onSelectAspectMode: (PlayerAspectMode) -> Unit,
     onSelectQuality: (String) -> Unit,
     onSelectSpeed: (Float) -> Unit,
     onToggleBackgroundPlayback: () -> Unit,
@@ -296,6 +301,30 @@ private fun MoreMainView(
         }
     }
 
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(MoreSheetCardBg)
+            .border(1.dp, MoreSheetBorder, RoundedCornerShape(16.dp))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Text("画面比例", color = Color.White.copy(alpha = 0.92f), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+        Row(Modifier.weight(1f).moreSegmentTrack(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            PlayerAspectMode.entries.forEach { mode ->
+                MoreSegmentItem(
+                    text = mode.label,
+                    selected = state.playerAspectMode == mode,
+                    tag = "player_aspect_${mode.key}",
+                    modifier = Modifier.weight(1f),
+                    onClick = { onSelectAspectMode(mode) },
+                )
+            }
+        }
+    }
+
     // Quality grouped card
     if (!state.offlinePlayback) Column(
         Modifier
@@ -310,15 +339,7 @@ private fun MoreMainView(
             Text("清晰度", color = Color.White.copy(alpha = 0.92f), fontSize = 12.sp, fontWeight = FontWeight.Medium)
             Text(moreQualityHint(state.playbackQuality), color = Color.White.copy(alpha = 0.50f), fontSize = 11.sp)
         }
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(MoreSheetTrackBg)
-                .border(1.dp, Color.White.copy(alpha = 0.05f), RoundedCornerShape(12.dp))
-                .padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
+        Row(Modifier.fillMaxWidth().moreSegmentTrack(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             MoreQualityOrder.forEach { quality ->
                 val selected = state.playbackQuality == quality
                 MoreSegmentItem(
@@ -346,15 +367,7 @@ private fun MoreMainView(
             Text("播放倍速", color = Color.White.copy(alpha = 0.92f), fontSize = 12.sp, fontWeight = FontWeight.Medium)
             Text("长按画面临时 ${playbackSpeedLabel(holdSpeed)}", color = Color.White.copy(alpha = 0.48f), fontSize = 11.sp)
         }
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(MoreSheetTrackBg)
-                .border(1.dp, Color.White.copy(alpha = 0.05f), RoundedCornerShape(12.dp))
-                .padding(4.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
+        Column(Modifier.fillMaxWidth().moreSegmentTrack(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             PlaybackSpeeds.chunked(4).forEach { rowSpeeds ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     rowSpeeds.forEach { speed ->
@@ -418,6 +431,13 @@ private fun MoreActionTile(
     }
 }
 
+private fun Modifier.moreSegmentTrack() = this
+    .selectableGroup()
+    .clip(RoundedCornerShape(12.dp))
+    .background(MoreSheetTrackBg)
+    .border(1.dp, Color.White.copy(alpha = 0.05f), RoundedCornerShape(12.dp))
+    .padding(4.dp)
+
 @Composable
 private fun MoreSegmentItem(
     text: String,
@@ -436,7 +456,7 @@ private fun MoreSegmentItem(
                 else Modifier
             )
             .testTag(tag)
-            .clickable(onClick = onClick),
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Text(

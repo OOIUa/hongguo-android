@@ -19,6 +19,7 @@ import androidx.core.view.allViews
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.Player
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.hongguo.api.core.Safeguards
@@ -62,6 +63,7 @@ class ImmersivePlaybackResumeTest {
                 model.setThemeStyle(AppThemeStyle.IMMERSIVE)
                 model.setAutoPlayNext(false)
                 model.setPlaybackSpeed(1.25f)
+                model.setPlayerAspectMode(PlayerAspectMode.ZOOM)
                 model.setPreloadNext(false)
                 model.setDanmakuEnabled(false)
                 // Simulate losing the original preview source while this recommendation list is still open.
@@ -85,6 +87,7 @@ class ImmersivePlaybackResumeTest {
             val previewSurface = awaitPlayingSurface { !model.state.value.playerOpen }
             val preview = previewSurface.player
             compose.runOnIdle {
+                assertEquals(AspectRatioFrameLayout.RESIZE_MODE_FIT, previewSurface.view.resizeMode)
                 assertTrue("A newly prepared source must start at the previous feed checkpoint", preview.currentPosition >= 5_200L)
             }
             var surfaceDestroyed = false
@@ -115,6 +118,7 @@ class ImmersivePlaybackResumeTest {
             compose.runOnIdle {
                 fullscreen.removeListener(stateListener)
                 assertSameSurface(previewSurface, fullscreenSurface)
+                assertEquals(AspectRatioFrameLayout.RESIZE_MODE_ZOOM, fullscreenSurface.view.resizeMode)
                 assertFalse("Opening full screen must not destroy the video surface", surfaceDestroyed)
                 assertSame("Opening full screen must reuse the buffered preview player", preview, fullscreen)
                 assertEquals("Opening full screen must keep the active media item", previewMediaId, fullscreen.currentMediaItem?.mediaId)
@@ -144,6 +148,7 @@ class ImmersivePlaybackResumeTest {
             compose.onNodeWithTag("immersive_poster_0").assertDoesNotExist()
             compose.runOnIdle {
                 assertSameSurface(previewSurface, resumedSurface)
+                assertEquals(AspectRatioFrameLayout.RESIZE_MODE_FIT, resumedSurface.view.resizeMode)
                 assertNull(model.state.value.sessionPlaybackSpeed)
                 assertEquals(1f, resumed.playbackParameters.speed, .001f)
                 assertFalse("Returning to the feed must not destroy the video surface", surfaceDestroyed)
@@ -163,6 +168,7 @@ class ImmersivePlaybackResumeTest {
             val reopened = reopenedSurface.player
             compose.runOnIdle {
                 assertSameSurface(previewSurface, reopenedSurface)
+                assertEquals(AspectRatioFrameLayout.RESIZE_MODE_ZOOM, reopenedSurface.view.resizeMode)
                 assertNull(model.state.value.sessionPlaybackSpeed)
                 assertEquals(1.25f, reopened.playbackParameters.speed, .001f)
                 assertFalse("Reopening must not destroy the video surface", surfaceDestroyed)
@@ -178,6 +184,7 @@ class ImmersivePlaybackResumeTest {
                 model.removeHistory(card.id)
                 model.setThemeStyle(preferences.themeStyle)
                 model.setPlaybackSpeed(preferences.playbackSpeed)
+                model.setPlayerAspectMode(preferences.playerAspectMode)
                 model.setAutoPlayNext(preferences.autoPlayNext)
                 model.setPreloadNext(preferences.preloadNext)
                 model.setDanmakuEnabled(preferences.danmaku.enabled)

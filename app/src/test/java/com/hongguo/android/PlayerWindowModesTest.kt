@@ -7,6 +7,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PlayerWindowModesTest {
+    @Test fun aspectModeRestoresKnownChoicesAndDefaultsToTheWholePicture() {
+        assertEquals(PlayerAspectMode.FIT, PlayerAspectMode.fromKey(null))
+        assertEquals(PlayerAspectMode.FIT, PlayerAspectMode.fromKey("unknown"))
+        assertEquals(PlayerAspectMode.FIT, PlayerAspectMode.fromKey("fit"))
+        assertEquals(PlayerAspectMode.ZOOM, PlayerAspectMode.fromKey("zoom"))
+    }
+
     @Test fun onlyWidePicturesOfferFullScreen() {
         assertTrue(isLandscapeVideo(1920, 1080))
         assertFalse(isLandscapeVideo(1080, 1920))

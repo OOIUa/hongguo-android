@@ -164,6 +164,8 @@ internal class RecentFeedFrames(
             val view = handoff.renderedView(cardId, player) ?: return@repeat
             val surface = view.videoSurfaceView as? SurfaceView ?: return@repeat
             if (!surface.isAttachedToWindow || !surface.holder.surface.isValid || view.width <= 0 || view.height <= 0) return@repeat
+            // Returning from a zoomed episode can leave the shared surface oversized until the next layout.
+            if (surface.width > view.width || surface.height > view.height) return@repeat
             val placement = FeedFramePlacement.measured(view, surface)
             val bitmap = copyVideoFrame(surface) ?: return@repeat
             if (activeGeneration != generation || handoff.renderedView(cardId, player) !== view ||
