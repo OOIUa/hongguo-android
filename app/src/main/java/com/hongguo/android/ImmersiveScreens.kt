@@ -83,7 +83,6 @@ import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -122,6 +121,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.hongguo.account.AccountSessionStatus
 import com.hongguo.account.AccountViewModel
 import kotlinx.coroutines.CancellationException
+import kotlin.math.roundToInt
 
 /* ---------------------------------------------------------------------------------------------
  * B · 沉浸暗场: video-first, dark. Home is a vertical full-screen feed, 剧场 holds ranking and
@@ -228,7 +228,8 @@ internal fun ImmersiveHome(
                 }
                 CoverPreloadEffect(items, { pager.currentPage }, { items.size })
                 // The settled page is the only feed card that can play or claim the returned player.
-                val settledCard = items.getOrNull(pager.settledPage)
+                val settledPage = pager.settledPage
+                val settledCard = items.getOrNull(settledPage)
                 LaunchedEffect(settledCard?.id) {
                     settledCard?.id?.let(model::onHomeCardViewed)
                 }
@@ -267,6 +268,17 @@ internal fun ImmersiveHome(
                     else null
                 }
                 val commentsCard = settledCard?.takeIf { commentsVisible && it.id == commentsCardId }
+                if (LocalImmersiveSurfaceHosted.current && preview.player != null && commentsCard == null) {
+                    // Keep the playing page as the anchor even after the drag crosses the halfway point.
+                    // Use the pager's stride, since the full-size video host can extend behind the bottom bar.
+                    DisposableEffect(preview.player, pager, settledPage) {
+                        val unfollow = model.immersivePlayback.followFeedPage(preview.player) {
+                            val distance = settledPage - pager.currentPage - pager.currentPageOffsetFraction
+                            (distance * pager.layoutInfo.pageSize).roundToInt()
+                        }
+                        onDispose(unfollow)
+                    }
+                }
                 LaunchedEffect(settledCard?.id, commentsCardId) {
                     if (commentsCardId != null && commentsCardId != settledCard?.id) {
                         commentsRequested = false
@@ -481,12 +493,9 @@ private fun ImmersiveFeedPage(card: DramaCard, page: Int, favorite: Boolean, wat
     val surfaceHosted = LocalImmersiveSurfaceHosted.current
     val sharedSurface = surfaceHosted && model.immersivePlayback.hasSurfaceFor(card.id)
     val sharedPicture = sharedSurface && model.immersivePlayback.surfaceHasFrame
-    val viewport = if (sharedSurface && playing != null) {
-        if (commentsVisible) Modifier.onGloballyPositioned {
+    val viewport = if (sharedSurface && playing != null && commentsVisible) {
+        Modifier.onGloballyPositioned {
             model.immersivePlayback.updateSurfaceViewport(playing, Rect(it.positionInRoot(), it.size.toSize()))
-        } else {
-            SideEffect { model.immersivePlayback.updateSurfaceViewport(playing, null) }
-            Modifier
         }
     } else Modifier
     val wide = isWideLayout()

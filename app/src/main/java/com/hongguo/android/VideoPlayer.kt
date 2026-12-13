@@ -154,6 +154,8 @@ internal class ImmersivePlaybackHandoff {
         private set
     var surfaceAspectMode by mutableStateOf(PlayerAspectMode.FIT)
         private set
+    var feedOffsetY by mutableStateOf<(() -> Int)?>(null)
+        private set
 
     fun isSurfaceRoute(cardId: String): Boolean = route?.cardId == cardId
     fun hasSurfaceFor(cardId: String): Boolean = surfaceCardId == cardId
@@ -173,6 +175,7 @@ internal class ImmersivePlaybackHandoff {
 
     fun attachSurface(player: ExoPlayer, cardId: String) {
         if (surfacePlayer === player) return
+        feedOffsetY = null
         surfaceViewport = null
         surfaceAspectMode = PlayerAspectMode.FIT
         surfaceHasFrame = false
@@ -184,9 +187,18 @@ internal class ImmersivePlaybackHandoff {
         if (surfacePlayer === player) surfaceHasFrame = true
     }
 
+    /** Read the scroll position during placement, without resizing the video or recomposing on each frame. */
+    fun followFeedPage(player: ExoPlayer, offsetY: () -> Int): () -> Unit {
+        if (surfacePlayer !== player) return {}
+        updateSurfaceViewport(player, null)
+        feedOffsetY = offsetY
+        return { if (feedOffsetY === offsetY) feedOffsetY = null }
+    }
+
     // Home and the episode screen reuse one PlayerView. Returning it to Home restores the full picture.
     fun updateSurfaceViewport(player: ExoPlayer, bounds: Rect?, aspectMode: PlayerAspectMode = PlayerAspectMode.FIT) {
         if (surfacePlayer !== player) return
+        feedOffsetY = null
         surfaceViewport = bounds
         surfaceAspectMode = aspectMode
     }
@@ -195,6 +207,7 @@ internal class ImmersivePlaybackHandoff {
         if (surfacePlayer !== player) return
         surfacePlayer = null
         surfaceCardId = null
+        feedOffsetY = null
         surfaceViewport = null
         surfaceAspectMode = PlayerAspectMode.FIT
         surfaceHasFrame = false
@@ -943,7 +956,9 @@ internal fun ImmersiveVideoHost(handoff: ImmersivePlaybackHandoff, content: @Com
     },
         contentAlignment = Alignment.TopStart) {
         val viewport = handoff.surfaceViewport
-        val placement = if (viewport == null) Modifier.fillMaxSize() else with(density) {
+        val placement = if (viewport == null) {
+            Modifier.fillMaxSize().offset { IntOffset(0, handoff.feedOffsetY?.invoke() ?: 0) }
+        } else with(density) {
             Modifier.offset {
                 IntOffset((viewport.left - origin.x).roundToInt(), (viewport.top - origin.y).roundToInt())
             }.requiredSize(viewport.width.toDp(), viewport.height.toDp())
