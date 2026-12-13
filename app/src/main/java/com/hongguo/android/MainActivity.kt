@@ -302,11 +302,7 @@ class MainActivity : ComponentActivity() {
                                         HomeScreen(state, model)
                                     }
                                 }
-                                AppTab.CATEGORY -> when (layout) {
-                                    AppThemeStyle.IMMERSIVE -> ImmersiveTheater(state, model)
-                                    AppThemeStyle.CARDS -> CardsDiscover(state, model)
-                                    AppThemeStyle.WARM -> CategoryScreen(state, model)
-                                }
+                                AppTab.CATEGORY -> DiscoverScreen(state, model, layout)
                                 AppTab.RANK -> RankScreen(state, model)
                                 AppTab.NEW_DRAMA_CALENDAR -> NewDramaCalendarScreen(model, accountModel)
                                 AppTab.SEARCH -> SearchScreen(state, model,

@@ -64,10 +64,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -846,10 +844,12 @@ private fun RailAction(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun ImmersiveTheater(state: HongguoUiState, model: HongguoViewModel) {
-    var showFilters by rememberSaveable { mutableStateOf(false) }
+internal fun ImmersiveTheater(
+    state: HongguoUiState,
+    model: HongguoViewModel,
+    header: @Composable (stacked: Boolean) -> Unit,
+) {
     val items = state.category.items
     val ranked = items.take(5)
     val grid = rememberLazyGridState()
@@ -866,17 +866,7 @@ internal fun ImmersiveTheater(state: HongguoUiState, model: HongguoViewModel) {
             horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             if (!headerInLeft) {
                 item(key = "theater_header", span = { GridItemSpan(maxLineSpan) }) {
-                    DiscoverSharedHeader(
-                        state = state,
-                        model = model,
-                        searchTag = "theater_search",
-                        calendarTag = "theater_calendar",
-                        rankTag = "theater_rank",
-                        genreTagPrefix = "theater_genre_",
-                        filterTag = "theater_filters",
-                        stacked = false,
-                        onOpenFilters = { showFilters = true },
-                    )
+                    header(false)
                 }
                 if (ranked.isNotEmpty()) {
                     item(key = "theater_top5", span = { GridItemSpan(maxLineSpan) }) {
@@ -921,17 +911,7 @@ internal fun ImmersiveTheater(state: HongguoUiState, model: HongguoViewModel) {
             left = {
                 Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    DiscoverSharedHeader(
-                        state = state,
-                        model = model,
-                        searchTag = "theater_search",
-                        calendarTag = "theater_calendar",
-                        rankTag = "theater_rank",
-                        genreTagPrefix = "theater_genre_",
-                        filterTag = "theater_filters",
-                        stacked = true,
-                        onOpenFilters = { showFilters = true },
-                    )
+                    header(true)
                     if (ranked.isNotEmpty()) TheaterTopFiveRail(ranked, model, compact = true)
                 }
             },
@@ -940,10 +920,6 @@ internal fun ImmersiveTheater(state: HongguoUiState, model: HongguoViewModel) {
         )
     } else {
         Results(headerInLeft = false)
-    }
-    // Swiping the sheet away discards unapplied choices; otherwise auto-loading and retry would be blocked by a hidden draft.
-    if (showFilters) ModalBottomSheet(onDismissRequest = { model.discardBrowseDraft(); showFilters = false }, containerColor = CardSurface) {
-        FilterSheetContent(state, model) { showFilters = false }
     }
 }
 

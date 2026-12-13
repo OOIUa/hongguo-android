@@ -39,10 +39,8 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -51,11 +49,8 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableStateSetOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -275,10 +270,12 @@ private fun CardsLoading(label: String) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun CardsDiscover(state: HongguoUiState, model: HongguoViewModel) {
-    var showFilters by rememberSaveable { mutableStateOf(false) }
+internal fun CardsDiscover(
+    state: HongguoUiState,
+    model: HongguoViewModel,
+    header: @Composable (stacked: Boolean) -> Unit,
+) {
     val items = state.category.items
     val wide = isWideLayout()
     val portraitList = rememberLazyListState()
@@ -292,17 +289,7 @@ internal fun CardsDiscover(state: HongguoUiState, model: HongguoViewModel) {
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (!wide) {
                 item(key = "cards_discover_header") {
-                    DiscoverSharedHeader(
-                        state = state,
-                        model = model,
-                        searchTag = "cards_discover_search",
-                        calendarTag = "cards_discover_calendar",
-                        rankTag = "cards_discover_rank",
-                        genreTagPrefix = "cards_genre_",
-                        filterTag = "cards_filters",
-                        stacked = false,
-                        onOpenFilters = { showFilters = true },
-                    )
+                    header(false)
                 }
             }
             if (state.category.loading && items.isEmpty()) item { CardsLoading("正在读取剧集…") }
@@ -391,27 +378,13 @@ internal fun CardsDiscover(state: HongguoUiState, model: HongguoViewModel) {
             left = {
                 Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    DiscoverSharedHeader(
-                        state = state,
-                        model = model,
-                        searchTag = "cards_discover_search",
-                        calendarTag = "cards_discover_calendar",
-                        rankTag = "cards_discover_rank",
-                        genreTagPrefix = "cards_genre_",
-                        filterTag = "cards_filters",
-                        stacked = true,
-                        onOpenFilters = { showFilters = true },
-                    )
+                    header(true)
                 }
             },
             right = { results() },
         )
     } else {
         results()
-    }
-    // Swiping the sheet away discards unapplied choices, so quick chips and auto-loading keep working on what is shown.
-    if (showFilters) ModalBottomSheet(onDismissRequest = { model.discardBrowseDraft(); showFilters = false }, containerColor = CardSurface) {
-        FilterSheetContent(state, model) { showFilters = false }
     }
 }
 

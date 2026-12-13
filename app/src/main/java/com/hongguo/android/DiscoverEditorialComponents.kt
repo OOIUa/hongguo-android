@@ -2,6 +2,7 @@
 package com.hongguo.android
 
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -27,11 +28,19 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -40,6 +49,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
@@ -47,6 +57,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -55,6 +66,52 @@ internal val DiscoverGenres = listOf(
     "comic_series" to "漫剧",
     "ai_series" to "AI 剧",
 )
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun DiscoverScreen(state: HongguoUiState, model: HongguoViewModel, layout: AppThemeStyle) {
+    var showFilters by rememberSaveable { mutableStateOf(false) }
+    val genre = state.browseDraft.genre
+    val index = DiscoverGenres.indexOfFirst { it.first == genre }.coerceAtLeast(0)
+    val direction = if (LocalLayoutDirection.current == LayoutDirection.Rtl) 1f else -1f
+    var drag by remember { mutableFloatStateOf(0f) }
+    val position = animateFloatAsState(
+        targetValue = (index + drag).coerceIn(0f, DiscoverGenres.lastIndex.toFloat()),
+        animationSpec = if (drag == 0f) ChannelScrollSpec else snap(),
+        visibilityThreshold = 0.001f,
+        label = "discover_genre",
+    )
+    val header: @Composable (Boolean) -> Unit = { stacked ->
+        DiscoverSharedHeader(state, model, layout, index, { position.value }, stacked) { showFilters = true }
+    }
+    Box(
+        Modifier.fillMaxSize().channelSwipe(
+            enabled = state.tab == AppTab.CATEGORY && state.selectedCard == null && !showFilters,
+            onDrag = { drag = it * direction },
+            onSwitch = { dx ->
+                val next = index + if (dx * direction > 0f) 1 else -1
+                DiscoverGenres.getOrNull(next)?.let { model.changeGenre(it.first) }
+            },
+        ),
+    ) {
+        // Switching genres starts a fresh list. Opening details and returning keeps the scroll position.
+        key(genre) {
+            when (layout) {
+                AppThemeStyle.IMMERSIVE -> ImmersiveTheater(state, model, header)
+                AppThemeStyle.CARDS -> CardsDiscover(state, model, header)
+                AppThemeStyle.WARM -> CategoryScreen(state, model, header)
+            }
+        }
+    }
+    if (showFilters) {
+        ModalBottomSheet(
+            onDismissRequest = { model.discardBrowseDraft(); showFilters = false },
+            containerColor = CardSurface,
+        ) {
+            FilterSheetContent(state, model) { showFilters = false }
+        }
+    }
+}
 
 /** Gold / silver / bronze medal tones for top-3 rank badges, tuned for light and dark palettes. */
 @Composable
@@ -76,25 +133,21 @@ internal fun editorialRankMedalColor(rank: Int): Color {
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun DiscoverSharedHeader(
+private fun DiscoverSharedHeader(
     state: HongguoUiState,
     model: HongguoViewModel,
-    searchTag: String,
-    calendarTag: String,
-    rankTag: String,
-    genreTagPrefix: String,
-    filterTag: String,
-    stacked: Boolean = false,
+    layout: AppThemeStyle,
+    genreIndex: Int,
+    genrePosition: () -> Float,
+    stacked: Boolean,
     onOpenFilters: () -> Unit,
 ) {
     val palette = LocalHongguoPalette.current
-    val genreIndex = DiscoverGenres.indexOfFirst { it.first == state.browseDraft.genre }.coerceAtLeast(0)
-    val genrePosition by animateFloatAsState(
-        targetValue = genreIndex.toFloat(),
-        animationSpec = ChannelScrollSpec,
-        visibilityThreshold = 0.001f,
-        label = "discover_genre",
-    )
+    val (entryPrefix, genreTagPrefix, filterTag) = when (layout) {
+        AppThemeStyle.WARM -> Triple("category_", "genre_", "toggle_filters")
+        AppThemeStyle.IMMERSIVE -> Triple("theater_", "theater_genre_", "theater_filters")
+        AppThemeStyle.CARDS -> Triple("cards_discover_", "cards_genre_", "cards_filters")
+    }
     val appliedCount = state.browseApplied.options.values.count { it.isNotBlank() }
     val quickGroup = state.filterGroups.firstOrNull { it.key == "theme" }
         ?: state.filterGroups.firstOrNull { it.key == "sort" }
@@ -114,7 +167,7 @@ internal fun DiscoverSharedHeader(
             ChannelTabs(
                 channels = DiscoverGenres,
                 selectedIndex = genreIndex,
-                position = { genrePosition },
+                position = genrePosition,
                 label = { it.second },
                 tag = { genreTagPrefix + it.first },
                 modifier = Modifier.weight(1f),
@@ -124,7 +177,7 @@ internal fun DiscoverSharedHeader(
                 onClick = { model.selectTab(AppTab.SEARCH) },
                 shape = CircleShape,
                 color = Cream,
-                modifier = Modifier.heightIn(min = 38.dp).testTag(searchTag),
+                modifier = Modifier.heightIn(min = 38.dp).testTag(entryPrefix + "search"),
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
@@ -161,7 +214,7 @@ internal fun DiscoverSharedHeader(
                 icon = AppIcons.CalendarMonth,
                 gradient = calGradient,
                 tint = calTint,
-                tag = calendarTag,
+                tag = entryPrefix + "calendar",
                 onClick = model::openNewDramaCalendar,
             )
             DiscoverQuickEntryCard(
@@ -170,7 +223,7 @@ internal fun DiscoverSharedHeader(
                 icon = AppIcons.Leaderboard,
                 gradient = rankGradient,
                 tint = rankTint,
-                tag = rankTag,
+                tag = entryPrefix + "rank",
                 onClick = model::openRank,
             )
         }

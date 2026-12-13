@@ -37,18 +37,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -205,10 +200,12 @@ internal fun WatchProgress(entry: LibraryEntry, modifier: Modifier = Modifier, t
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun CategoryScreen(state: HongguoUiState, model: HongguoViewModel) {
-    var showFilters by rememberSaveable { mutableStateOf(false) }
+internal fun CategoryScreen(
+    state: HongguoUiState,
+    model: HongguoViewModel,
+    header: @Composable (stacked: Boolean) -> Unit,
+) {
     val items = state.category.items
     val columns = warmColumns()
     val wide = isWideLayout()
@@ -236,17 +233,7 @@ internal fun CategoryScreen(state: HongguoUiState, model: HongguoViewModel) {
         ) {
             if (!headerInLeft) {
                 item(key = "category_header", span = { GridItemSpan(maxLineSpan) }) {
-                    DiscoverSharedHeader(
-                        state = state,
-                        model = model,
-                        searchTag = "category_search",
-                        calendarTag = "category_calendar",
-                        rankTag = "category_rank",
-                        genreTagPrefix = "genre_",
-                        filterTag = "toggle_filters",
-                        stacked = false,
-                        onOpenFilters = { showFilters = true },
-                    )
+                    header(false)
                 }
             }
             if (state.category.loading && items.isEmpty()) {
@@ -294,32 +281,13 @@ internal fun CategoryScreen(state: HongguoUiState, model: HongguoViewModel) {
                     Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    DiscoverSharedHeader(
-                        state = state,
-                        model = model,
-                        searchTag = "category_search",
-                        calendarTag = "category_calendar",
-                        rankTag = "category_rank",
-                        genreTagPrefix = "genre_",
-                        filterTag = "toggle_filters",
-                        stacked = true,
-                        onOpenFilters = { showFilters = true },
-                    )
+                    header(true)
                 }
             },
             right = { Results(headerInLeft = true) },
         )
     } else {
         Results(headerInLeft = false)
-    }
-
-    if (showFilters) {
-        ModalBottomSheet(
-            onDismissRequest = { model.discardBrowseDraft(); showFilters = false },
-            containerColor = CardSurface,
-        ) {
-            FilterSheetContent(state, model) { showFilters = false }
-        }
     }
 }
 
