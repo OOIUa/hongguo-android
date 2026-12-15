@@ -25,12 +25,10 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
-import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -160,7 +158,7 @@ internal class ImmersivePlaybackHandoff {
         private set
     private var surfaceCardId: String? by mutableStateOf(null)
     private var hostedView: WeakReference<PlayerView>? = null
-    var hostBoundsInWindow by mutableStateOf(Rect.Zero)
+    var hostBoundsInRoot by mutableStateOf(Rect.Zero)
         internal set
     var surfaceViewport: Rect? by mutableStateOf(null)
         private set
@@ -200,9 +198,9 @@ internal class ImmersivePlaybackHandoff {
     }
 
     /** Read the scroll position during placement, without resizing the video or recomposing on each frame. */
-    fun followFeedPage(player: ExoPlayer, offsetY: () -> Int): () -> Unit {
+    fun followFeedPage(player: ExoPlayer, viewport: Rect?, offsetY: () -> Int): () -> Unit {
         if (surfacePlayer !== player) return {}
-        updateSurfaceViewport(player, null)
+        updateSurfaceViewport(player, viewport)
         feedOffsetY = offsetY
         return { if (feedOffsetY === offsetY) feedOffsetY = null }
     }
@@ -953,7 +951,6 @@ internal val LocalImmersiveSurfaceHosted = staticCompositionLocalOf { false }
 internal fun ImmersiveVideoHost(handoff: ImmersivePlaybackHandoff, content: @Composable () -> Unit) {
     val player = handoff.surfacePlayer
     var playing by remember(player) { mutableStateOf(player?.isPlaying == true) }
-    var origin by remember { mutableStateOf(Offset.Zero) }
     val density = LocalDensity.current
     DisposableEffect(player) {
         val listener = object : Player.Listener {
@@ -963,18 +960,20 @@ internal fun ImmersiveVideoHost(handoff: ImmersivePlaybackHandoff, content: @Com
         onDispose { player?.removeListener(listener) }
     }
     Box(Modifier.fillMaxSize().clipToBounds().onGloballyPositioned {
-        origin = it.positionInRoot()
-        handoff.hostBoundsInWindow = Rect(it.positionInWindow(), it.size.toSize())
+        handoff.hostBoundsInRoot = Rect(it.positionInRoot(), it.size.toSize())
     },
         contentAlignment = Alignment.TopStart) {
         val viewport = handoff.surfaceViewport
-        val placement = if (viewport == null) {
-            Modifier.fillMaxSize().offset { IntOffset(0, handoff.feedOffsetY?.invoke() ?: 0) }
-        } else with(density) {
-            Modifier.offset {
-                IntOffset((viewport.left - origin.x).roundToInt(), (viewport.top - origin.y).roundToInt())
-            }.requiredSize(viewport.width.toDp(), viewport.height.toDp())
+        val size = if (viewport == null) Modifier.fillMaxSize() else with(density) {
+            Modifier.requiredSize(viewport.width.toDp(), viewport.height.toDp())
         }
+        val placement = Modifier.offset {
+            val dy = handoff.feedOffsetY?.invoke() ?: 0
+            if (viewport == null) IntOffset(0, dy) else {
+                val origin = viewport.topLeft - handoff.hostBoundsInRoot.topLeft
+                IntOffset(origin.x.roundToInt(), origin.y.roundToInt() + dy)
+            }
+        }.then(size)
         Box(Modifier.fillMaxSize().background(Color.Black))
         if (player != null) {
             VideoSurface(VideoPlaybackUi(player = player, isPlaying = playing), placement, keepContentOnReset = true,

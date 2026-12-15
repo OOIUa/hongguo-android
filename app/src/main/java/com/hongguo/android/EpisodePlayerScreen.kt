@@ -6,12 +6,10 @@ import android.content.res.Configuration
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.shrinkVertically
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.LocalActivity
 import androidx.activity.enableEdgeToEdge
@@ -19,7 +17,6 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.updateTransition
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -754,6 +751,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
 
     EpisodePlayerLayout(
         commentsVisible = showComments && active && !inPip,
+        landscape = landscape,
         transparentVideoStage = sharedSurface,
         onDismissComments = dismissComments,
         modifier = Modifier.clipToBounds().testTag("player_video_stage")
@@ -785,6 +783,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                 accountKey = owner,
                 onLogin = onCommentsLogin,
                 onDismiss = dismissComments,
+                side = landscape,
                 modifier = drawerModifier,
                 loadPage = { cursor -> model.loadEpisodeComments(detail.id, episode.id, cursor, expectedOwner = owner) },
                 sendComment = { text -> model.sendEpisodeComment(detail.id, episode.id, text, expectedOwner = owner) },
@@ -1709,6 +1708,7 @@ private fun PortraitPlayerTopBar(
 @Composable
 private fun EpisodePlayerLayout(
     commentsVisible: Boolean,
+    landscape: Boolean,
     transparentVideoStage: Boolean,
     onDismissComments: () -> Unit,
     modifier: Modifier,
@@ -1716,31 +1716,30 @@ private fun EpisodePlayerLayout(
     playback: @Composable BoxScope.(resizingForComments: Boolean) -> Unit,
 ) {
     BoxWithConstraints(Modifier.fillMaxSize().then(if (transparentVideoStage) Modifier else Modifier.background(Color.Black)).imePadding()
-        .semantics { testTagsAsResourceId = true }) {
-        val drawerHeight = episodeCommentsDrawerHeight(maxHeight)
-        val commentsTransition = updateTransition(commentsVisible, label = "episode_comments")
-        val resizingForComments = commentsVisible || commentsTransition.currentState || commentsTransition.isRunning
-        Column(Modifier.fillMaxSize()) {
-            // Resize the same video surface while the drawer opens and closes.
-            Box(Modifier.weight(1f).fillMaxWidth().then(modifier)) {
-                playback(resizingForComments)
-                if (resizingForComments) {
-                    Box(Modifier.matchParentSize().testTag("player_comment_video")
-                        .clickable(interactionSource = null, indication = null, role = Role.Button, onClick = onDismissComments)
-                        .semantics { contentDescription = "关闭评论" })
-                }
+        .clipToBounds().semantics { testTagsAsResourceId = true }) {
+        // A fraction stays valid when rotation or the keyboard changes the available space.
+        val drawerFraction by animateFloatAsState(
+            targetValue = if (commentsVisible) 1f else 0f,
+            animationSpec = tween(if (commentsVisible) 260 else 220),
+            label = "episode_comments_reveal",
+        )
+        val resizingForComments = commentsVisible || drawerFraction > 0f
+        val layout = episodeCommentsLayout(landscape, drawerFraction)
+        // Change only the modifiers on rotation so both the PlayerView and the draft survive.
+        Box(layout.video.then(modifier)) {
+            playback(resizingForComments)
+            if (resizingForComments) {
+                Box(Modifier.matchParentSize().testTag("player_comment_video")
+                    .clickable(interactionSource = null, indication = null, role = Role.Button, onClick = onDismissComments)
+                    .semantics { contentDescription = "关闭评论" })
             }
-            commentsTransition.AnimatedVisibility(
-                visible = { it },
-                enter = expandVertically(expandFrom = Alignment.Top, animationSpec = tween(260)),
-                exit = shrinkVertically(shrinkTowards = Alignment.Top, animationSpec = tween(220)),
-            ) {
-                Column(Modifier.fillMaxWidth().height(drawerHeight)) {
-                    drawer(Modifier.weight(1f).fillMaxWidth()
-                        .windowInsetsPadding(WindowInsets.displayCutout.union(WindowInsets.navigationBars).only(WindowInsetsSides.Horizontal)))
-                    Spacer(Modifier.fillMaxWidth().background(EpisodeCommentsFooterColor)
-                        .windowInsetsBottomHeight(WindowInsets.navigationBars))
-                }
+        }
+        if (resizingForComments) {
+            Column(layout.drawer) {
+                drawer(Modifier.weight(1f).fillMaxWidth()
+                    .windowInsetsPadding(WindowInsets.displayCutout.union(WindowInsets.navigationBars).only(WindowInsetsSides.Horizontal)))
+                Spacer(Modifier.fillMaxWidth().background(EpisodeCommentsFooterColor)
+                    .windowInsetsBottomHeight(WindowInsets.navigationBars))
             }
         }
     }

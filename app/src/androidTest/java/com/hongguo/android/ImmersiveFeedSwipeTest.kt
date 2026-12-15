@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package com.hongguo.android
 
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.graphics.Rect
 import android.view.SurfaceView
 import android.view.View
@@ -16,6 +18,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.dp
+import androidx.core.view.allViews
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.ui.PlayerView
@@ -24,6 +27,7 @@ import com.hongguo.api.core.Safeguards
 import com.hongguo.api.util.Config
 import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -35,6 +39,21 @@ class ImmersiveFeedSwipeTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     @Test fun playingPictureTracksThePageInBothDirectionsAndReturnsAfterShortDrags() {
+        verifySwipe(landscape = false)
+    }
+
+    @Test fun landscapePictureStaysCenteredBesideTheRailWhileSwipingInBothDirections() {
+        verifySwipe(landscape = true)
+    }
+
+    private fun verifySwipe(landscape: Boolean) {
+        val originalOrientation = compose.activity.requestedOrientation
+        compose.activityRule.scenario.onActivity {
+            it.requestedOrientation = if (landscape) ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
+        val orientation = if (landscape) Configuration.ORIENTATION_LANDSCAPE else Configuration.ORIENTATION_PORTRAIT
+        compose.waitUntil(8_000) { compose.activity.resources.configuration.orientation == orientation }
         val id = System.nanoTime().toULong().toString()
         val cards = (1..2).map { DramaCard("$id$it", "滑动测试 $it", "", 1, "", firstEpisodeVid = "$id${it}1") }
         val home = FeedState(items = cards, loaded = true, hasMore = false)
@@ -55,8 +74,9 @@ class ImmersiveFeedSwipeTest {
                 val state by model.state.collectAsStateWithLifecycle()
                 HongguoTheme(style = AppThemeStyle.IMMERSIVE, applyToWindow = false) {
                     ImmersiveVideoHost(model.immersivePlayback) {
-                        // Leave room for the bottom bar so the pager is shorter than the shared host.
-                        Box(Modifier.fillMaxSize().padding(bottom = 56.dp)) {
+                        // Simulate the portrait bottom bar or a landscape rail with a bottom system inset.
+                        val rail = if (landscape) 72.dp else 0.dp
+                        Box(Modifier.fillMaxSize().padding(start = rail, bottom = 56.dp)) {
                             ImmersiveHome(state.copy(home = home, preloadRecommend = false), model)
                         }
                     }
@@ -64,12 +84,17 @@ class ImmersiveFeedSwipeTest {
             }
 
             val feed = compose.onNodeWithTag("immersive_feed")
+            // In a short landscape window the downward swipe can start over the centered channel tabs.
+            val swipeX = if (landscape) .2f else .5f
             var view = awaitPlayingView(model, cards.first())
             for (page in cards.indices) {
                 val direction = if (page == 0) -1 else 1
                 val before = frame(page, view)
+                val pageHeight = feed.fetchSemanticsNode().size.height
+                if (landscape) assertEquals(pageHeight, before.player.height())
+                else assertEquals(pageHeight + with(compose.density) { 56.dp.roundToPx() }, before.player.height())
                 feed.performTouchInput {
-                    down(center - Offset(0f, height * direction * .3f))
+                    down(Offset(width * swipeX, center.y - height * direction * .3f))
                     repeat(5) { moveBy(Offset(0f, height * direction * .04f), delayMillis = 24) }
                 }
                 try {
@@ -77,7 +102,6 @@ class ImmersiveFeedSwipeTest {
                     // The pager changes its nearest page at halfway. The playing card must keep moving.
                     feed.performTouchInput { moveBy(Offset(0f, height * direction * .4f), delayMillis = 120) }
                     val pastHalf = frame(page, view)
-                    val pageHeight = feed.fetchSemanticsNode().size.height
                     assertTrue((pastHalf.pageY - before.pageY) * direction > pageHeight / 2f)
                     assertFollowsPage(before, pastHalf, direction)
                     feed.performTouchInput { moveBy(Offset(0f, -height * direction * .4f), delayMillis = 120) }
@@ -90,8 +114,9 @@ class ImmersiveFeedSwipeTest {
                 assertEquals(before, frame(page, view))
 
                 feed.performTouchInput {
+                    val anchor = Offset(width * swipeX, center.y)
                     val offset = Offset(0f, height * direction * .32f)
-                    swipe(center - offset, center + offset, 240)
+                    swipe(anchor - offset, anchor + offset, 240)
                 }
                 val target = 1 - page
                 view = awaitPlayingView(model, cards[target])
@@ -101,6 +126,7 @@ class ImmersiveFeedSwipeTest {
             compose.runOnIdle { model.selectTab(AppTab.MINE) }
             compose.waitForIdle()
             files.forEach { it.delete() }
+            compose.activityRule.scenario.onActivity { it.requestedOrientation = originalOrientation }
         }
     }
 
@@ -120,11 +146,23 @@ class ImmersiveFeedSwipeTest {
 
     private fun frame(page: Int, view: PlayerView): Frame {
         compose.waitForIdle()
-        val y = compose.onNodeWithTag("immersive_page_$page").fetchSemanticsNode().positionInRoot.y
+        val node = compose.onNodeWithTag("immersive_page_$page").fetchSemanticsNode()
+        // boundsInWindow clips a partly scrolled page. Keep its full size throughout the drag.
+        val origin = node.positionInWindow
+        val size = node.size
         return compose.runOnIdle {
+            assertSame(view, compose.activity.window.decorView.allViews.filterIsInstance<PlayerView>().single())
             val surface = view.videoSurfaceView as SurfaceView
             assertTrue(view.isAttachedToWindow && surface.holder.surface.isValid)
-            Frame(y, view.windowBounds(), surface.windowBounds())
+            val player = view.windowBounds()
+            val picture = surface.windowBounds()
+            assertEquals(size.width, player.width())
+            // Portrait extends behind the bottom bar. Landscape uses the exact page rectangle.
+            for (bounds in listOf(player, picture)) {
+                assertEquals(origin.x + size.width / 2f, bounds.exactCenterX(), 1f)
+                assertEquals(origin.y + player.height() / 2f, bounds.exactCenterY(), 1f)
+            }
+            Frame(origin.y, player, picture)
         }
     }
 

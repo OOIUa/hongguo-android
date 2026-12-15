@@ -25,4 +25,12 @@ class FeedFramePlacementTest {
         // Rotated PlayerView has a 608x1080 centered picture; the pager starts 100px right and 24px down.
         assertEquals(IntRect(766, -24, 1374, 1056), target)
     }
+
+    @Test fun rotatedPictureFitsTheLandscapePageBesideTheNavigationRail() {
+        val portrait = FeedFramePlacement(IntSize(1080, 2340), IntRect(0, 210, 1080, 2130))
+
+        // The 100px rail is outside the page. The 608px picture is centered in the remaining 2240px.
+        val landscapePage = Rect(0f, 0f, 2240f, 1080f)
+        assertEquals(IntRect(816, 0, 1424, 1080), portrait.inPage(landscapePage, Offset.Zero))
+    }
 }

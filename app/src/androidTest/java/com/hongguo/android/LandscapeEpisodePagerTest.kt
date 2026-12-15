@@ -5,8 +5,10 @@ import android.content.res.Configuration
 import android.view.View
 import android.view.ViewGroup
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.lifecycle.ViewModelProvider
@@ -17,6 +19,7 @@ import java.io.File
 import kotlin.math.abs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -30,7 +33,8 @@ class LandscapeEpisodePagerTest {
     @Test fun centerSwipeMovesTheCurrentVideoBeforeReleaseAndCancelReturnsToIt() {
         val fixtureId = System.nanoTime().toULong().toString()
         val episodes = (1..2).map { Episode("$fixtureId$it", it, "第 $it 集") }
-        val card = DramaCard("$fixtureId", "横屏跟手测试", "", episodes.size, "")
+        // A non-numeric series ID keeps the comments request local.
+        val card = DramaCard("landscape-$fixtureId", "横屏跟手测试", "", episodes.size, "")
         val detail = DramaDetail(card.id, card.title, "", "", episodes)
         val model = compose.runOnIdle { ViewModelProvider(compose.activity)[HongguoViewModel::class.java] }
         val previous = model.state.value
@@ -43,15 +47,31 @@ class LandscapeEpisodePagerTest {
         try {
             writeDownloadFixtureMp4(sources.first())
             sources.first().copyTo(sources.last())
+            compose.runOnIdle { compose.activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT }
+            compose.waitUntil(10_000) { compose.activity.resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT }
             compose.runOnIdle {
                 model.setAutoPlayNext(false)
                 model.setLandscapeMiddleGesture(LandscapeVerticalGesture.SWITCH_EPISODE)
                 model.playFromPreview(card, episodes.first(), 0, preloadedDetail = detail)
             }
             awaitFrame(model, 0)
+            val portraitView = compose.runOnIdle { playerViews(compose.activity.window.decorView).single() }
+            compose.onNodeWithTag("player_episode_comments").performClick()
+            val drawer = compose.onNodeWithTag("episodeComments.drawer")
+            val stage = compose.onNodeWithTag("player_video_stage")
+            drawer.assertIsDisplayed()
+            assertEquals(stage.fetchSemanticsNode().boundsInRoot.bottom, drawer.fetchSemanticsNode().boundsInRoot.top, 2f)
             compose.runOnIdle { compose.activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
             compose.waitUntil(10_000) { compose.activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE }
             compose.waitForIdle()
+            compose.runOnIdle {
+                assertSame("Rotation must keep the player view",
+                    portraitView, playerViews(compose.activity.window.decorView).single())
+            }
+            drawer.assertIsDisplayed()
+            assertTrue(drawer.fetchSemanticsNode().boundsInRoot.left >= stage.fetchSemanticsNode().boundsInRoot.right - 2f)
+            compose.onNodeWithTag("episodeComments.done").performClick()
+            drawer.assertDoesNotExist()
 
             val initialRequest = model.state.value.video?.requestId
             val originY = compose.runOnIdle {

@@ -12,10 +12,12 @@ import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.BoxWithConstraintsScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -23,6 +25,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -77,7 +80,6 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -105,8 +107,21 @@ private val DrawerAccent = Color(0xFFF3AD97)
 private val DrawerControl = Color.White.copy(alpha = .075f)
 private val DrawerDivider = Color.White.copy(alpha = .09f)
 
-internal fun episodeCommentsDrawerHeight(availableHeight: Dp): Dp =
-    minOf(maxOf(availableHeight * .62f, 220.dp), maxOf(availableHeight - 40.dp, 0.dp))
+internal class EpisodeCommentsLayout(val video: Modifier, val drawer: Modifier)
+
+/** Slide the full-size drawer into view while the video yields just the revealed space. */
+internal fun BoxWithConstraintsScope.episodeCommentsLayout(side: Boolean, fraction: Float): EpisodeCommentsLayout {
+    val size = if (side) minOf(maxWidth * .45f, 400.dp)
+        else minOf(maxOf(maxHeight * .62f, 220.dp), maxOf(maxHeight - 40.dp, 0.dp))
+    val revealed = size * fraction
+    return if (side) EpisodeCommentsLayout(
+        video = Modifier.width(maxWidth - revealed).fillMaxHeight(),
+        drawer = Modifier.align(Alignment.CenterEnd).offset(x = size - revealed).width(size).fillMaxHeight(),
+    ) else EpisodeCommentsLayout(
+        video = Modifier.fillMaxWidth().height(maxHeight - revealed),
+        drawer = Modifier.align(Alignment.BottomCenter).offset(y = size - revealed).fillMaxWidth().height(size),
+    )
+}
 
 @Composable
 internal fun EpisodeCommentsDrawer(
@@ -117,6 +132,7 @@ internal fun EpisodeCommentsDrawer(
     onLogin: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    side: Boolean = false,
     loadPage: suspend (String?) -> EpisodeCommentPage,
     sendComment: suspend (String) -> EpisodeComment?,
 ) {
@@ -166,6 +182,7 @@ internal fun EpisodeCommentsDrawer(
             canClose = !sending,
             onRefresh = if (thread.loading) null else thread::refresh,
             onDismiss = onDismiss,
+            side = side,
         ) {
             EpisodeCommentsList(thread, emojiReady, Modifier.weight(1f))
             EpisodeCommentComposer(
@@ -195,10 +212,11 @@ internal fun EpisodeCommentsDrawerPlaceholder(
     loading: Boolean,
     onRetry: () -> Unit,
     onDismiss: () -> Unit,
+    side: Boolean,
     modifier: Modifier = Modifier,
 ) {
     EpisodeDrawerFrame("试播", canClose = true, onRefresh = if (loading) null else onRetry,
-        onDismiss = onDismiss, modifier = modifier) {
+        onDismiss = onDismiss, side = side, modifier = modifier) {
         Box(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
             if (loading) DrawerLoading(message) else DrawerFailure(message, onRetry)
         }
@@ -211,10 +229,11 @@ private fun EpisodeDrawerFrame(
     canClose: Boolean,
     onRefresh: (() -> Unit)?,
     onDismiss: () -> Unit,
+    side: Boolean,
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    var dragOffset by remember { mutableFloatStateOf(0f) }
+    var dragOffset by remember(side) { mutableFloatStateOf(0f) }
     val density = LocalDensity.current
     val flingVelocity = with(density) { 650.dp.toPx() }
     val dismissDistance = with(density) { 64.dp.toPx() }
@@ -223,13 +242,15 @@ private fun EpisodeDrawerFrame(
     Column(
         modifier.fillMaxSize()
             .offset { IntOffset(0, dragOffset.roundToInt()) }
-            .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
+            .clip(if (side) RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp)
+                else RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
             .background(Brush.verticalGradient(listOf(DrawerTopColor, EpisodeCommentsFooterColor)))
             .testTag("episodeComments.drawer"),
     ) {
         Column(
-            Modifier.fillMaxWidth().testTag("episodeComments.header").draggable(
-                dragState, Orientation.Vertical, enabled = canClose,
+            Modifier.fillMaxWidth().then(if (side) Modifier.statusBarsPadding() else Modifier)
+                .testTag("episodeComments.header").draggable(
+                dragState, Orientation.Vertical, enabled = canClose && !side,
                 onDragStopped = { velocity ->
                     if (dragOffset >= dismissDistance || (dragOffset >= minimumFlingDistance && velocity >= flingVelocity)) {
                         onDismiss()
@@ -240,7 +261,7 @@ private fun EpisodeDrawerFrame(
             ),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Box(Modifier.padding(top = 8.dp).width(34.dp).height(4.dp)
+            if (!side) Box(Modifier.padding(top = 8.dp).width(34.dp).height(4.dp)
                 .background(DrawerInk.copy(alpha = .28f), CircleShape))
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
