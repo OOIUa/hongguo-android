@@ -65,6 +65,7 @@ import androidx.compose.ui.unit.sp
 import com.hongguo.account.AccountState
 import com.hongguo.account.AccountViewModel
 import com.hongguo.account.PhoneStep
+import com.hongguo.account.protocol.PhoneLogin
 
 private enum class LoginMethod(val label: String, val tag: String, val icon: ImageVector) {
     PHONE("手机验证码", "account_method_sms", AppIcons.PhoneAndroid),
@@ -85,6 +86,12 @@ internal val PhoneRegions = listOf(
     PhoneRegion("82", "韩国"),
     PhoneRegion("65", "新加坡"),
     PhoneRegion("60", "马来西亚"),
+    PhoneRegion("62", "印度尼西亚"),
+    PhoneRegion("95", "缅甸"),
+    PhoneRegion("63", "菲律宾"),
+    PhoneRegion("84", "越南"),
+    PhoneRegion("855", "柬埔寨"),
+    PhoneRegion("971", "阿拉伯联合酋长国"),
     PhoneRegion("44", "英国"),
     PhoneRegion("61", "澳大利亚"),
     PhoneRegion("49", "德国"),
@@ -96,16 +103,56 @@ internal fun mainlandPhoneDigits(raw: String): String {
     return (if (digits.length > 11 && digits.startsWith("86")) digits.drop(2) else digits).take(11)
 }
 
-internal fun regionalPhoneDigits(raw: String, countryCode: String): String {
-    if (countryCode == "86") return mainlandPhoneDigits(raw)
+private val RegionCode = Regex("[1-9][0-9]{0,3}")
+
+/** Split a pasted international number before applying the mainland field's 11-digit cap. */
+internal fun regionalPhoneInput(
+    raw: String,
+    selectedCode: String,
+    regionChanged: Boolean = false,
+    previous: String = "",
+): Pair<String, String> {
     val digits = raw.filter(Char::isDigit)
-    return (if (raw.trimStart().startsWith("+") && digits.length > countryCode.length && digits.startsWith(countryCode)) {
-        digits.drop(countryCode.length)
-    } else digits).take(15)
+    val international = when {
+        raw.trimStart().startsWith("+") -> digits
+        digits.startsWith("00") -> digits.drop(2)
+        else -> null
+    }
+    if (international != null) {
+        val codes = if (regionChanged) listOf(selectedCode) else PhoneRegions.map { it.code } + selectedCode
+        val code = codes.filter { international.startsWith(it) }.maxByOrNull { it.length }
+        // Keep incomplete or unknown prefixes visible and unsendable until a matching region is selected.
+        return if (code == null) selectedCode to "+$international" else code to international.drop(code.length)
+    }
+    // Editing a long draft carried over from a different region must not silently remove extra digits.
+    if (previous.length > 11 && digits.length < previous.length && selectedCode == "86") return selectedCode to digits
+    if (selectedCode == "86" && !regionChanged && (digits.startsWith("1") || digits.startsWith("86"))) {
+        return selectedCode to mainlandPhoneDigits(digits)
+    }
+    // Without + or 00, a local number may itself start with the selected code. Strip it only
+    // when the complete input is too long and the remaining digits are a valid local length.
+    val lengths = if (selectedCode == "86") 11..11 else PhoneLogin.internationalLength(selectedCode)
+    val prefixed = digits.length > lengths.last && digits.startsWith(selectedCode) &&
+        digits.length - selectedCode.length in lengths
+    return selectedCode to if (prefixed) digits.drop(selectedCode.length) else digits
 }
 
+internal fun regionalPhoneDigits(raw: String, countryCode: String): String =
+    regionalPhoneInput(raw, countryCode, regionChanged = true).second
+
 internal fun isValidRegionalPhone(digits: String, countryCode: String): Boolean =
-    if (countryCode == "86") MainlandMobile.matches(digits) else digits.length in 5..15 && digits.all(Char::isDigit)
+    if (countryCode == "86") MainlandMobile.matches(digits)
+    else RegionCode.matches(countryCode) && digits.length in PhoneLogin.internationalLength(countryCode) &&
+        digits.all { it in '0'..'9' }
+
+private fun phoneInputError(phone: String, countryCode: String): String? {
+    if (phone.isEmpty() || isValidRegionalPhone(phone, countryCode)) return null
+    if (phone.startsWith("+")) return "请选择对应区号，再输入本地手机号"
+    if (countryCode == "86") return if (phone.length >= 11) "请输入有效的中国大陆手机号" else null
+    val limits = PhoneLogin.internationalLength(countryCode)
+    val length = if (limits.first == limits.last) "${limits.first}" else "${limits.first}—${limits.last}"
+    return "请输入 $length 位本地手机号，无需重复输入区号"
+}
 
 internal fun formattedPhoneForSend(digits: String, countryCode: String): String =
     if (countryCode == "86") digits else "+$countryCode $digits"
@@ -216,9 +263,14 @@ private fun ColumnScope.PhoneLoginForm(state: AccountState, model: AccountViewMo
     )
 
     if (!codeStep) {
+        val phoneError = phoneInputError(phone, countryCode)
         OutlinedTextField(
             value = phone,
-            onValueChange = { phone = regionalPhoneDigits(it, countryCode) },
+            onValueChange = { raw ->
+                val (nextCode, nextPhone) = regionalPhoneInput(raw, countryCode, previous = phone)
+                countryCode = nextCode
+                phone = nextPhone
+            },
             label = { Text("手机号") },
             leadingIcon = {
                 Row(
@@ -238,15 +290,12 @@ private fun ColumnScope.PhoneLoginForm(state: AccountState, model: AccountViewMo
             singleLine = true,
             shape = RoundedCornerShape(14.dp),
             colors = fieldColors,
-            visualTransformation = if (countryCode == "86") MainlandPhoneTransformation else VisualTransformation.None,
+            visualTransformation = if (countryCode == "86" && !phone.startsWith("+")) MainlandPhoneTransformation
+                else VisualTransformation.None,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone, imeAction = ImeAction.Send),
             keyboardActions = KeyboardActions(onSend = { if (canSend) model.sendSms(sendValue()) }),
-            isError = (countryCode == "86" && phone.length == 11 && !valid) || (countryCode != "86" && phone.isNotEmpty() && phone.length < 5),
-            supportingText = if (countryCode == "86" && phone.length == 11 && !valid) ({
-                Text("请输入有效的中国大陆手机号")
-            }) else if (countryCode != "86" && phone.isNotEmpty() && phone.length < 5) ({
-                Text("请输入 5—15 位手机号")
-            }) else null,
+            isError = phoneError != null,
+            supportingText = if (phoneError != null) ({ Text(phoneError) }) else null,
             trailingIcon = if (phone.isEmpty() || state.busy) null else ({
                 IconButton(onClick = { phone = "" }, modifier = Modifier.testTag("account_phone_clear")) {
                     Icon(AppIcons.Close, "清空手机号", Modifier.size(18.dp), tint = Muted)
@@ -287,8 +336,9 @@ private fun ColumnScope.PhoneLoginForm(state: AccountState, model: AccountViewMo
             PhoneRegionPickerDialog(
                 selectedCode = countryCode,
                 onSelect = { next ->
+                    // A valid mainland number begins with 1. Selecting +1 must not strip that digit.
+                    if (!valid) phone = regionalPhoneDigits(phone, next)
                     countryCode = next
-                    phone = regionalPhoneDigits(phone, next)
                     showRegionPicker = false
                 },
                 onDismiss = { showRegionPicker = false },
@@ -431,6 +481,7 @@ private fun PhoneRegionPickerDialog(
     onDismiss: () -> Unit,
 ) {
     var custom by remember { mutableStateOf("") }
+    val validCustom = RegionCode.matches(custom)
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("选择国家 / 地区区号", fontSize = 18.sp, fontWeight = FontWeight.Bold) },
@@ -446,17 +497,19 @@ private fun PhoneRegionPickerDialog(
                 ) {
                     OutlinedTextField(
                         value = custom,
-                        onValueChange = { custom = it.filter(Char::isDigit).take(4) },
+                        onValueChange = { custom = it.filter(Char::isDigit) },
                         label = { Text("自定义区号") },
                         prefix = { Text("+") },
+                        isError = custom.isNotEmpty() && !validCustom,
+                        supportingText = if (custom.isNotEmpty() && !validCustom) ({ Text("请输入 1—4 位区号，首位不能为 0") }) else null,
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(onDone = { if (custom.isNotEmpty()) onSelect(custom) }),
+                        keyboardActions = KeyboardActions(onDone = { if (validCustom) onSelect(custom) }),
                         modifier = Modifier.weight(1f).testTag("account_phone_region_custom"),
                     )
                     Button(
-                        onClick = { if (custom.isNotEmpty()) onSelect(custom) },
-                        enabled = custom.isNotEmpty(),
+                        onClick = { onSelect(custom) },
+                        enabled = validCustom,
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.testTag("account_phone_region_custom_confirm"),
                     ) { Text("使用") }

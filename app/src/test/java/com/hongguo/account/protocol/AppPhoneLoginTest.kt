@@ -4,6 +4,7 @@ package com.hongguo.account.protocol
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -15,7 +16,7 @@ class AppPhoneLoginTest {
     private val http = OkHttpClient()
     private var now = 1_000_000L
     private val device = DeviceRegister.Registered("7100000000000000001", "7200000000000000001",
-        cookies = mapOf("ttreq" to "registration-fixture"),
+        cookies = mapOf("ttreq" to "registration-fixture", "sessionid" to "not-a-session", "unrelated" to "ignored"),
         device = mapOf("cdid" to "registered-device-fixture", "openudid" to "installation", "clientudid" to "client"))
 
     @Before fun start() { server = MockWebServer(); server.start() }
@@ -24,25 +25,194 @@ class AppPhoneLoginTest {
     private fun ok(data: String = "{}") = MockResponse().setBody("""{"message":"success","data":$data}""")
     private fun error(code: Int) = MockResponse().setBody("""{"message":"error","data":{"error_code":$code,"description":"raw-secret"}}""")
     private val sentReply get() = ok("""{"mobile":"138******00","retry_time":45,"mobile_ticket":"tk1"}""")
-    private fun sentLogin() = login().also { server.enqueue(sentReply); it.send("13800138000"); server.takeRequest() }
+    private fun sentLogin(number: String = "13800138000") = login().also {
+        server.enqueue(sentReply)
+        it.send(number)
+        server.takeRequest()
+    }
+
+    private fun RecordedRequest.readPassportForm(path: String): Map<String, String> {
+        assertEquals("POST", method)
+        val url = requestUrl!!
+        assertEquals(path, url.encodedPath)
+        assertTrue(getHeader("Content-Type")!!.startsWith("application/x-www-form-urlencoded"))
+        assertEquals(device.device.getValue("cdid"), url.queryParameter("cdid"))
+        for (name in listOf("mobile", "code", "mobile_ticket", "sms_code_key", "mix_mode")) {
+            assertFalse("Unexpected query field: $name", name in url.queryParameterNames)
+        }
+        val form = url.newBuilder().encodedQuery(body.readUtf8()).build()
+        return form.queryParameterNames.associateWith { name ->
+            requireNotNull(form.queryParameterValues(name).single())
+        }
+    }
 
     @Test fun sendUsesPassportWithoutDeviceInQueryOrCookies() {
         server.enqueue(sentReply)
         val sent = login().send("138 0013-8000")
         assertEquals("138****8000", sent.maskedMobile)
         assertEquals(45, sent.retrySeconds)
-        val request = server.takeRequest()
+        assertEquals(1, server.requestCount)
+        assertMainlandSend(server.takeRequest())
+    }
+
+    private fun assertMainlandSend(request: RecordedRequest) {
         val url = request.requestUrl!!
         assertEquals("GET", request.method)
+        assertEquals(0L, request.bodySize)
         assertEquals("/passport/mobile/send_code/v1/", url.encodedPath)
         assertEquals("大陆号码不带区号", "13800138000", url.queryParameter("mobile"))
         assertEquals("24", url.queryParameter("type"))
+        assertNull(url.queryParameter("mix_mode"))
         assertEquals("73932", url.queryParameter("version_code"))
         assertNull(url.queryParameter("device_id"))
         assertNull(url.queryParameter("iid"))
         assertEquals(device.device.getValue("cdid"), url.queryParameter("cdid"))
         assertNull(request.getHeader("Cookie"))
         assertNotNull(request.getHeader("x-gorgon"))
+        assertNotNull(request.getHeader("x-medusa"))
+    }
+
+    private fun assertMainlandLogin(request: RecordedRequest, code: String) {
+        val form = request.readPassportForm("/passport/mobile/sms_login/")
+        assertNull(request.requestUrl!!.queryParameter("device_id"))
+        assertNull(request.requestUrl!!.queryParameter("iid"))
+        assertNull(request.getHeader("Cookie"))
+        assertNotNull(request.getHeader("x-medusa"))
+        assertEquals(mapOf(
+            "aid" to "8662", "app_name" to "novelread", "device_platform" to "android",
+            "mobile" to "13800138000", "type" to "24", "code" to code, "mobile_ticket" to "tk1",
+        ), form)
+    }
+
+    private fun assertInternationalForm(request: RecordedRequest, path: String, wire: String, fields: Map<String, String>) {
+        val form = request.readPassportForm(path)
+        val url = request.requestUrl!!
+        assertEquals(device.deviceId, url.queryParameter("device_id"))
+        assertEquals(device.installId, url.queryParameter("iid"))
+        assertEquals(listOf("install_id=${device.installId}", "ttreq=registration-fixture"),
+            request.headers.values("Cookie").single().split(';').map { it.trim() }.sorted())
+        for (header in listOf("x-gorgon", "x-argus", "x-ladon", "x-ss-stub")) assertNotNull(header, request.getHeader(header))
+        assertNull(request.getHeader("x-medusa"))
+        val expected = mapOf(
+            "mobile" to WebLogin.mix(wire), "account_sdk_source" to "app",
+            "passport_support_flow" to "captcha,verify", "mix_mode" to "1",
+        ) + fields
+        assertEquals(expected, form)
+        assertTrue(expected.keys.intersect(url.queryParameterNames).isEmpty())
+    }
+
+    @Test fun switchingRegionsUsesOnlyTheSelectedPhoneAndItsOwnRequestFormat() {
+        val login = login()
+        // Reuse the same attempt after each cooldown to catch stale region, ticket and cookie state.
+        for ((number, wire) in listOf(
+            "+886 912345678" to "+886912 3456 78",
+            "+86 13800138000" to null,
+            "+852 61234567" to "+8526123 4567",
+            "+886 0912345678" to "+886091 2345 678",
+        )) {
+            val before = server.requestCount
+            server.enqueue(sentReply.addHeader("Set-Cookie", "sessionid=send-only; Path=/"))
+            val sent = login.send(number)
+            assertEquals(45, sent.retrySeconds)
+            assertEquals(before + 1, server.requestCount)
+            val send = server.takeRequest()
+            if (wire == null) {
+                assertMainlandSend(send)
+            } else {
+                assertTrue(sent.maskedMobile.startsWith(number.substringBefore(' ')))
+                assertFalse(sent.maskedMobile.contains(number.substringAfter(' ')))
+                assertInternationalForm(send, "/passport/mobile/send_code/v1/", wire,
+                    mapOf("type" to "3731", "auto_read" to "0", "unbind_exist" to "34"))
+            }
+            server.enqueue(ok().addHeader("Set-Cookie", "sessionid_ss=verified; Path=/; HttpOnly")
+                .addHeader("Set-Cookie", "uid_tt=ignored; Path=/"))
+            val credentials = login.verify("012345")
+            assertEquals("sessionid_ss=verified", credentials.cookie)
+            assertEquals(device.deviceId, credentials.deviceId)
+            assertEquals(device.installId, credentials.installId)
+            assertEquals(device.device, credentials.device)
+            assertEquals("ttreq=registration-fixture", credentials.appDeviceCookie)
+            assertEquals(AccountCredentialSource.APP, credentials.source)
+            assertEquals(before + 2, server.requestCount)
+            val verify = server.takeRequest()
+            if (wire == null) assertMainlandLogin(verify, "012345")
+            else assertInternationalForm(verify, "/passport/mobile/sms_login/", wire, mapOf("code" to "353437363130"))
+            now += 45_000
+        }
+    }
+
+    @Test fun internationalSendErrorSevenEndsTheAttemptWithoutFallbackOrProviderText() {
+        val login = login()
+        server.enqueue(error(7))
+        val failure = assertThrows(PhoneLogin.Failure::class.java) { login.send("+886 912345678") }
+        assertEquals(7, failure.errorCode)
+        assertEquals("获取验证码失败（错误码 7）", failure.message)
+        assertFalse(failure.canRetryCode)
+        assertFalse(failure.needsWebsite)
+        assertThrows(IllegalStateException::class.java) { login.verify("012345") }
+        assertEquals(1, server.requestCount)
+        assertEquals("POST", server.takeRequest().method)
+    }
+
+    @Test fun internationalLoginRejectsRepeatedCodesAndStopsAtAnExtraChallenge() {
+        val login = sentLogin("+886 0912345678")
+        assertThrows(IllegalStateException::class.java) { login.send("13800138000") }
+        server.enqueue(error(1202))
+        repeat(2) {
+            val failure = assertThrows(PhoneLogin.Failure::class.java) { login.verify("012345") }
+            assertTrue(failure.canRetryCode)
+            assertEquals(2, server.requestCount)
+        }
+        assertInternationalForm(server.takeRequest(), "/passport/mobile/sms_login/", "+886091 2345 678",
+            mapOf("code" to "353437363130"))
+        server.enqueue(ok("""{"verify_center_decision_conf":"fixture"}""")
+            .addHeader("Set-Cookie", "sessionid=challenge-only; Path=/"))
+        val challenge = assertThrows(PhoneLogin.Failure::class.java) { login.verify("678901") }
+        assertTrue(challenge.needsWebsite)
+        assertFalse(challenge.canRetryCode)
+        assertThrows(IllegalStateException::class.java) { login.verify("111111") }
+        assertEquals(3, server.requestCount)
+        assertInternationalForm(server.takeRequest(), "/passport/mobile/sms_login/", "+886091 2345 678",
+            mapOf("code" to "33323d3c3534"))
+    }
+
+    @Test fun internationalSendIsNotReplayedOnRetryableHttpStatus() {
+        server.enqueue(MockResponse().setResponseCode(503).setHeader("Retry-After", "0"))
+        server.enqueue(sentReply)
+        assertThrows(AccountProtocolException::class.java) { login().send("+852 61234567") }
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test fun internationalChecksBothStatusLevelsAndRequiresACompleteReply() {
+        for ((response, expectedCode) in listOf(
+            """{"message":"success","data":{},"error_code":7}""" to 7,
+            """{"message":"success","data":{"error_code":"unknown"}}""" to null,
+            """{"message":"success"}""" to null,
+        )) {
+            server.enqueue(MockResponse().setBody(response))
+            val attempt = login()
+            val error = assertThrows(PhoneLogin.Failure::class.java) { attempt.send("+886 912345678") }
+            assertEquals(expectedCode, error.errorCode)
+            assertThrows(IllegalStateException::class.java) { attempt.verify("123456") }
+        }
+        assertEquals(3, server.requestCount)
+    }
+
+    @Test fun internationalAdditionalVerificationStopsEvenWithASuccessCookieAndNoErrorCode() {
+        for (challenge in listOf(
+            """{"verify_ways":[{"type":"sms"}]}""",
+            """{"error_code":0,"sms_code_key":"private","encrypt_uid":"private"}""",
+        )) {
+            val attempt = sentLogin("+886 912345678")
+            server.enqueue(ok(challenge).addHeader("Set-Cookie", "sessionid=unverified; Path=/"))
+            val error = assertThrows(PhoneLogin.Failure::class.java) { attempt.verify("123456") }
+            assertTrue(error.needsWebsite)
+            assertNull(error.errorCode)
+            assertEquals("红果要求额外验证，本次登录未完成", error.message)
+            assertThrows(IllegalStateException::class.java) { attempt.verify("654321") }
+            server.takeRequest()
+        }
+        assertEquals(4, server.requestCount)
     }
 
     @Test fun sliderRequestSendsTheUserToTheWebsiteWithoutRawText() {
@@ -79,16 +249,8 @@ class AppPhoneLoginTest {
         assertEquals(device.device, credentials.device)
         assertEquals("ttreq=registration-fixture", credentials.appDeviceCookie)
         assertEquals(AccountCredentialSource.APP, credentials.source)
-        assertEquals(1, server.requestCount - 1)
-        val request = server.takeRequest()
-        assertEquals("POST", request.method)
-        assertEquals("/passport/mobile/sms_login/", request.requestUrl!!.encodedPath)
-        assertEquals(device.device.getValue("cdid"), request.requestUrl!!.queryParameter("cdid"))
-        val form = request.body.readUtf8()
-        assertTrue(form.contains("code=123456"))
-        assertTrue(form.contains("mobile_ticket=tk1"))
-        assertTrue(request.getHeader("Content-Type")!!.startsWith("application/x-www-form-urlencoded"))
-        assertNull(request.requestUrl!!.queryParameter("code"))
+        assertEquals(2, server.requestCount)
+        assertMainlandLogin(server.takeRequest(), "123456")
     }
 
     @Test fun cookiesFromSendAreNotSentBackOrTreatedAsASession() {
@@ -218,10 +380,15 @@ class AppPhoneLoginTest {
     @Test fun redirectIsNotFollowedWithTheCode() {
         val other = MockWebServer(); other.start()
         try {
-            val login = sentLogin()
-            server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", other.url("/steal")))
-            assertThrows(AccountProtocolException::class.java) { login.verify("123456") }
-            assertEquals(0, other.requestCount)
+            for ((number, redirect) in listOf("13800138000" to 302, "+886 912345678" to 307)) {
+                val login = sentLogin(number)
+                other.enqueue(ok())
+                server.enqueue(MockResponse().setResponseCode(redirect).setHeader("Location", other.url("/steal")))
+                assertThrows(AccountProtocolException::class.java) { login.verify("123456") }
+                assertEquals(0, other.requestCount)
+                assertEquals("/passport/mobile/sms_login/", server.takeRequest().requestUrl!!.encodedPath)
+            }
+            assertEquals(4, server.requestCount)
         } finally { other.shutdown() }
     }
 
@@ -229,7 +396,9 @@ class AppPhoneLoginTest {
         val login = login()
         login.cancel()
         server.enqueue(sentReply)
-        assertThrows(kotlinx.coroutines.CancellationException::class.java) { login.send("13800138000") }
+        for (number in listOf("13800138000", "+852 61234567")) {
+            assertThrows(kotlinx.coroutines.CancellationException::class.java) { login.send(number) }
+        }
         assertEquals(0, server.requestCount)
     }
 }

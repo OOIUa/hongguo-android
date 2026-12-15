@@ -63,6 +63,62 @@ class IssueFeaturesTest {
     }
 
     @Test
+    fun pastingAnInternationalPhoneSelectsTheRegionBeforeMainlandLengthLimits() {
+        for (selected in listOf("86", "886", "852")) {
+            for (raw in listOf("+886 912-345-678", "00886912345678", "+886912345678")) {
+                assertEquals("886" to "912345678", regionalPhoneInput(raw, selected))
+            }
+            for (raw in listOf("+886 (09)12-345-678", "00886 0912 345 678")) {
+                val (code, digits) = regionalPhoneInput(raw, selected)
+                assertEquals("886", code)
+                assertEquals("0912345678", digits)
+                assertEquals("+886 0912345678", PhoneLogin.parse(formattedPhoneForSend(digits, code)))
+            }
+        }
+        assertEquals("86" to "13800138000", regionalPhoneInput("+86 138-0013-8000", "886"))
+        assertEquals("86" to "13800138000", regionalPhoneInput("138001380009", "86"))
+        assertEquals("13800138000", formattedPhoneForSend("13800138000", "86"))
+    }
+
+    @Test
+    fun localNumbersAndRegionChangesKeepAllDigitsAndAvoidDuplicateCountryCodes() {
+        for (local in listOf("912345678", "0912345678")) {
+            assertEquals("886" to local, regionalPhoneInput(local, "886"))
+            assertEquals("886" to local, regionalPhoneInput("886$local", "886"))
+            // The bare prefix may be pasted before opening the region picker.
+            val (_, draft) = regionalPhoneInput("886$local", "86")
+            assertEquals(local, regionalPhoneDigits(draft, "886"))
+        }
+        assertEquals("85212345", regionalPhoneDigits("85212345", "852"))
+        val longNumber = "1234567890123"
+        assertEquals(longNumber, regionalPhoneDigits(longNumber, "86"))
+        val carried = "1380013800012"
+        assertEquals("86" to carried.dropLast(1), regionalPhoneInput(carried.dropLast(1), "86", previous = carried))
+        assertFalse(isValidRegionalPhone(longNumber, "86"))
+        assertEquals(longNumber, regionalPhoneDigits(longNumber, "852"))
+        assertFalse(isValidRegionalPhone(longNumber, "852"))
+        val (region, unrecognized) = regionalPhoneInput("+354 765 4321", "886")
+        assertFalse(isValidRegionalPhone(unrecognized, region))
+        assertEquals("7654321", regionalPhoneDigits(unrecognized, "354"))
+    }
+
+    @Test
+    fun internationalRegionsSharePhoneLengthRulesIncludingCustomCountryCodes() {
+        assertEquals(PhoneLogin.internationalLengths.keys + "86", PhoneRegions.map { it.code }.toSet())
+        for ((region, limits) in PhoneLogin.internationalLengths) {
+            assertFalse(region, isValidRegionalPhone("9".repeat(limits.first - 1), region))
+            assertTrue(region, isValidRegionalPhone("9".repeat(limits.first), region))
+            assertTrue(region, isValidRegionalPhone("9".repeat(limits.last), region))
+            assertFalse(region, isValidRegionalPhone("9".repeat(limits.last + 1), region))
+        }
+        assertEquals(9..10, PhoneLogin.internationalLength("886"))
+        assertTrue(isValidRegionalPhone("123456789012", "354"))
+        assertFalse(isValidRegionalPhone("1234567890123", "354"))
+        assertFalse(isValidRegionalPhone("123456789", "0886"))
+        assertFalse(isValidRegionalPhone("123456789", "12345"))
+    }
+
+    @Test
     fun releaseLabelIncludesClockTimeWhenPresentAndHeadingComputesCountdown() {
         // 2026-11-20 12:00:00 +08:00
         val now = 1_795_147_200_000L
