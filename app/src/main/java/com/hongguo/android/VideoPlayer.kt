@@ -198,14 +198,14 @@ internal class ImmersivePlaybackHandoff {
     }
 
     /** Read the scroll position during placement, without resizing the video or recomposing on each frame. */
-    fun followFeedPage(player: ExoPlayer, viewport: Rect?, offsetY: () -> Int): () -> Unit {
+    fun followFeedPage(player: ExoPlayer, viewport: Rect, aspectMode: PlayerAspectMode, offsetY: () -> Int): () -> Unit {
         if (surfacePlayer !== player) return {}
-        updateSurfaceViewport(player, viewport)
+        updateSurfaceViewport(player, viewport, aspectMode)
         feedOffsetY = offsetY
         return { if (feedOffsetY === offsetY) feedOffsetY = null }
     }
 
-    // Home and the episode screen reuse one PlayerView. Returning it to Home restores the full picture.
+    // The feed, comments and episode screen each supply their own framing for the same PlayerView.
     fun updateSurfaceViewport(player: ExoPlayer, bounds: Rect?, aspectMode: PlayerAspectMode = PlayerAspectMode.FIT) {
         if (surfacePlayer !== player) return
         feedOffsetY = null

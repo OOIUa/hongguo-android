@@ -5,6 +5,7 @@ import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -177,7 +178,7 @@ class EpisodeCommentsLayoutTest {
         mediaCache.mkdirs()
         val file = mediaCache.resolve("${episodeId}_best.resolution.play.mp4")
         localMedia = file
-        writeDownloadFixtureMp4(file, videoFrames = 180)
+        writeDownloadFixtureMp4(file, videoFrames = 180, width = 144, height = 256)
         val card = DramaCard("offline-preview", "评论布局回归", "", 1, "", firstEpisodeVid = episodeId)
         val state = HongguoUiState(home = FeedState(items = listOf(card), loaded = true, hasMore = false))
         compose.setContent {
@@ -185,7 +186,10 @@ class EpisodeCommentsLayoutTest {
                 ImmersiveVideoHost(model.immersivePlayback) {
                     // Reserve space for the classic navigation rail or bottom bar outside the feed.
                     val page = if (landscape) Modifier.padding(start = 80.dp) else Modifier.padding(bottom = 80.dp)
-                    Box(Modifier.fillMaxSize().then(page)) { ImmersiveHome(state, model) }
+                    Box(Modifier.fillMaxSize().then(page)) {
+                        val feed = if (landscape) Modifier.fillMaxSize() else Modifier.aspectRatio(1080f / 2074f)
+                        Box(feed) { ImmersiveHome(state, model) }
+                    }
                 }
             }
         }
@@ -195,14 +199,14 @@ class EpisodeCommentsLayoutTest {
                 model.immersivePlayback.surfaceHasFrame && model.immersivePlayback.surfacePlayer?.isPlaying == true
             }
         }
-        val player = attachedPlayer()
+        val homeMode = if (landscape) AspectRatioFrameLayout.RESIZE_MODE_FIT else AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+        val player = attachedPlayer(homeMode)
         val comments = compose.onNodeWithTag("immersive_comments_0")
         val drawer = compose.onNodeWithTag("episodeComments.drawer")
         val closeFromPreview = compose.onNodeWithTag("immersive_comment_video")
         val originalPage = bounds("immersive_page_0")
         val originalSurface = bounds("player_view")
-        // In portrait the original shared host extends behind the bottom bar.
-        if (landscape) assertSurfaceMatches(originalPage)
+        assertSurfaceMatches(originalPage)
         for (playing in listOf(true, false)) {
             if (!playing) preview.performTouchInput { click() }
             compose.waitUntil(5_000) { compose.runOnIdle { player.playWhenReady == playing } }
@@ -222,9 +226,10 @@ class EpisodeCommentsLayoutTest {
                 assertEquals(originalPage.bottom, drawerBounds.bottom, 2f)
             }
             assertSurfaceMatches(page)
+            assertSame(player, attachedPlayer(AspectRatioFrameLayout.RESIZE_MODE_FIT))
             closeFromPreview.performTouchInput { click() }
             drawer.assertDoesNotExist()
-            assertSame(player, attachedPlayer())
+            assertSame(player, attachedPlayer(homeMode))
             assertSurfaceMatches(originalSurface)
             compose.runOnIdle { assertEquals(playing, player.playWhenReady) }
         }

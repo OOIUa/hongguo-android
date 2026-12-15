@@ -16,6 +16,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import kotlinx.coroutines.CancellationException
@@ -26,11 +27,30 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
+
+internal val VideoSize.displayWidth: Int
+    get() = (width * pixelWidthHeightRatio).roundToInt()
+
+/** Allow a centered crop of at most 12% total, measured against the full scaled picture. */
+internal fun feedAspectMode(
+    videoWidth: Int, videoHeight: Int, viewportWidth: Int, viewportHeight: Int,
+): PlayerAspectMode {
+    if (videoWidth <= 0 || videoHeight <= videoWidth || viewportWidth <= 0 || viewportHeight <= viewportWidth) {
+        return PlayerAspectMode.FIT
+    }
+    // Compare the two aspect ratios before rounding the rendered size to whole pixels.
+    val byHeight = videoWidth.toLong() * viewportHeight
+    val byWidth = viewportWidth.toLong() * videoHeight
+    return if (minOf(byHeight, byWidth) * 100 >= maxOf(byHeight, byWidth) * 88) PlayerAspectMode.ZOOM
+        else PlayerAspectMode.FIT
+}
 
 /** What the 沉浸暗场 page showing [cardId] needs from the feed preview. */
 internal class FeedPreviewUi(
     val cardId: String?,
     val player: ExoPlayer?,
+    val videoSize: VideoSize,
     val detail: DramaDetail?,
     val episode: Episode?,
     val rendered: Boolean,
@@ -92,6 +112,7 @@ internal fun rememberFeedPreview(
     var retryPosition by remember(key, ownerId, quality, feedKey) { mutableStateOf<Pair<String, Long>?>(null) }
     val owner = remember(key, ownerId, quality, feedKey, retryPosition) { FeedPreviewOwner() }
     var player by remember(owner) { mutableStateOf<ExoPlayer?>(null) }
+    var pictureSize by remember(owner) { mutableStateOf(VideoSize.UNKNOWN) }
     var detail by remember(card?.id, ownerId) { mutableStateOf<DramaDetail?>(null) }
     var episodeId by remember(owner) { mutableStateOf<String?>(null) }
     var rendered by remember(owner) { mutableStateOf(false) }
@@ -124,8 +145,13 @@ internal fun rememberFeedPreview(
                 if (rendered) waitingForReturnedFrame = false
             }
             owner.media = media
+            // A player coming back from full-screen may already have a size and never announce it again.
+            pictureSize = active.videoSize
             var played = active.isPlaying
             val listener = object : Player.Listener {
+                override fun onVideoSizeChanged(videoSize: VideoSize) {
+                    if (owner.media === media) pictureSize = videoSize
+                }
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
                     if (isPlaying) played = true
                 }
@@ -341,7 +367,7 @@ internal fun rememberFeedPreview(
             key?.let(model::immersiveHistoryFor)?.takeIf { it.episodeId == id }?.episodeIndex ?: 1, "")
     }
     return FeedPreviewUi(
-        cardId = key, player = current, detail = detail, episode = currentEpisode,
+        cardId = key, player = current, videoSize = pictureSize, detail = detail, episode = currentEpisode,
         rendered = rendered, failed = failed, waitingForReturnedFrame = waitingForReturnedFrame,
         paused = paused, ended = ended, holding = holding,
         progress = progress,

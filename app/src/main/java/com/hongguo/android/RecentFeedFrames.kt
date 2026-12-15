@@ -1,5 +1,6 @@
 package com.hongguo.android
 
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Handler
@@ -12,8 +13,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
@@ -33,6 +32,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.resume
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** Only the current foreground feed can index these files. The two decoded sizes have separate byte budgets. */
@@ -164,15 +164,26 @@ internal class RecentFeedFrames(
             val view = handoff.renderedView(cardId, player) ?: return@repeat
             val surface = view.videoSurfaceView as? SurfaceView ?: return@repeat
             if (!surface.isAttachedToWindow || !surface.holder.surface.isValid || view.width <= 0 || view.height <= 0) return@repeat
-            // Returning from a zoomed episode can leave the shared surface oversized until the next layout.
-            if (surface.width > view.width || surface.height > view.height) return@repeat
-            val placement = FeedFramePlacement.measured(view, surface)
+            // Wait for the shared PlayerView to leave the episode screen and adopt the feed's actual bounds.
+            val viewport = handoff.surfaceViewport ?: return@repeat
+            if (handoff.feedOffsetY == null || view.width != viewport.width.roundToInt() ||
+                view.height != viewport.height.roundToInt()) return@repeat
+            val size = player.videoSize
+            val source = IntSize(size.displayWidth, size.height)
+            if (source.width <= 0 || source.height <= 0) return@repeat
+            val placement = FeedFramePlacement.measured(view, surface, source)
+            val allowZoom = view.resources.configuration.orientation != Configuration.ORIENTATION_LANDSCAPE
+            if (!placement.matchesFeed(allowZoom)) return@repeat
             val bitmap = copyVideoFrame(surface) ?: return@repeat
             if (activeGeneration != generation || handoff.renderedView(cardId, player) !== view ||
                 view.videoSurfaceView !== surface ||
                 player.currentMediaItem?.mediaId != mediaId || player.playerError != null) {
                 bitmap.recycle()
                 return
+            }
+            if (handoff.feedOffsetY == null || handoff.surfaceViewport != viewport || player.videoSize != size) {
+                bitmap.recycle()
+                return@repeat
             }
             rememberFrame(cardId, Frame(bitmap, placement, episodeId), detail, history)
             return
@@ -256,42 +267,55 @@ private class FeedFrameFiles(private val cacheDir: () -> File) {
     }
 }
 
-/** The native video's exact pixels inside the PlayerView, measured before PixelCopy downsamples the frame. */
-internal class FeedFramePlacement(private val playerSize: IntSize, private val video: IntRect) {
-    fun inPage(viewport: Rect, pagerOrigin: Offset): IntRect {
-        val offset = viewport.topLeft - pagerOrigin
-        return inPlayer(IntSize(viewport.width.roundToInt(), viewport.height.roundToInt()))
-            .translate(IntOffset(offset.x.roundToInt(), offset.y.roundToInt()))
+/** Keep the full source ratio even when PixelCopy downsamples a cropped SurfaceView. */
+internal class FeedFramePlacement(
+    private val playerSize: IntSize,
+    private val video: IntRect,
+    private val source: IntSize = video.size,
+) {
+    fun matchesFeed(allowZoom: Boolean): Boolean = matches(expectedBounds(playerSize, allowZoom))
+
+    fun inPage(pageSize: IntSize, allowZoom: Boolean): IntRect {
+        val expected = expectedBounds(pageSize, allowZoom)
+        return if (pageSize == playerSize && matches(expected)) video else expected
     }
 
-    private fun inPlayer(target: IntSize): IntRect {
-        if (target == playerSize) return video
-        // The window can rotate or resize while this card is offscreen. Match the PlayerView's centered FIT mode.
-        val scale = minOf(target.width.toFloat() / video.width, target.height.toFloat() / video.height)
-        val size = IntSize((video.width * scale).roundToInt(), (video.height * scale).roundToInt())
+    // Native layout and pixel-aspect correction can round an edge by one pixel.
+    private fun matches(expected: IntRect) = abs(video.left - expected.left) <= 1 &&
+        abs(video.top - expected.top) <= 1 && abs(video.right - expected.right) <= 1 &&
+        abs(video.bottom - expected.bottom) <= 1
+
+    private fun expectedBounds(target: IntSize, allowZoom: Boolean): IntRect {
+        val zoom = allowZoom && feedAspectMode(source.width, source.height, target.width, target.height) == PlayerAspectMode.ZOOM
+        val ratio = source.width.toFloat() / source.height
+        val difference = ratio / (target.width.toFloat() / target.height) - 1f
+        // Match Media3's AspectRatioFrameLayout, including its 1% tolerance and pixel truncation.
+        val size = when {
+            abs(difference) <= 0.01f -> target
+            (difference > 0f) == zoom -> IntSize((target.height * ratio).toInt(), target.height)
+            else -> IntSize(target.width, (target.width / ratio).toInt())
+        }
         return IntRect(IntOffset((target.width - size.width) / 2, (target.height - size.height) / 2), size)
     }
 
     companion object {
-        fun measured(player: View, surface: View): FeedFramePlacement {
+        fun measured(player: View, surface: View, source: IntSize): FeedFramePlacement {
             val playerOrigin = IntArray(2).also(player::getLocationInWindow)
             val surfaceOrigin = IntArray(2).also(surface::getLocationInWindow)
             val offset = IntOffset(surfaceOrigin[0] - playerOrigin[0], surfaceOrigin[1] - playerOrigin[1])
-            return FeedFramePlacement(IntSize(player.width, player.height), IntRect(offset, IntSize(surface.width, surface.height)))
+            return FeedFramePlacement(IntSize(player.width, player.height), IntRect(offset, IntSize(surface.width, surface.height)), source)
         }
     }
 }
 
 @Composable
 internal fun ReturnFeedFrame(
-    frame: RecentFeedFrames.Frame, hostBounds: Rect, pagerOrigin: Offset, usePageViewport: Boolean, modifier: Modifier,
+    frame: RecentFeedFrames.Frame, allowZoom: Boolean, modifier: Modifier,
 ) {
     val bitmap = remember(frame) { frame.bitmap.asImageBitmap() }
     Canvas(modifier) {
-        // Only the portrait feed without comments extends its picture behind the bottom bar.
-        val pageViewport = usePageViewport || hostBounds.isEmpty
-        val viewport = if (pageViewport) Rect(Offset.Zero, size) else hostBounds
-        val video = frame.placement.inPage(viewport, if (pageViewport) Offset.Zero else pagerOrigin)
+        if (size.isEmpty()) return@Canvas
+        val video = frame.placement.inPage(IntSize(size.width.roundToInt(), size.height.roundToInt()), allowZoom)
         drawImage(bitmap, dstOffset = video.topLeft, dstSize = video.size)
     }
 }

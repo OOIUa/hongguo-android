@@ -261,11 +261,13 @@ internal fun ImmersiveHome(
                 val commentsCard = settledCard?.takeIf { commentsVisible && it.id == commentsCardId }
                 // Measure the stationary pager once per layout. The scrolling page never owns the surface offset.
                 var pagerBounds by remember { mutableStateOf(Rect.Zero) }
-                if (LocalImmersiveSurfaceHosted.current && preview.player != null && commentsCard == null) {
-                    // In portrait the picture still extends behind the bottom bar. In landscape exclude the rail.
-                    val viewport = pagerBounds.takeIf { wide && !it.isEmpty }
-                    DisposableEffect(preview.player, pager, settledPage, viewport) {
-                        val unfollow = model.immersivePlayback.followFeedPage(preview.player, viewport) {
+                val aspectMode = if (wide || commentsVisible) PlayerAspectMode.FIT else feedAspectMode(
+                    preview.videoSize.displayWidth, preview.videoSize.height,
+                    pagerBounds.width.roundToInt(), pagerBounds.height.roundToInt(),
+                )
+                if (LocalImmersiveSurfaceHosted.current && preview.player != null && commentsCard == null && !pagerBounds.isEmpty) {
+                    DisposableEffect(preview.player, pager, settledPage, pagerBounds, aspectMode) {
+                        val unfollow = model.immersivePlayback.followFeedPage(preview.player, pagerBounds, aspectMode) {
                             // Keep the playing page as the anchor even after dragging past halfway.
                             val distance = settledPage - pager.currentPage - pager.currentPageOffsetFraction
                             (distance * pager.layoutInfo.pageSize).roundToInt()
@@ -286,7 +288,10 @@ internal fun ImmersiveHome(
                         onDispose { onVideoSurfaceVisible(false) }
                     }
                 }
-                VerticalPager(state = pager, modifier = Modifier.fillMaxSize()
+                // Scaffold already reserves the classic bar. Reserve the floating bar here so both
+                // layouts measure the visible picture and its controls from the same bottom edge.
+                val bottomClearance = if (wide || commentsVisible) 0.dp else LocalNavClearance.current
+                VerticalPager(state = pager, modifier = Modifier.fillMaxSize().padding(bottom = bottomClearance)
                     .onGloballyPositioned { pagerBounds = Rect(it.positionInRoot(), it.size.toSize()) }
                     .testTag("immersive_feed"), userScrollEnabled = !commentsVisible,
                     key = { items.getOrNull(it)?.id ?: it }, beyondViewportPageCount = 1) { page ->
@@ -301,7 +306,7 @@ internal fun ImmersiveHome(
                         ImmersiveFeedPage(card, page, state.chaseFavorites.any { it.entry.card.id == card.id }, watched, model,
                             preview.takeIf { it.cardId == card.id }, railClearance, drawerOpen,
                             frame = frames?.find(card, watched, playingEpisodeId.takeIf { preview.cardId == card.id }),
-                            pagerOrigin = pagerBounds.topLeft,
+                            aspectMode = aspectMode,
                             visible = visible && previewEnabled,
                             openingPlayer = state.selectedCard?.id == card.id && !state.playerReturnsToDetail,
                             modifier = if (drawerOpen) commentsLayout.video else Modifier.fillMaxSize(),
@@ -314,6 +319,10 @@ internal fun ImmersiveHome(
                                 }
                             })
                     }
+                }
+                // The shared video moves outside the pager as the user pulls down.
+                if (bottomClearance > 0.dp) {
+                    Spacer(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(bottomClearance).background(Color.Black))
                 }
                 // On the last page, say why nothing follows instead of letting the swipe silently do nothing.
                 if (!commentsVisible && !home.loading && pager.currentPage >= items.lastIndex) {
@@ -483,7 +492,7 @@ private fun ImmersiveEpisodeComments(
 @Composable
 private fun ImmersiveFeedPage(card: DramaCard, page: Int, favorite: Boolean, watched: LibraryEntry?,
                               model: HongguoViewModel, preview: FeedPreviewUi?, railClearance: Dp,
-                              commentsVisible: Boolean, frame: RecentFeedFrames.Frame?, pagerOrigin: Offset, visible: Boolean,
+                              commentsVisible: Boolean, frame: RecentFeedFrames.Frame?, aspectMode: PlayerAspectMode, visible: Boolean,
                               openingPlayer: Boolean, modifier: Modifier,
                               onDismissComments: () -> Unit, onOpenComments: () -> Unit) {
     val playing = preview?.player
@@ -507,7 +516,7 @@ private fun ImmersiveFeedPage(card: DramaCard, page: Int, favorite: Boolean, wat
             else preview?.rendered != true && preview?.waitingForReturnedFrame != true
         if (!openingPlayer && showPoster) {
             if (frame != null && preview?.failed != true) {
-                ReturnFeedFrame(frame, model.immersivePlayback.hostBoundsInRoot, pagerOrigin, wide || commentsVisible,
+                ReturnFeedFrame(frame, !wide && !commentsVisible,
                     Modifier.fillMaxSize().testTag("immersive_return_frame_$page"))
                 if (BuildConfig.DEBUG && visible) LaunchedEffect(card.id, frame.episodeId) {
                     Log.d("FeedPreload", "return_frame card=${card.id} episode=${frame.episodeId} page=$page")
@@ -520,7 +529,7 @@ private fun ImmersiveFeedPage(card: DramaCard, page: Int, favorite: Boolean, wat
             }
         }
         if (!surfaceHosted && playing != null) VideoSurface(VideoPlaybackUi(player = playing, isPlaying = !preview.paused),
-            Modifier.fillMaxSize().alpha(if (preview.rendered) 1f else 0f))
+            Modifier.fillMaxSize().alpha(if (preview.rendered) 1f else 0f), aspectMode = aspectMode)
         if (commentsVisible) {
             Box(Modifier.fillMaxSize().testTag("immersive_comment_video")
                 .clickable(interactionSource = null, indication = null, role = Role.Button, onClick = onDismissComments)
@@ -565,7 +574,7 @@ private fun ImmersiveFeedPage(card: DramaCard, page: Int, favorite: Boolean, wat
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .alpha(chromeAlpha)
-                .padding(start = 16.dp + railClearance, end = 10.dp, bottom = 16.dp + LocalNavClearance.current),
+                .padding(start = 16.dp + railClearance, end = 10.dp, bottom = 16.dp),
             contentAlignment = Alignment.BottomCenter,
         ) {
             Row(

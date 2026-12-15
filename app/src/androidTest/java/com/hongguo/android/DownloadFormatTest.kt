@@ -117,9 +117,9 @@ class DownloadFormatTest {
 private data class EncodedSample(val bytes: ByteArray, val timeUs: Long, val flags: Int)
 private data class EncodedTrack(val format: MediaFormat, val samples: List<EncodedSample>)
 
-internal fun writeDownloadFixtureMp4(file: File, rotation: Int = 0, videoFrames: Int = 12) {
-    val width = 128
-    val height = 96
+internal fun writeDownloadFixtureMp4(
+    file: File, rotation: Int = 0, videoFrames: Int = 12, width: Int = 128, height: Int = 96,
+) {
     val video = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
         setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
         setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline)
