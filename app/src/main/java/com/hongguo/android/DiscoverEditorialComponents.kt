@@ -3,6 +3,7 @@ package com.hongguo.android
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -34,6 +35,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -48,10 +50,14 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -60,6 +66,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.abs
 
 internal val DiscoverGenres = listOf(
     "short_play" to "短剧",
@@ -75,14 +82,17 @@ internal fun DiscoverScreen(state: HongguoUiState, model: HongguoViewModel, layo
     val index = DiscoverGenres.indexOfFirst { it.first == genre }.coerceAtLeast(0)
     val direction = if (LocalLayoutDirection.current == LayoutDirection.Rtl) 1f else -1f
     var drag by remember { mutableFloatStateOf(0f) }
-    val position = animateFloatAsState(
-        targetValue = (index + drag).coerceIn(0f, DiscoverGenres.lastIndex.toFloat()),
-        animationSpec = if (drag == 0f) ChannelScrollSpec else snap(),
-        visibilityThreshold = 0.001f,
-        label = "discover_genre",
-    )
+    // Animate the two endpoint labels, so tapping AI directly from short dramas skips the middle label.
+    val target = (index + drag).coerceIn(0f, DiscoverGenres.lastIndex.toFloat())
+    val emphasis = DiscoverGenres.indices.map { i ->
+        animateFloatAsState(
+            targetValue = (1f - abs(target - i)).coerceIn(0f, 1f),
+            animationSpec = if (drag == 0f) tween(220) else snap(),
+            label = "discover_genre_$i",
+        )
+    }
     val header: @Composable (Boolean) -> Unit = { stacked ->
-        DiscoverSharedHeader(state, model, layout, index, { position.value }, stacked) { showFilters = true }
+        DiscoverSharedHeader(state, model, layout, index, emphasis, stacked) { showFilters = true }
     }
     Box(
         Modifier.fillMaxSize().channelSwipe(
@@ -94,13 +104,11 @@ internal fun DiscoverScreen(state: HongguoUiState, model: HongguoViewModel, layo
             },
         ),
     ) {
-        // Switching genres starts a fresh list. Opening details and returning keeps the scroll position.
-        key(genre) {
-            when (layout) {
-                AppThemeStyle.IMMERSIVE -> ImmersiveTheater(state, model, header)
-                AppThemeStyle.CARDS -> CardsDiscover(state, model, header)
-                AppThemeStyle.WARM -> CategoryScreen(state, model, header)
-            }
+        // Reset only the results' scroll state on genre changes. Keep the header mounted while it animates.
+        when (layout) {
+            AppThemeStyle.IMMERSIVE -> ImmersiveTheater(state, model, header)
+            AppThemeStyle.CARDS -> CardsDiscover(state, model, header)
+            AppThemeStyle.WARM -> CategoryScreen(state, model, header)
         }
     }
     if (showFilters) {
@@ -109,6 +117,32 @@ internal fun DiscoverScreen(state: HongguoUiState, model: HongguoViewModel, layo
             containerColor = CardSurface,
         ) {
             FilterSheetContent(state, model) { showFilters = false }
+        }
+    }
+}
+
+/** Keep both type styles measured at their final size. Only the layers change during the gesture. */
+@Composable
+private fun DiscoverGenreLabel(text: String, selected: Boolean, emphasis: State<Float>) {
+    val ratio = with(LocalDensity.current) { 16.sp.toPx() / 24.sp.toPx() }
+    Box(contentAlignment = Alignment.BottomCenter) {
+        for (large in listOf(false, true)) {
+            Text(
+                text = text,
+                color = if (large) Ink else Muted,
+                fontSize = if (large) 24.sp else 16.sp,
+                fontWeight = if (large) FontWeight.Black else FontWeight.Medium,
+                maxLines = 1,
+                modifier = (if (large == selected) Modifier else Modifier.clearAndSetSemantics {})
+                    .graphicsLayer {
+                        val progress = emphasis.value
+                        val scale = (ratio + (1f - ratio) * progress) / if (large) 1f else ratio
+                        transformOrigin = TransformOrigin(0.5f, 1f)
+                        scaleX = scale
+                        scaleY = scale
+                        alpha = if (large) progress else 1f - progress
+                    },
+            )
         }
     }
 }
@@ -138,7 +172,7 @@ private fun DiscoverSharedHeader(
     model: HongguoViewModel,
     layout: AppThemeStyle,
     genreIndex: Int,
-    genrePosition: () -> Float,
+    emphasis: List<State<Float>>,
     stacked: Boolean,
     onOpenFilters: () -> Unit,
 ) {
@@ -167,8 +201,9 @@ private fun DiscoverSharedHeader(
             ChannelTabs(
                 channels = DiscoverGenres,
                 selectedIndex = genreIndex,
-                position = genrePosition,
+                position = { emphasis.indices.fold(0f) { p, i -> p + i * emphasis[i].value } },
                 label = { it.second },
+                labelContent = { i, text, selected -> DiscoverGenreLabel(text, selected, emphasis[i]) },
                 tag = { genreTagPrefix + it.first },
                 modifier = Modifier.weight(1f),
                 onSelect = { model.changeGenre(it.first) },
@@ -298,7 +333,7 @@ private fun DiscoverSharedHeader(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Row(
-                    modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                    modifier = Modifier.weight(1f).horizontalScroll(key(state.browseDraft.genre) { rememberScrollState() }),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {

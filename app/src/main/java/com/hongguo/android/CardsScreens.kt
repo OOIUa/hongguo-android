@@ -278,12 +278,16 @@ internal fun CardsDiscover(
 ) {
     val items = state.category.items
     val wide = isWideLayout()
-    val portraitList = rememberLazyListState()
-    val landscapeList = rememberLazyListState()
-    val list = if (wide) landscapeList else portraitList
+    val list = key(state.browseDraft.genre) {
+        val portrait = rememberLazyListState()
+        val landscape = rememberLazyListState()
+        if (wide) landscape else portrait
+    }
     val results: @Composable () -> Unit = {
-        LoadAheadEffect(state.category, { list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 },
-            { list.layoutInfo.totalItemsCount }, state.browseDraft == state.browseApplied, model::loadMoreBrowse)
+        key(list) {
+            LoadAheadEffect(state.category, { list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 },
+                { list.layoutInfo.totalItemsCount }, state.browseDraft == state.browseApplied, model::loadMoreBrowse)
+        }
         LazyColumn(Modifier.fillMaxSize().testTag("cards_discover"), state = list,
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp).plusNavClearance(),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {

@@ -41,6 +41,16 @@ internal fun <T : Any> ChannelTabs(
     tag: (T) -> String,
     modifier: Modifier = Modifier,
     updatedChannel: T? = null,
+    labelContent: @Composable (index: Int, text: String, selected: Boolean) -> Unit = { index, text, _ ->
+        val emphasis = (1f - abs(position() - index)).coerceIn(0f, 1f)
+        Text(
+            text = text,
+            color = lerp(Muted, Ink, emphasis),
+            fontSize = (16f + 8f * emphasis).sp,
+            fontWeight = if (emphasis >= 0.5f) FontWeight.Black else FontWeight.Medium,
+            maxLines = 1,
+        )
+    },
     onSelect: (T) -> Unit,
 ) {
     val tabs = rememberTabIndicator()
@@ -54,10 +64,8 @@ internal fun <T : Any> ChannelTabs(
             horizontalArrangement = Arrangement.spacedBy(spacing),
             verticalAlignment = Alignment.Bottom,
         ) {
-            val page = position()
             channels.forEachIndexed { index, channel ->
                 val selected = index == selectedIndex
-                val emphasis = (1f - abs(page - index)).coerceIn(0f, 1f)
                 Box(
                     Modifier.tabAnchor(tabs, channel)
                         .revealSelectedHomeFeed(selected)
@@ -67,13 +75,7 @@ internal fun <T : Any> ChannelTabs(
                         .padding(bottom = 8.dp)
                         .wrapContentHeight(Alignment.Bottom),
                 ) {
-                    Text(
-                        text = label(channel),
-                        color = lerp(Muted, Ink, emphasis),
-                        fontSize = (16f + 8f * emphasis).sp,
-                        fontWeight = if (emphasis >= 0.5f) FontWeight.Black else FontWeight.Medium,
-                        maxLines = 1,
-                    )
+                    labelContent(index, label(channel), selected)
                     if (channel == updatedChannel && !selected) {
                         Box(Modifier.align(Alignment.TopEnd).offset(x = 5.dp).size(6.dp)
                             .background(Orange, CircleShape).semantics { contentDescription = "有更新" })

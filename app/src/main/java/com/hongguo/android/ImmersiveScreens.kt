@@ -860,9 +860,11 @@ internal fun ImmersiveTheater(
 ) {
     val items = state.category.items
     val ranked = items.take(5)
-    val grid = rememberLazyGridState()
-    LoadAheadEffect(state.category, { grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 },
-        { grid.layoutInfo.totalItemsCount }, state.browseDraft == state.browseApplied, model::loadMoreBrowse)
+    val grid = key(state.browseDraft.genre) { rememberLazyGridState() }
+    key(grid) {
+        LoadAheadEffect(state.category, { grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 },
+            { grid.layoutInfo.totalItemsCount }, state.browseDraft == state.browseApplied, model::loadMoreBrowse)
+    }
 
     /** 横屏时剧种、筛选与热播榜带都在左栏，网格里不再画一遍（[headerInLeft]）。 */
     @Composable
@@ -877,7 +879,7 @@ internal fun ImmersiveTheater(
                     header(false)
                 }
                 if (ranked.isNotEmpty()) {
-                    item(key = "theater_top5", span = { GridItemSpan(maxLineSpan) }) {
+                    item(key = "theater_top5_" + state.browseDraft.genre, span = { GridItemSpan(maxLineSpan) }) {
                         TheaterTopFiveRail(ranked, model, compact = false)
                     }
                 }
@@ -920,7 +922,7 @@ internal fun ImmersiveTheater(
                 Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     header(true)
-                    if (ranked.isNotEmpty()) TheaterTopFiveRail(ranked, model, compact = true)
+                    if (ranked.isNotEmpty()) key(state.browseDraft.genre) { TheaterTopFiveRail(ranked, model, compact = true) }
                 }
             },
             dividerColor = Line,

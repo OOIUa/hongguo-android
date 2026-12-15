@@ -6,6 +6,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -19,6 +22,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -26,6 +30,45 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class DiscoverChannelsTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test fun aiGenreGrowsInPlaceAndDirectTapsSkipTheMiddleLabel() {
+        val model = compose.runOnIdle { ViewModelProvider(compose.activity)[HongguoViewModel::class.java] }
+        compose.setContent {
+            val selection = model.state.collectAsState().value.browseDraft
+            PortraitChannelTestContent {
+                DiscoverScreen(HongguoUiState(tab = AppTab.CATEGORY, browseDraft = selection, browseApplied = selection),
+                    model, AppThemeStyle.WARM)
+            }
+        }
+        fun textBounds(genre: String, label: String) = compose.onNode(
+            hasText(label) and hasAnyAncestor(hasTestTag("genre_$genre")), useUnmergedTree = true,
+        ).fetchSemanticsNode().boundsInRoot
+        val ai = textBounds("ai_series", "AI 剧")
+        val comic = textBounds("comic_series", "漫剧")
+        compose.mainClock.autoAdvance = false
+        try {
+            for ((step, target) in listOf("ai_series", "comic_series", "ai_series").withIndex()) {
+                compose.onNodeWithTag("genre_$target").performClick()
+                val widths = mutableListOf<Float>()
+                repeat(16) {
+                    compose.mainClock.advanceTimeBy(16)
+                    val current = textBounds("ai_series", "AI 剧")
+                    widths.add(current.width)
+                    assertEquals(ai.center.x, current.center.x, 1f)
+                    assertEquals(ai.bottom, current.bottom, 1f)
+                    if (step == 0) assertEquals(comic.width, textBounds("comic_series", "漫剧").width, 1f)
+                }
+                assertTrue("The title should scale through intermediate sizes", widths.distinct().size > 3)
+                val growing = target == "ai_series"
+                assertTrue("The title should not bounce back", widths.zipWithNext().all { (a, b) ->
+                    if (growing) b >= a - 1f else b <= a + 1f
+                })
+                compose.onNodeWithTag("genre_$target").assertIsSelected()
+            }
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+    }
 
     @Test fun eachThemeEmphasizesTheSelectedGenreAndLeavesRoomForSearch() {
         val model = compose.runOnIdle { ViewModelProvider(compose.activity)[HongguoViewModel::class.java] }

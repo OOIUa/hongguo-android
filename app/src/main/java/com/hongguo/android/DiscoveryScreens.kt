@@ -44,6 +44,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -209,20 +210,24 @@ internal fun CategoryScreen(
     val items = state.category.items
     val columns = warmColumns()
     val wide = isWideLayout()
-    val portraitGrid = rememberLazyGridState()
-    val landscapeGrid = rememberLazyGridState()
-    val grid = if (wide) landscapeGrid else portraitGrid
+    val grid = key(state.browseDraft.genre) {
+        val portrait = rememberLazyGridState()
+        val landscape = rememberLazyGridState()
+        if (wide) landscape else portrait
+    }
     val canLoadMore = state.browseDraft == state.browseApplied
 
     @Composable
     fun Results(headerInLeft: Boolean) {
-        LoadAheadEffect(
-            state.category,
-            { grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 },
-            { grid.layoutInfo.totalItemsCount },
-            canLoadMore,
-            model::loadMoreBrowse,
-        )
+        key(grid) {
+            LoadAheadEffect(
+                state.category,
+                { grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 },
+                { grid.layoutInfo.totalItemsCount },
+                canLoadMore,
+                model::loadMoreBrowse,
+            )
+        }
         LazyVerticalGrid(
             columns = GridCells.Fixed(if (wide) (columns - 1).coerceIn(2, 5) else columns),
             state = grid,
