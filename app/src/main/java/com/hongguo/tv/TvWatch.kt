@@ -3,24 +3,34 @@ package com.hongguo.tv
 import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -103,11 +113,62 @@ private fun WatchDialog(title: String, onDismiss: () -> Unit, content: @Composab
             Column(Modifier.fillMaxHeight().fillMaxWidth(.49f).background(panelColor).padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(title, Modifier.weight(1f), fontSize = 23.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                    TvButton("关闭", onDismiss)
+                    TvButton("关闭", onDismiss, Modifier.focusProperties { canFocus = true })
                 }
                 content()
             }
         }
+    }
+}
+
+@Composable
+internal fun TvSpeedDialog(speed: Float, onSpeed: (Float) -> Unit, onDismiss: () -> Unit) {
+    val slider = remember { FocusRequester() }
+    var focused by remember { mutableStateOf(false) }
+    var value by remember(speed) { mutableFloatStateOf(speed) }
+    WatchDialog("倍速", onDismiss) {
+        val focus = LocalFocusManager.current
+        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("${speedLabel(value)}　左右键微调 0.01×", color = Color.White, fontSize = 15.sp)
+            Slider(
+                value = value,
+                valueRange = PlaybackSpeedRange,
+                onValueChange = { next -> value = normalizedPlaybackSpeed(next) ?: value },
+                onValueChangeFinished = { onSpeed(value) },
+                modifier = Modifier.fillMaxWidth().testTag("tv_speed_slider")
+                    .semantics { contentDescription = "播放倍速"; stateDescription = speedLabel(value) }
+                    .focusRequester(slider).onFocusChanged { focused = it.isFocused }
+                    .border(2.dp, if (focused) Color.White else Color.Transparent, RoundedCornerShape(6.dp))
+                    .padding(horizontal = 10.dp)
+                    .onPreviewKeyEvent { key ->
+                        val event = key.nativeKeyEvent
+                        // Slider consumes vertical keys too. Keep them available for the preset rows and Close.
+                        when (event.keyCode) {
+                            KeyEvent.KEYCODE_DPAD_UP -> if (event.action == KeyEvent.ACTION_DOWN) focus.moveFocus(FocusDirection.Up)
+                            KeyEvent.KEYCODE_DPAD_DOWN -> if (event.action == KeyEvent.ACTION_DOWN) focus.moveFocus(FocusDirection.Down)
+                            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> if (event.action == KeyEvent.ACTION_UP) onDismiss()
+                            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> if (event.action == KeyEvent.ACTION_DOWN) {
+                                val delta = if (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) -PlaybackSpeedStep else PlaybackSpeedStep
+                                normalizedPlaybackSpeed(value + delta)?.let { next -> value = next; onSpeed(next) }
+                            }
+                            else -> return@onPreviewKeyEvent false
+                        }
+                        true
+                    },
+            )
+            for (row in tvSpeeds.chunked(2)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    row.forEach { preset ->
+                        // A touchscreen may leave clickable buttons out of D-pad navigation after dragging.
+                        TvButton(speedLabel(preset), { onSpeed(preset); onDismiss() },
+                            Modifier.weight(1f).focusProperties { canFocus = true },
+                            selected = value == preset)
+                    }
+                }
+            }
+        }
+        // A speed saved on mobile need not correspond to any preset.
+        LaunchedEffect(Unit) { slider.requestFocus() }
     }
 }
 
@@ -283,12 +344,7 @@ private fun WatchPlayer(state: HongguoUiState, model: HongguoViewModel, account:
             }
             LaunchedEffect(Unit) { panelFocus.requestFocus() }
         }
-        "倍速" -> WatchDialog(panel, { panel = "" }) {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                tvSpeeds.forEach { speed -> TvButton(speedLabel(speed), { model.setPlaybackSpeed(speed); panel = "" }, if (state.playbackSpeed == speed) Modifier.focusRequester(panelFocus) else Modifier, selected = state.playbackSpeed == speed) }
-            }
-            LaunchedEffect(Unit) { panelFocus.requestFocus() }
-        }
+        "倍速" -> TvSpeedDialog(state.playbackSpeed, model::setPlaybackSpeed) { panel = "" }
         "弹幕" -> WatchDialog("弹幕设置", { panel = "" }) { DanmakuSettingsPanel(state.danmaku, model::setDanmaku) }
     }
 }

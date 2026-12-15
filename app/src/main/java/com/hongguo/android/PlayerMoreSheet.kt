@@ -77,7 +77,7 @@ private fun moreQualityShortLabel(quality: String): String =
 @Composable
 internal fun PlayerMoreContent(
     state: HongguoUiState,
-    holdSpeed: Float,
+    onPreviewSpeed: (Float?) -> Unit,
     pipSupported: Boolean,
     portraitImmersive: Boolean = false,
     isPortrait: Boolean = true,
@@ -112,7 +112,7 @@ internal fun PlayerMoreContent(
         when (subview) {
             PlayerMoreSubview.MAIN -> MoreMainView(
                 state = state,
-                holdSpeed = holdSpeed,
+                onPreviewSpeed = onPreviewSpeed,
                 pipSupported = pipSupported,
                 portraitImmersive = portraitImmersive,
                 isPortrait = isPortrait,
@@ -162,7 +162,7 @@ internal fun PlayerMoreContent(
 @Composable
 private fun MoreMainView(
     state: HongguoUiState,
-    holdSpeed: Float,
+    onPreviewSpeed: (Float?) -> Unit,
     pipSupported: Boolean,
     portraitImmersive: Boolean,
     isPortrait: Boolean,
@@ -353,7 +353,6 @@ private fun MoreMainView(
         }
     }
 
-    // Speed grouped card (4x2 clean grid covering all 8 PlaybackSpeeds)
     Column(
         Modifier
             .fillMaxWidth()
@@ -363,25 +362,14 @@ private fun MoreMainView(
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("播放倍速", color = Color.White.copy(alpha = 0.92f), fontSize = 12.sp, fontWeight = FontWeight.Medium)
-            Text("长按画面临时 ${playbackSpeedLabel(holdSpeed)}", color = Color.White.copy(alpha = 0.48f), fontSize = 11.sp)
-        }
-        Column(Modifier.fillMaxWidth().moreSegmentTrack(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            PlaybackSpeeds.chunked(4).forEach { rowSpeeds ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    rowSpeeds.forEach { speed ->
-                        MoreSegmentItem(
-                            text = playbackSpeedLabel(speed),
-                            selected = state.effectivePlaybackSpeed == speed,
-                            tag = "player_more_speed_${playbackSpeedLabel(speed)}",
-                            modifier = Modifier.weight(1f),
-                            onClick = { onSelectSpeed(speed) },
-                        )
-                    }
-                }
-            }
-        }
+        PlaybackSpeedControls(
+            speed = state.effectivePlaybackSpeed,
+            tag = "player_more_speed",
+            onSelect = onSelectSpeed,
+            onPreview = onPreviewSpeed,
+        )
+        Text("长按画面临时 ${playbackSpeedLabel(state.holdPlaybackSpeed)}", color = Color.White.copy(alpha = .6f),
+            fontSize = 11.sp)
     }
 }
 

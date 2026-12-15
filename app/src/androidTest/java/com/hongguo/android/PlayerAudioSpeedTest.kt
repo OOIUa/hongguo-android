@@ -41,11 +41,15 @@ class PlayerAudioSpeedTest {
                 assertTrue("The PCM track must start playing", playing)
 
                 val normalRate = playbackRate(scenario, player)
+                scenario.onActivity { player.setPlaybackSpeed(.87f) }
+                SystemClock.sleep(500L)
+                val slowRate = playbackRate(scenario, player)
                 scenario.onActivity { player.setPlaybackSpeed(2f) }
                 SystemClock.sleep(500L)
                 val fastRate = playbackRate(scenario, player)
 
                 assertTrue("At 1× the media clock advanced at $normalRate×", normalRate in 0.7..1.3)
+                assertTrue("At 0.87× the media clock advanced at $slowRate×", slowRate in 0.76..0.98)
                 assertTrue("At 2× the media clock advanced at $fastRate× (1× was $normalRate×)", fastRate in 1.6..2.4)
             } finally {
                 scenario.onActivity { activePlayer?.release() }

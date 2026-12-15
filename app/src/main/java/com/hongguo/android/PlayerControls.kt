@@ -26,10 +26,23 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 
+internal val PlaybackSpeedRange = .5f..3f
+private const val PlaybackSpeedScale = 100f
+internal const val PlaybackSpeedStep = 1f / PlaybackSpeedScale
+internal val PlaybackSpeedPresets = listOf(.75f, 1f, 1.25f, 1.5f, 2f)
+// Keep the eight original shortcuts available to TV remotes.
 internal val PlaybackSpeeds = listOf(.5f, .75f, 1f, 1.25f, 1.5f, 2f, 2.5f, 3f)
 
-internal fun playbackSpeedLabel(speed: Float): String = "${speed.toString().removeSuffix(".0")}×"
+/** Use the same hundredth for the player, the preference and the displayed value. */
+internal fun normalizedPlaybackSpeed(speed: Float): Float? {
+    if (speed !in PlaybackSpeedRange) return null
+    return (speed / PlaybackSpeedStep).roundToInt() / PlaybackSpeedScale
+}
+
+internal fun playbackSpeedLabel(speed: Float): String =
+    (normalizedPlaybackSpeed(speed) ?: 1f).toString().removeSuffix(".0") + "×"
 
 internal val PlaybackQualities = listOf("", "480p", "720p", "1080p")
 

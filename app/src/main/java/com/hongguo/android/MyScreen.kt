@@ -54,6 +54,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -811,7 +814,7 @@ private fun SettingsHubRow(
     }
 }
 
-/** 外观设置: 主题样式 + 外观模式 + 底栏样式. Preserves theme_screen / theme_option_* / theme_mode_* / settings_navbar_* tags. */
+/** App appearance and the player popup are independent preferences. */
 @Composable
 internal fun ThemeStyleScreen(state: HongguoUiState, model: HongguoViewModel, onBack: () -> Unit) {
     val cardShape = RoundedCornerShape(22.dp)
@@ -934,6 +937,12 @@ internal fun ThemeStyleScreen(state: HongguoUiState, model: HongguoViewModel, on
             NavBarStyleSetting(state.navBarStyle, model::setNavBarStyle)
         }
         Surface(
+            shape = cardShape, color = CardSurface,
+            modifier = Modifier.fillMaxWidth().border(1.dp, Line, cardShape),
+        ) {
+            SpeedStyleSetting(state.playbackSpeedStyle, model::setPlaybackSpeedStyle)
+        }
+        Surface(
             shape = cardShape,
             color = CardSurface,
             modifier = Modifier
@@ -941,6 +950,81 @@ internal fun ThemeStyleScreen(state: HongguoUiState, model: HongguoViewModel, on
                 .border(1.dp, Line, cardShape),
         ) {
             DisplayModeSetting()
+        }
+    }
+}
+
+@Composable
+private fun SpeedStyleSetting(selected: PlaybackSpeedStyle, onSelect: (PlaybackSpeedStyle) -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("倍速弹窗样式", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (style in PlaybackSpeedStyle.entries) {
+                val active = selected == style
+                val shape = RoundedCornerShape(14.dp)
+                Column(Modifier.weight(1f).clip(shape).background(Canvas)
+                    .border(if (active) 2.dp else 1.dp, if (active) Orange else Line, shape)
+                    .testTag("settings_speed_style_${style.key}")
+                    .selectable(active, role = Role.RadioButton) { onSelect(style) }
+                    .padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(Modifier.fillMaxWidth().height(74.dp).clip(RoundedCornerShape(9.dp))
+                        .background(Brush.linearGradient(listOf(Color(0xFF344361), Color(0xFF945E54), Color(0xFF40222A))))) {
+                        SpeedStylePreview(style)
+                        if (active) Box(Modifier.align(Alignment.TopEnd).padding(4.dp).size(16.dp)
+                            .background(Orange, CircleShape), contentAlignment = Alignment.Center) {
+                            Icon(AppIcons.Check, null, Modifier.size(12.dp), tint = OnOrange)
+                        }
+                    }
+                    PosterCaption(style.label, 10.sp, 13.sp, if (active) AccentInk else Ink, FontWeight.SemiBold,
+                        modifier = Modifier.padding(vertical = 6.dp))
+                }
+            }
+        }
+        val hint = when (selected) {
+            PlaybackSpeedStyle.GLASS -> "拖动横向滑块调速，点加减按钮可微调 0.01 倍。"
+            PlaybackSpeedStyle.RULER -> "向左拖动刻度尺加速，向右拖动减速，轻点刻度可直接选速。"
+            PlaybackSpeedStyle.SIDE -> "在画面右侧向上滑动加速，向下滑动减速。"
+        }
+        Text(hint, color = Muted, fontSize = 12.sp, lineHeight = 19.sp)
+    }
+}
+
+@Composable
+private fun SpeedStylePreview(style: PlaybackSpeedStyle) {
+    androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+        val w = size.width
+        val h = size.height
+        val dark = Color(0xEB1D191B)
+        val accent = Color(0xFFFF966D)
+        val muted = Color.White.copy(alpha = .24f)
+        fun bar(x: Float, y: Float, width: Float, height: Float, color: Color, radius: Float = 2f) {
+            drawRoundRect(color, Offset(w * x, h * y), Size(w * width, h * height), CornerRadius(radius.dp.toPx()))
+        }
+        when (style) {
+            PlaybackSpeedStyle.GLASS -> {
+                bar(.07f, .36f, .86f, .56f, dark, 7f)
+                bar(.15f, .45f, .22f, .07f, Color.White)
+                bar(.15f, .62f, .70f, .035f, muted)
+                bar(.15f, .62f, .32f, .035f, accent)
+                drawCircle(Color.White, 3.dp.toPx(), Offset(w * .47f, h * .637f))
+                repeat(5) { bar(.15f + it * .145f, .75f, .12f, .09f, if (it == 2) accent else muted) }
+            }
+            PlaybackSpeedStyle.RULER -> {
+                bar(0f, .4f, 1f, .72f, Color(0xFFFFFAF5), 7f)
+                bar(.39f, .48f, .22f, .07f, dark)
+                repeat(13) { i ->
+                    val length = if (i % 3 == 0) .15f else .08f
+                    bar(.07f + i * .07f, .78f - length, .02f, length,
+                        if (i == 6) Color(0xFFCD4027) else Color(0xFFA49A95))
+                }
+                repeat(5) { bar(.06f + it * .18f, .86f, .15f, .07f, Color(0xFFDED6D1)) }
+            }
+            PlaybackSpeedStyle.SIDE -> {
+                bar(.47f, .27f, .46f, .66f, dark, 7f)
+                repeat(5) { bar(.54f, .35f + it * .105f, .15f, .08f, if (it == 1) accent else muted) }
+                bar(.75f, .35f, .10f, .50f, muted, 5f)
+                bar(.75f, .59f, .10f, .26f, accent, 5f)
+            }
         }
     }
 }
@@ -1109,66 +1193,13 @@ internal fun PlaybackSettingsScreen(state: HongguoUiState, model: HongguoViewMod
                 .fillMaxWidth()
                 .border(1.dp, Line, cardShape),
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text("默认播放倍速", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        text = playbackSpeedLabel(state.playbackSpeed),
-                        color = AccentInk,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PlaybackSpeeds.chunked(4).forEach { row ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .selectableGroup(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            row.forEach { speed ->
-                                val selected = state.playbackSpeed == speed
-                                val label = playbackSpeedLabel(speed)
-                                val chipShape = RoundedCornerShape(12.dp)
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .heightIn(min = 40.dp)
-                                        .clip(chipShape)
-                                        .background(if (selected) SoftOrange else Canvas)
-                                        .border(
-                                            width = 1.dp,
-                                            color = if (selected) Orange else Color.Transparent,
-                                            shape = chipShape,
-                                        )
-                                        .selectable(selected = selected, role = Role.RadioButton) {
-                                            model.setPlaybackSpeed(speed)
-                                        }
-                                        .testTag("settings_speed_$label"),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        text = label,
-                                        color = if (selected) AccentInk else Ink,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            PlaybackSpeedControls(
+                speed = state.playbackSpeed,
+                tag = "settings_speed",
+                onSelect = model::setPlaybackSpeed,
+                modifier = Modifier.padding(16.dp),
+                inPlayer = false,
+            )
         }
         Surface(
             shape = cardShape,

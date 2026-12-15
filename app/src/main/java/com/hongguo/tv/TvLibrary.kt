@@ -163,6 +163,7 @@ private fun TvPlaybackSettings(
     onSwitchToPhone: () -> Unit,
 ) {
     val user by account.state.collectAsStateWithLifecycle()
+    var showSpeed by rememberSaveable { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(23.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Heading("播放设置")
         TvButton("自动连播下一集　${if (state.autoPlayNext) "开" else "关"}", { model.setAutoPlayNext(!state.autoPlayNext) })
@@ -171,16 +172,14 @@ private fun TvPlaybackSettings(
             val index = tvQualities.indexOf(state.playbackQuality).coerceAtLeast(0)
             model.setDefaultPlaybackQuality(tvQualities[(index + 1) % tvQualities.size])
         })
-        TvButton("播放倍速　${speedLabel(state.playbackSpeed)}", {
-            val index = tvSpeeds.indexOf(state.playbackSpeed)
-            model.setPlaybackSpeed(tvSpeeds[(index + 1) % tvSpeeds.size])
-        })
+        TvButton("播放倍速　${speedLabel(state.playbackSpeed)}", { showSpeed = true })
         val signed = user.sessionStatus == AccountSessionStatus.LOGGED_IN
         TvButton("同步此后的观看进度　${if (!signed) "需登录" else if (user.syncEnabled) "开" else "关"}", { account.setSyncEnabled(!user.syncEnabled) }, enabled = signed)
         TvButton("启动时检查更新　${if (updateState.automaticChecksEnabled) "开" else "关"}", { updateModel.setAutomaticChecksEnabled(!updateState.automaticChecksEnabled) })
         TvButton("切换为手机界面", onSwitchToPhone)
         TvButton("返回", model::closeSettings)
     }
+    if (showSpeed) TvSpeedDialog(state.playbackSpeed, model::setPlaybackSpeed) { showSpeed = false }
 }
 
 @Composable

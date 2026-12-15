@@ -5,6 +5,7 @@ import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.view.ViewConfiguration
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertTextEquals
@@ -13,6 +14,8 @@ import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.dp
@@ -24,7 +27,9 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.hongguo.api.util.Config
 import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -123,6 +128,214 @@ class PortraitEpisodeSwipeTest {
         compose.runOnIdle { assertEquals(preference, player.playbackParameters.speed, .001f) }
     }
 
+    @Test fun speedDragPreviewsUntilReleaseAndQuickSelectionClosesThePopup() = withPlayer { model, player ->
+        val prefs = compose.activity.getSharedPreferences(ThemePreferences.FILE, 0)
+        compose.runOnIdle {
+            model.setPlaybackSpeedStyle(PlaybackSpeedStyle.GLASS)
+            model.setPlaybackSpeed(1f)
+        }
+        compose.onNodeWithTag("player_speed").performClick()
+        val slider = compose.onNodeWithTag("player_speed_slider").assertIsDisplayed()
+        slider.performTouchInput {
+            down(center)
+            moveTo(Offset(width * .70f, center.y))
+            moveTo(Offset(width * .84f, center.y))
+        }
+        try {
+            compose.waitUntil(5_000) { compose.runOnIdle { player.playbackParameters.speed > 1f } }
+            compose.runOnIdle {
+                assertSame(player, currentPlayer())
+                assertTrue(player.playWhenReady)
+                assertEquals(1f, player.playbackParameters.pitch, .001f)
+                assertEquals(1f, prefs.getFloat("playback_speed", 1f), .001f)
+            }
+        } finally {
+            slider.performTouchInput { up() }
+        }
+        compose.waitForIdle()
+        val saved = prefs.getFloat("playback_speed", 1f)
+        assertTrue(saved > 1f)
+        compose.runOnIdle { assertEquals(saved, player.playbackParameters.speed, .001f) }
+        compose.onNodeWithTag("player_speed_1.5").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("player_speed_list").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(1.5f, player.playbackParameters.speed, .001f) }
+    }
+
+    @Test fun switchingSpeedStylesPreservesPlaybackAndEachDragUsesItsOwnDirection() = withPlayer { model, player ->
+        val request = requireNotNull(model.state.value.video).requestId
+        fun checkPlayback(expected: Float) = compose.runOnIdle {
+            assertSame(player, currentPlayer())
+            assertEquals(request, model.state.value.video?.requestId)
+            assertTrue(player.isPlaying)
+            assertEquals(expected, model.state.value.playbackSpeed, .001f)
+            assertEquals(expected, player.playbackParameters.speed, .001f)
+        }
+        fun open(style: PlaybackSpeedStyle, expected: Float) {
+            compose.runOnIdle { model.setPlaybackSpeedStyle(style) }
+            compose.onNodeWithTag("player_speed").performClick()
+            compose.onNodeWithTag("player_speed_${style.key}").assertIsDisplayed()
+            compose.onNodeWithTag("player_speed_value").assertTextEquals(playbackSpeedLabel(expected))
+            checkPlayback(expected)
+        }
+
+        compose.runOnIdle { model.setPlaybackSpeed(.93f) }
+        open(PlaybackSpeedStyle.GLASS, .93f)
+        compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        compose.onNodeWithTag("player_speed_list").assertDoesNotExist()
+
+        open(PlaybackSpeedStyle.RULER, .93f)
+        speedControl("slider").performTouchInput {
+            swipe(center, Offset(width * .32f, center.y), 240)
+        }
+        val rulerSpeed = compose.runOnIdle { model.state.value.playbackSpeed }
+        assertTrue(rulerSpeed > .93f && rulerSpeed < 3f)
+        speedControl("done").performClick()
+        compose.onNodeWithTag("player_speed_list").assertDoesNotExist()
+        checkPlayback(rulerSpeed)
+
+        open(PlaybackSpeedStyle.SIDE, rulerSpeed)
+        speedControl("slider").performTouchInput {
+            swipe(Offset(center.x, height * .8f), Offset(center.x, height * .24f), 240)
+        }
+        val sideSpeed = compose.runOnIdle { model.state.value.playbackSpeed }
+        assertTrue(sideSpeed > rulerSpeed)
+        checkPlayback(sideSpeed)
+        speedControl("1.5").performClick()
+        compose.onNodeWithTag("player_speed_list").assertDoesNotExist()
+        checkPlayback(1.5f)
+    }
+
+    @Test fun landscapeSpeedStylesKeepFineTuningAndPresetsReachableWhilePaused() = withPlayer { model, player ->
+        compose.runOnIdle {
+            player.pause()
+            model.setPlaybackSpeed(.93f)
+        }
+        fullScreen.performTouchInput { click(center) }
+        compose.waitUntil(8_000) { compose.activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE }
+        for (style in PlaybackSpeedStyle.entries) {
+            val speed = model.state.value.playbackSpeed
+            compose.runOnIdle { model.setPlaybackSpeedStyle(style) }
+            compose.onNodeWithTag("player_speed").performClick()
+            compose.onNodeWithTag("player_speed_${style.key}").assertIsDisplayed()
+            speedControl("slider")
+            speedControl("plus").performClick()
+            compose.runOnIdle { assertEquals(speed + .01f, player.playbackParameters.speed, .001f) }
+            speedControl("minus").performClick()
+            compose.runOnIdle { assertEquals(speed, player.playbackParameters.speed, .001f) }
+            speedControl("1.5").performClick()
+            compose.onNodeWithTag("player_speed_list").assertDoesNotExist()
+            compose.runOnIdle {
+                assertSame(player, currentPlayer())
+                assertFalse(player.playWhenReady)
+                assertEquals(1.5f, player.playbackParameters.speed, .001f)
+            }
+        }
+    }
+
+    private fun speedControl(name: String) = compose.onNodeWithTag("player_speed_$name")
+        .apply { if (!isDisplayed()) performScrollTo() }.assertIsDisplayed()
+
+    @Test fun speedPopupReopensDuringDismissalAndOutsideTapsKeepPlaybackUnchanged() = withPlayer { model, player ->
+        compose.runOnIdle { model.setPlaybackSpeed(.93f) }
+        val button = compose.onNodeWithTag("player_speed")
+        val popup = compose.onNodeWithTag("player_speed_list")
+        val scrim = compose.onNodeWithTag("player_speed_scrim")
+        fun tapOutside() = scrim.performTouchInput { click(Offset(width * .2f, height * .3f)) }
+
+        button.performClick()
+        popup.assertIsDisplayed()
+        compose.mainClock.autoAdvance = false
+        try {
+            tapOutside()
+            compose.mainClock.advanceTimeBy(48)
+            // Reverse the exit even if the fading scrim still shields the player from touch.
+            button.performSemanticsAction(SemanticsActions.OnClick) { assertTrue(it()) }
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+        popup.assertIsDisplayed()
+        compose.onNodeWithTag("player_speed_value").assertTextEquals("0.93×")
+        tapOutside()
+        popup.assertDoesNotExist()
+        scrim.assertDoesNotExist()
+        button.assertIsDisplayed()
+        compose.runOnIdle {
+            assertSame(player, currentPlayer())
+            assertTrue(player.isPlaying)
+            assertEquals(.93f, player.playbackParameters.speed, .001f)
+            assertEquals(.93f, model.state.value.playbackSpeed, .001f)
+        }
+    }
+
+    @Test fun customSpeedPreservesPauseAndPitchThenSurvivesHoldAndEpisodeChange() =
+        withPlayer(expectedPosition = 1) { model, player ->
+            compose.runOnIdle {
+                player.pause()
+                player.seekTo(4_000)
+            }
+            compose.waitUntil(5_000) { compose.runOnIdle { player.playbackState == Player.STATE_READY } }
+            val position = compose.runOnIdle { player.currentPosition }
+            compose.onNodeWithTag("player_speed").performClick()
+            compose.onNodeWithTag("player_speed_slider").performSemanticsAction(SemanticsActions.SetProgress) { it(.93f) }
+            compose.onNodeWithTag("player_speed_plus").performClick()
+            compose.runOnIdle { assertEquals(.94f, player.playbackParameters.speed, .001f) }
+            compose.onNodeWithTag("player_speed_minus").performClick()
+            compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            compose.onNodeWithTag("player_speed_list").assertDoesNotExist()
+            compose.runOnIdle {
+                assertSame(player, currentPlayer())
+                assertFalse(player.playWhenReady)
+                assertTrue(kotlin.math.abs(position - player.currentPosition) < 250)
+                assertEquals(1f, player.playbackParameters.pitch, .001f)
+                assertEquals(.93f, player.playbackParameters.speed, .001f)
+                player.play()
+            }
+            compose.waitUntil(5_000) { compose.runOnIdle { player.isPlaying } }
+            hold()
+            try {
+                compose.runOnIdle {
+                    assertEquals(2f, player.playbackParameters.speed, .001f)
+                    assertEquals(.93f, model.state.value.playbackSpeed, .001f)
+                }
+            } finally {
+                surface.performTouchInput { up() }
+            }
+            compose.waitUntil(5_000) { compose.runOnIdle { player.playbackParameters.speed == .93f } }
+            compose.runOnIdle { model.playEpisode(1) }
+            compose.waitUntil(8_000) {
+                val state = model.state.value
+                state.episodePosition == 1 && state.firstFrameRendered && compose.runOnIdle { player.isPlaying }
+            }
+            compose.runOnIdle {
+                assertSame(player, currentPlayer())
+                assertEquals(.93f, player.playbackParameters.speed, .001f)
+            }
+        }
+
+    @Test fun landscapeSpeedSliderClearsTheLockAndMoreMenuSharesItsValue() = withPlayer { model, player ->
+        fullScreen.performTouchInput { click(center) }
+        compose.waitUntil(8_000) { compose.activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE }
+        compose.runOnIdle {
+            player.pause()
+            model.togglePlaybackSpeedLock(requireNotNull(model.state.value.video).requestId)
+        }
+        assertTrue(model.state.value.sessionPlaybackSpeed != null)
+        compose.onNodeWithTag("player_speed").performClick()
+        compose.onNodeWithTag("player_speed_slider").assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(.87f) }
+        compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        compose.onNodeWithTag("player_speed_list").assertDoesNotExist()
+        assertNull(model.state.value.sessionPlaybackSpeed)
+        compose.onNodeWithTag("player_more").performClick()
+        compose.onNodeWithTag("player_more_speed_plus").performScrollTo().assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals(.88f, player.playbackParameters.speed, .001f) }
+        compose.onNodeWithTag("player_more_speed_slider").performScrollTo()
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(1.13f) }
+        compose.runOnIdle { assertEquals(1.13f, player.playbackParameters.speed, .001f) }
+        compose.onNodeWithTag("player_more_speed_1.5×").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(1.5f, player.playbackParameters.speed, .001f) }
+    }
+
     @Test fun landscapeHoldDownLocksAndManualSelectionClearsTheLock() = withPlayer { model, player ->
         val preference = model.state.value.playbackSpeed
         val expectedSpeed = maxOf(2f, preference)
@@ -206,11 +419,12 @@ class PortraitEpisodeSwipeTest {
     private fun currentPlayer() = compose.activity.window.decorView.allViews.filterIsInstance<PlayerView>()
         .mapNotNull { it.player }.singleOrNull()
 
-    private fun withPlayer(check: (HongguoViewModel, Player) -> Unit) = withWideVideo(expectedPosition = 0, videoFrames = 180) { model ->
-        val player = compose.runOnIdle { requireNotNull(currentPlayer()) }
-        compose.waitUntil(5_000) { compose.runOnIdle { player.isPlaying } }
-        check(model, player)
-    }
+    private fun withPlayer(expectedPosition: Int = 0, check: (HongguoViewModel, Player) -> Unit) =
+        withWideVideo(expectedPosition, videoFrames = 180) { model ->
+            val player = compose.runOnIdle { requireNotNull(currentPlayer()) }
+            compose.waitUntil(5_000) { compose.runOnIdle { player.isPlaying } }
+            check(model, player)
+        }
 
     private fun rotateToPortrait() {
         compose.runOnIdle {
@@ -259,6 +473,10 @@ class PortraitEpisodeSwipeTest {
                 model.closePlayer()
                 model.removeHistory(card.id)
                 model.setAutoPlayNext(previous.autoPlayNext)
+                if (model.state.value.playbackSpeed != previous.playbackSpeed) model.setPlaybackSpeed(previous.playbackSpeed)
+                if (model.state.value.playbackSpeedStyle != previous.playbackSpeedStyle) {
+                    model.setPlaybackSpeedStyle(previous.playbackSpeedStyle)
+                }
                 compose.activity.requestedOrientation = originalOrientation
             }
             sources.forEach(File::delete)

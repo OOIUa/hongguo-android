@@ -186,6 +186,7 @@ data class HongguoUiState(
     val themeStyle: AppThemeStyle = AppThemeStyle.IMMERSIVE,
     val themeMode: ThemeMode? = null,
     val navBarStyle: NavBarStyle = NavBarStyle.CLASSIC,
+    val playbackSpeedStyle: PlaybackSpeedStyle = PlaybackSpeedStyle.GLASS,
     val libraryTabOrder: LibraryTabOrder = LibraryTabOrder.DEFAULT,
     val themeOnboardingPending: Boolean = false,
     /** Confirmation after the first-launch picker; cleared only once the snackbar has been shown. */
@@ -229,8 +230,8 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
         ),
         playbackQuality = preferences.getString("playback_quality", "").orEmpty().takeIf { it in PlaybackQualities } ?: "",
         playerAspectMode = PlayerAspectMode.fromKey(preferences.getString("player_aspect_mode", null)),
-        playbackSpeed = runCatching { preferences.getFloat("playback_speed", 1f) }.getOrDefault(1f)
-            .takeIf { it in PlaybackSpeeds } ?: 1f,
+        playbackSpeed = runCatching { normalizedPlaybackSpeed(preferences.getFloat("playback_speed", 1f)) }
+            .getOrNull() ?: 1f,
         danmaku = DanmakuSettings(
             enabled = preferences.getBoolean("danmaku_enabled", true),
             // 屏占比现在按千分数落盘（200/250/333/500/1000），没存过时从旧的下标键换算。
@@ -252,6 +253,7 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
         themeMode = ThemeMode.stored(preferences.getString(ThemePreferences.MODE, null),
             preferences.getBoolean(ThemePreferences.DARK_FOLLOWS_SYSTEM, false)),
         navBarStyle = NavBarStyle.resolve(preferences.getString(ThemePreferences.NAV_BAR_STYLE, null), SystemRom.isHyperOs),
+        playbackSpeedStyle = PlaybackSpeedStyle.fromKey(preferences.getString(ThemePreferences.PLAYBACK_SPEED_STYLE, null)),
         libraryTabOrder = LibraryTabOrder.fromKey(preferences.getString(ThemePreferences.LIBRARY_TAB_ORDER, null)),
         themeOnboardingPending = !preferences.getBoolean(ThemePreferences.ONBOARDING_DONE, false) ||
             preferences.getInt(ThemePreferences.ONBOARDING_VERSION, 1) < ThemePreferences.CURRENT_ONBOARDING_VERSION))
@@ -1145,6 +1147,10 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
         preferences.edit { putString(ThemePreferences.NAV_BAR_STYLE, style.key) }
         mutableState.update { it.copy(navBarStyle = style) }
     }
+    fun setPlaybackSpeedStyle(style: PlaybackSpeedStyle) {
+        preferences.edit { putString(ThemePreferences.PLAYBACK_SPEED_STYLE, style.key) }
+        mutableState.update { it.copy(playbackSpeedStyle = style) }
+    }
     fun setLibraryTabOrder(order: LibraryTabOrder) {
         preferences.edit { putString(ThemePreferences.LIBRARY_TAB_ORDER, order.key) }
         mutableState.update { it.copy(libraryTabOrder = order, tab = if (it.tab.isLibrary) order.defaultTab else it.tab) }
@@ -1175,10 +1181,10 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun setPlaybackSpeed(speed: Float) {
-        if (speed !in PlaybackSpeeds) return
-        preferences.edit { putFloat("playback_speed", speed) }
+        val selected = normalizedPlaybackSpeed(speed) ?: return
+        preferences.edit { putFloat("playback_speed", selected) }
         // 手动选速会覆盖手势锁定的值。
-        mutableState.update { it.copy(playbackSpeed = speed, sessionPlaybackSpeed = null) }
+        mutableState.update { it.copy(playbackSpeed = selected, sessionPlaybackSpeed = null) }
     }
 
     /** Keep the lock across episodes, but ignore late callbacks from a previous player. */

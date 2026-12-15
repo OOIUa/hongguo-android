@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.os.Handler
 import android.os.Looper
 import android.view.PixelCopy
+import android.view.Surface
 import android.view.SurfaceView
 import android.view.View
 import androidx.compose.foundation.Canvas
@@ -174,7 +175,7 @@ internal class RecentFeedFrames(
             val placement = FeedFramePlacement.measured(view, surface, source)
             val allowZoom = view.resources.configuration.orientation != Configuration.ORIENTATION_LANDSCAPE
             if (!placement.matchesFeed(allowZoom)) return@repeat
-            val bitmap = copyVideoFrame(surface) ?: return@repeat
+            val bitmap = copyVideoFrame(surface.holder.surface, surface.width, surface.height, maxEdge = 640) ?: return@repeat
             if (activeGeneration != generation || handoff.renderedView(cardId, player) !== view ||
                 view.videoSurfaceView !== surface ||
                 player.currentMediaItem?.mediaId != mediaId || player.playerError != null) {
@@ -322,11 +323,9 @@ internal fun ReturnFeedFrame(
 
 private val mainHandler = Handler(Looper.getMainLooper())
 
-private suspend fun copyVideoFrame(surface: SurfaceView): Bitmap? {
-    val width = surface.width
-    val height = surface.height
+internal suspend fun copyVideoFrame(surface: Surface, width: Int, height: Int, maxEdge: Int): Bitmap? {
     if (width <= 0 || height <= 0) return null
-    val scale = minOf(1f, 640f / maxOf(width, height))
+    val scale = minOf(1f, maxEdge.toFloat() / maxOf(width, height))
     val bitmap = Bitmap.createBitmap((width * scale).roundToInt().coerceAtLeast(1),
         (height * scale).roundToInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
     return suspendCancellableCoroutine { continuation ->

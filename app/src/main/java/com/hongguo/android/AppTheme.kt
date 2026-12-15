@@ -86,6 +86,7 @@ internal object ThemePreferences {
     const val CURRENT_ONBOARDING_VERSION = 2
     /** 底栏样式; absent until the user picks one, so the device default can still apply. */
     const val NAV_BAR_STYLE = "nav_bar_style"
+    const val PLAYBACK_SPEED_STYLE = "playback_speed_style"
     /** The first channel in the order opens when the bottom library tab is tapped. */
     const val LIBRARY_TAB_ORDER = "library_tab_order"
 }
@@ -139,6 +140,16 @@ enum class NavBarStyle(val key: String, val label: String) {
         /** A saved choice wins; otherwise HyperOS (澎湃OS) starts with the glass capsule and other phones with the classic bar. */
         fun resolve(savedKey: String?, hyperOs: Boolean): NavBarStyle =
             entries.firstOrNull { it.key == savedKey } ?: if (hyperOs) GLASS else CLASSIC
+    }
+}
+
+enum class PlaybackSpeedStyle(val key: String, val label: String) {
+    GLASS("glass", "悬浮玻璃卡"),
+    RULER("ruler", "滚动刻度尺"),
+    SIDE("side", "单手竖滑");
+
+    companion object {
+        fun fromKey(key: String?): PlaybackSpeedStyle = entries.firstOrNull { it.key == key } ?: GLASS
     }
 }
 

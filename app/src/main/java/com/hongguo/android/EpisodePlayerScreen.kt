@@ -403,6 +403,10 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
     // 长按下滑锁定会话倍速，再次下滑解除。
     val speedLocked = state.sessionPlaybackSpeed != null
     val holdSpeed = state.holdPlaybackSpeed
+    var speedPreview by remember(detail.id) { mutableStateOf<Float?>(null) }
+    val onPreviewSpeed: (Float?) -> Unit = { speedPreview = it }
+    val currentSpeed = speedPreview ?: state.effectivePlaybackSpeed
+    val speedLabel = playbackSpeedLabel(currentSpeed)
     var lockHint by remember(detail.id) { mutableStateOf<String?>(null) }
     LaunchedEffect(lockHint) {
         if (lockHint != null) {
@@ -416,7 +420,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
         initialPlayWhenReady = state.resumePlayWhenReady,
         model = model,
         enabled = active,
-        playbackSpeed = if (holdActive) holdSpeed else state.effectivePlaybackSpeed,
+        playbackSpeed = if (holdActive) holdSpeed else currentSpeed,
         queuedNextVideo = if (activeVideo != null) state.queuedNextVideo else null,
         autoPlayNext = state.autoPlayNext && !state.sleepTimer.blocksAutoAdvance,
         keepAliveInBackground = state.backgroundPlayback,
@@ -1162,8 +1166,8 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                     }
                     TextButton(onClick = { showSpeed = !showSpeed; if (showSpeed) showQuality = false }, modifier = Modifier.testTag("player_speed")
                         .onGloballyPositioned { speedAnchor = it.boundsInRoot() }
-                        .semantics { contentDescription = "播放速度，当前${playbackSpeedLabel(state.effectivePlaybackSpeed)}" }) {
-                        Text("倍速 ${playbackSpeedLabel(state.effectivePlaybackSpeed)}", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        .semantics { contentDescription = "播放速度，当前$speedLabel" }) {
+                        Text("倍速 $speedLabel", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     }
                     IconButton(onClick = { activity?.requestPlayerFullScreen(false) },
                         modifier = Modifier.testTag("player_exit_full_screen").semantics { contentDescription = "退出全屏" }) {
@@ -1274,22 +1278,24 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                             .testTag("player_speed")
                             .onGloballyPositioned { speedAnchor = it.boundsInRoot() }
                             .clickable(onClickLabel = "播放速度") { showSpeed = !showSpeed; if (showSpeed) showQuality = false }
-                            .semantics { contentDescription = "播放速度，当前${playbackSpeedLabel(state.effectivePlaybackSpeed)}" }
+                            .semantics { contentDescription = "播放速度，当前$speedLabel" }
                             .padding(horizontal = 9.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text(playbackSpeedLabel(state.effectivePlaybackSpeed), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Text(speedLabel, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
         }
         }
 
-        if (showSpeed && !chromeHidden) speedAnchor?.let { anchor ->
-            PlaybackOptionPicker(state.effectivePlaybackSpeed, PlaybackSpeeds.asReversed(), anchor, playerOrigin,
-                tag = "player_speed", optionName = "倍速", label = ::playbackSpeedLabel,
-                onSelect = { model.setPlaybackSpeed(it); showSpeed = false }, onDismiss = { showSpeed = false },
-                itemMinHeight = 40.dp)
+        if (active && !chromeHidden) speedAnchor?.let { anchor ->
+            PlaybackSpeedPopup(
+                visible = showSpeed, anchor = anchor, origin = playerOrigin, landscape = landscape,
+                player = playback.player, playing = playback.isPlaying, style = state.playbackSpeedStyle,
+                speed = state.effectivePlaybackSpeed, onSelect = model::setPlaybackSpeed, onPreview = onPreviewSpeed,
+                onDismiss = { showSpeed = false },
+            )
         }
         if (showQuality && !chromeHidden) qualityAnchor?.let { anchor ->
             PlaybackOptionPicker(state.playbackQuality, PlaybackQualities, anchor, playerOrigin,
@@ -1323,7 +1329,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
             tag = "player_more_side") {
             PlayerMoreContent(
                 state = state,
-                holdSpeed = holdSpeed,
+                onPreviewSpeed = onPreviewSpeed,
                 pipSupported = pip.supported && activeVideo != null,
                 portraitImmersive = false,
                 isPortrait = false,
@@ -1462,7 +1468,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).navigationBarsPadding()) {
                 PlayerMoreContent(
                     state = state,
-                    holdSpeed = holdSpeed,
+                    onPreviewSpeed = onPreviewSpeed,
                     pipSupported = pip.supported && activeVideo != null,
                     portraitImmersive = portraitImmersive,
                     isPortrait = true,
