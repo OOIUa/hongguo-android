@@ -7,6 +7,7 @@ import android.view.ViewConfiguration
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -35,6 +36,30 @@ class PortraitEpisodeSwipeTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
     private val surface get() = compose.onNodeWithTag("player_toggle")
     private val fullScreen get() = compose.onNodeWithTag("player_full_screen")
+
+    @Test fun landscapeInfoOpensFullDetailsAndBackResumesTheSameEpisode() = withPlayer { model, player ->
+        val video = requireNotNull(model.state.value.video)
+        fullScreen.performTouchInput { click(center) }
+        compose.waitUntil(8_000) { compose.activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE }
+        compose.onNodeWithTag("player_episode_picker").assertIsDisplayed()
+        compose.onNodeWithTag("player_top_title").performClick()
+        compose.onNodeWithTag("player_info_panel").assertIsDisplayed()
+        compose.runOnIdle { player.seekTo(5_000) }
+        compose.waitUntil(5_000) { compose.runOnIdle { player.isPlaying && player.currentPosition >= 5_000 } }
+        compose.onNodeWithTag("player_info_detail").assertTextEquals("查看详情").performClick()
+
+        compose.waitUntil(8_000) { !model.state.value.playerOpen && compose.onNodeWithTag("detail_back").isDisplayed() }
+        assertTrue(model.state.value.detailReturnsToPlayer)
+        val savedPosition = model.state.value.resumePositionMs
+        assertTrue("Opening details must save the current position", savedPosition >= 5_000)
+        compose.onNodeWithTag("player_episode_panel").assertDoesNotExist()
+        compose.onNodeWithTag("detail_back").performClick()
+        compose.waitUntil(8_000) { model.state.value.playerOpen && surface.isDisplayed() }
+        compose.onNodeWithTag("player_info_panel").assertDoesNotExist()
+        assertEquals(video.requestId, model.state.value.video?.requestId)
+        compose.waitUntil(5_000) { compose.runOnIdle { currentPlayer()?.isPlaying == true } }
+        compose.runOnIdle { assertTrue(requireNotNull(currentPlayer()).currentPosition >= savedPosition - 500) }
+    }
 
     @Test fun rotationWithInfoOpenRestoresPaging() = withWideVideo {
         fullScreen.performTouchInput { click(center) }
@@ -178,10 +203,11 @@ class PortraitEpisodeSwipeTest {
         compose.waitForIdle()
     }
 
+    private fun currentPlayer() = compose.activity.window.decorView.allViews.filterIsInstance<PlayerView>()
+        .mapNotNull { it.player }.singleOrNull()
+
     private fun withPlayer(check: (HongguoViewModel, Player) -> Unit) = withWideVideo(expectedPosition = 0, videoFrames = 180) { model ->
-        val player = compose.runOnIdle {
-            compose.activity.window.decorView.allViews.filterIsInstance<PlayerView>().mapNotNull { it.player }.single()
-        }
+        val player = compose.runOnIdle { requireNotNull(currentPlayer()) }
         compose.waitUntil(5_000) { compose.runOnIdle { player.isPlaying } }
         check(model, player)
     }

@@ -527,7 +527,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
             model.closePlayer()
         }
     }
-    BackHandler(enabled = landscape && !touchLocked, onBack = onPlayerBack)
+    BackHandler(enabled = active && landscape && !touchLocked, onBack = onPlayerBack)
     BackHandler(enabled = active && showComments && !inPip, onBack = dismissComments)
     BackHandler(enabled = active && levelControl != null) { levelControl = null }
     LaunchedEffect(landscape) { cleanScreen = false }
@@ -1309,7 +1309,10 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
             }
         }
         PlayerSidePanel(visible = landscape && showInfo, onDismiss = { showInfo = false }, tag = "player_info_panel", fromStart = true) {
-            DramaInfo(detail, selected, Modifier.weight(1f), onEpisodes = { showInfo = false; showEpisodes = true })
+            DramaInfo(detail, selected, Modifier.weight(1f)) {
+                showInfo = false
+                model.showDetailFromPlayer()
+            }
         }
         // 弹幕设置：右侧面板不压暗画面，改参数时还能看清弹幕本身的变化。
         PlayerSidePanel(visible = landscape && showDanmaku, onDismiss = { showDanmaku = false },
@@ -1756,9 +1759,9 @@ private fun PlayerRailAction(text: String, icon: androidx.compose.ui.graphics.ve
     }
 }
 
-/** Full screen 剧集详情: cover, title, episode count and the story, with a way on to 选集. */
+/** Landscape player overview with a link to the full drama details. */
 @Composable
-private fun DramaInfo(detail: DramaDetail, selected: Int, modifier: Modifier = Modifier, onEpisodes: () -> Unit) {
+private fun DramaInfo(detail: DramaDetail, selected: Int, modifier: Modifier = Modifier, onViewDetail: () -> Unit) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         Cover(detail.cover, detail.title, Modifier.width(84.dp).aspectRatio(DramaPosterRatio))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1774,8 +1777,8 @@ private fun DramaInfo(detail: DramaDetail, selected: Int, modifier: Modifier = M
         Text(detail.summary.ifBlank { "暂无简介" }, modifier = Modifier.testTag("player_info_summary"),
             color = Color.White.copy(alpha = .72f), fontSize = 14.sp, lineHeight = 23.sp)
     }
-    TextButton(onClick = onEpisodes, modifier = Modifier.fillMaxWidth().padding(top = 8.dp).testTag("player_info_episodes")) {
-        Text("选集 · ${detail.episodeCountLabel("全")}", color = Color.White, fontSize = 14.sp)
+    TextButton(onClick = onViewDetail, modifier = Modifier.fillMaxWidth().padding(top = 8.dp).testTag("player_info_detail")) {
+        Text("查看详情", color = Color.White, fontSize = 14.sp)
         Icon(AppIcons.ChevronRight, null, tint = Color.White.copy(alpha = .8f), modifier = Modifier.size(20.dp))
     }
 }
@@ -1944,7 +1947,7 @@ internal fun PlayerTopBar(
                 if (title != null) {
                     // The episode count keeps its width; a long title gives way with an ellipsis.
                     Row(Modifier.weight(1f, fill = false).heightIn(min = 44.dp).testTag("player_top_title")
-                        .then(if (onTitle != null) Modifier.clickable(onClickLabel = "打开短剧详情", onClick = onTitle) else Modifier),
+                        .then(if (onTitle != null) Modifier.clickable(onClickLabel = "查看短剧简介", onClick = onTitle) else Modifier),
                         verticalAlignment = Alignment.CenterVertically) {
                         Text(title, modifier = Modifier.weight(1f, fill = false), color = Color.White, fontSize = labelSize,
                             fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
