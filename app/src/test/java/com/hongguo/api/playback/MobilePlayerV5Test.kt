@@ -68,6 +68,43 @@ class MobilePlayerV5Test {
         }
     }
 
+    @Test fun preloadOnlyRequestsTheSelectedEpisodeUsingTheExistingProfileAndCompressedBody() {
+        val hardware = AndroidPlaybackProfile.Hardware("Test Model", "Test Brand", "Test Manufacturer")
+        val request = MobilePlayerV5.requestPreload(
+            "7700000000000000001", "11", "22", "fixture", 1800000000000, "test-egdi", hardware
+        )
+        assertEquals("https://reading.snssdk.com/novel/player/multi_video_model/preload/v1", request.url.substringBefore('?'))
+        val query = request.url.substringAfter('?')
+        val expected = AndroidPlaybackProfile.query(hardware).apply {
+            put("device_id", "11")
+            put("iid", "22")
+            put("cdid", "fixture")
+            put("klink_egdi", "test-egdi")
+        }
+        for ((key, value) in expected) assertEquals(key, value, AndroidPlaybackProfile.queryValue(query, key))
+        assertEquals(hardware.userAgent(), request.headers["User-Agent"])
+        assertEquals("gzip", request.headers["Content-Encoding"])
+        assertEquals(digest("MD5", request.body).hex().uppercase(), request.headers["x-ss-stub"])
+        assertEquals("1800000000", request.headers["x-khronos"])
+        assertFalse(request.headers["x-medusa"].isNullOrBlank())
+        assertFalse(request.headers["x-helios"].isNullOrBlank())
+        assertFalse(request.headers.keys.any { it.equals("Cookie", ignoreCase = true) })
+
+        val body = JSONObject(GZIPInputStream(ByteArrayInputStream(request.body)).bufferedReader().use { it.readText() })
+        assertEquals(setOf("dr_scene", "mixed_video_id_map", "biz_param"), body.keys().asSequence().toSet())
+        assertEquals("preload", body.getString("dr_scene"))
+        val groups = body.getJSONObject("mixed_video_id_map")
+        assertEquals(1, groups.length())
+        val episodes = groups.getJSONArray("1004")
+        assertEquals(1, episodes.length())
+        assertEquals("7700000000000000001", episodes.get(0))
+        val options = body.getJSONObject("biz_param")
+        assertEquals(2, options.getInt("device_level"))
+        assertEquals(1024, options.getInt("video_platform"))
+        assertTrue(options.getBoolean("need_all_video_definition"))
+        assertFalse(options.has("caller_scene"))
+    }
+
     @Test fun compressedModelAndSignatureUseIdenticalBytesWithoutAccountCookies() {
         val request = MobilePlayerV5.request("1234", "1234567890123456789", "9876543210987654321", "synthetic", 1800000000000)
         val body = JSONObject(GZIPInputStream(ByteArrayInputStream(request.body)).bufferedReader().readText())

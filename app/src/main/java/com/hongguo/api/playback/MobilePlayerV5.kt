@@ -6,12 +6,15 @@ import com.hongguo.api.core.PlayerSign
 import java.io.ByteArrayOutputStream
 import java.net.URI
 import java.util.zip.GZIPOutputStream
+import org.json.JSONArray
 import org.json.JSONObject
 
 object MobilePlayerV5 {
     private const val MULTI_BASE = "https://api5-normal-sinfonlinea.fqnovel.com/novel/player/multi_video_model/"
     const val ENDPOINT = MULTI_BASE + "player/v1/"
     const val LEGACY_ENDPOINT = MULTI_BASE + "v1/"
+    const val PRELOAD_ENDPOINT = "https://reading.snssdk.com/novel/player/multi_video_model/preload/v1"
+    const val PRELOAD_CONTENT_TYPE = "1004"
     const val SINGLE_TAB_ENDPOINT =
         "https://api5-normal-sinfonlinea.fqnovel.com/reading/bookapi/video_tab/video_model/v1/"
 
@@ -83,6 +86,33 @@ object MobilePlayerV5 {
         )
     }
 
+    private fun batchPayload(id: String, contentType: String, deviceLevel: Int): JSONObject {
+        val options = JSONObject()
+            .put("detail_page_version", 0)
+            .put("device_level", deviceLevel)
+            .put("disable_digg_stat", false)
+            .put("disable_video_relate_book", false)
+            .put("need_all_video_definition", true)
+            .put("need_mp4_align", false)
+            .put("use_os_player", false)
+            .put("use_server_dns", false)
+            .put("video_platform", 1024)
+        return JSONObject().put("biz_param", options)
+            .put("mixed_video_id_map", JSONObject().put(contentType, JSONArray().put(id)))
+    }
+
+    /** 请求体参考 jackotom/hongguo-drama v9.9.2 preloadRequest。仅查询当前分集，沿用当前播放会话。 */
+    @JvmStatic
+    fun requestPreload(
+        id: String, deviceId: String, iid: String, cdid: String, now: Long, egdi: String?,
+        hardware: AndroidPlaybackProfile.Hardware,
+    ): Request {
+        require(listOf(id, deviceId, iid).all { it.matches(Regex("[0-9]{1,30}")) })
+        val query = deviceQuery(deviceId, iid, cdid, egdi, hardware)
+        val payload = batchPayload(id, PRELOAD_CONTENT_TYPE, 2).put("dr_scene", "preload")
+        return compressedRequest(PRELOAD_ENDPOINT, query, payload, now, hardware)
+    }
+
     @JvmStatic @JvmOverloads
     fun request(
         id: String,
@@ -96,7 +126,7 @@ object MobilePlayerV5 {
     ): Request {
         require(listOf(id, deviceId, iid).all { it.matches(Regex("[0-9]{1,30}")) })
         val query = deviceQuery(deviceId, iid, cdid, egdi, hardware)
-        val payload = JSONObject("""{"biz_param":{"detail_page_version":0,"device_level":1,"disable_digg_stat":false,"disable_video_relate_book":false,"need_all_video_definition":true,"need_mp4_align":false,"use_os_player":false,"use_server_dns":false,"video_platform":1024},"mixed_video_id_map":{"1":["$id"]}}""")
+        val payload = batchPayload(id, "1", 1)
         if (legacy) {
             payload.put("video_id", id).put("content_type", 1)
         } else {

@@ -15,6 +15,8 @@ import com.hongguo.android.DramaRepository
 import com.hongguo.android.PlaybackProbeActivity
 import com.hongguo.android.PreparedVideo
 import com.hongguo.android.videoSourceHandleFor
+import com.hongguo.api.playback.AndroidPlaybackProfile
+import com.hongguo.api.playback.UpstreamVideoTab
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
@@ -43,6 +45,75 @@ class LivePlaybackV5Test {
         render(listOf("7696085244503411774", "7696085113104239678"))
     }
 
+    @Test fun upstreamTabBuildsOffline() {
+        assumeTrue(android.os.Build.VERSION.SDK_INT >= 28)
+        val request = UpstreamVideoTab.request("1234", "123456789", "987654321", "00000000-0000-4000-8000-000000000000",
+            System.nanoTime() + TimeUnit.SECONDS.toNanos(5))
+        assertNotNull("Bundled batch builder unavailable", request)
+    }
+
+    /** No model fallback or application cache. Both samples share one anonymous session. */
+    @Test fun upstreamTabOnlyRenders() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("upstreamTabProbe") == "--live")
+        val previous = androidx.media3.common.util.Log.getLogLevel()
+        androidx.media3.common.util.Log.setLogLevel(androidx.media3.common.util.Log.LOG_LEVEL_OFF)
+        var stage = "stage=registration"
+        var emptyResponses = 0
+        try {
+            val identity = PlaybackDevice.freshWithHardware(AndroidPlaybackProfile.currentHardware())
+            // 铁血信使 1、万妖图录传第九季 46。
+            for ((index, id) in listOf("7696085244503411774", "7663320678182947865").withIndex()) {
+                val label = "source=upstreamTab sample=${index + 1}"
+                stage = "$label stage=model"
+                val started = SystemClock.elapsedRealtime()
+                val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(AppSource.PLAYBACK_BUDGET_MS)
+                val track = try {
+                    AppSource.fetchUpstreamTabV5(id, "best", identity, deadline)
+                } catch (_: AppSource.EmptyPlaybackResponseException) {
+                    android.util.Log.i("PlaybackQA", "$label empty=true elapsedMs=${SystemClock.elapsedRealtime() - started}")
+                    emptyResponses++
+                    continue
+                }
+                if (track == null) {
+                    stage = "$label stage=builder"
+                    throw IllegalStateException()
+                }
+                android.util.Log.i("PlaybackQA", "$label model=ok elapsedMs=${SystemClock.elapsedRealtime() - started}")
+                stage = "$label stage=render"
+                render(listOf(id), suppliedTrack = track, suppliedLabel = label)
+            }
+        } catch (error: Throwable) {
+            val rejected = generateSequence(error) { it.cause }.take(6).any { it is AppSource.PlaybackRejectedException }
+            val kind = if (rejected) "rejected" else error.javaClass.simpleName
+            android.util.Log.i("PlaybackQA", "$stage error=$kind")
+            throw AssertionError("$stage error=$kind")
+        } finally {
+            androidx.media3.common.util.Log.setLogLevel(previous)
+        }
+        assertEquals("Empty upstream responses", 0, emptyResponses)
+    }
+
+    /** Only this model route may supply the episode. Report stages, never the request or media URL. */
+    @Test fun preloadOnlyRenders() {
+        val args = InstrumentationRegistry.getArguments()
+        assumeTrue(args.getString("playbackLiveProbe") == "true" && args.getString("preloadLiveProbe") == "true")
+        val episode = args.getString("preloadEpisodeId") ?: "7696085244503411774"
+        require(episode.matches(Regex("[1-9][0-9]{0,29}")))
+        val started = SystemClock.elapsedRealtime()
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(AppSource.PLAYBACK_BUDGET_MS)
+        var stage = "registration"
+        try {
+            val identity = PlaybackDevice.freshWithHardware(AndroidPlaybackProfile.currentHardware())
+            stage = "model"
+            val track = AppSource.fetchPreloadV5(episode, "best", identity, deadline)
+            android.util.Log.i("PlaybackQA", "source=preload model=ok elapsedMs=${SystemClock.elapsedRealtime() - started}")
+            stage = "render"
+            render(listOf(episode), suppliedTrack = track, suppliedLabel = "source=preload")
+        } catch (error: Exception) {
+            throw AssertionError("source=preload stage=$stage error=${error.javaClass.simpleName}")
+        }
+    }
+
     @Test fun issue40ReportedEpisodeAndNext() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("playbackLiveProbe") == "true")
         val detail = runBlocking {
@@ -60,10 +131,12 @@ class LivePlaybackV5Test {
         render(episodes, "1080p", detail.id, throughEnd)
     }
 
-    private fun render(ids: List<String>, quality: String = "best", seriesId: String? = null, throughEnd: String? = null) {
+    private fun render(ids: List<String>, quality: String = "best", seriesId: String? = null, throughEnd: String? = null,
+                       suppliedTrack: Stream.VideoTrack? = null, suppliedLabel: String? = null) {
+        require(suppliedTrack == null || ids.size == 1)
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         for (id in ids) {
-            val track = AppSource.fetch(id, quality, seriesId)
+            val track = suppliedTrack ?: AppSource.fetch(id, quality, seriesId)
             assertNull("Only the website fallback resolved", track.publicDurationSeconds)
             val session = ProgressiveMedia.open(track, null)
             val source = videoSourceHandleFor(PreparedVideo(id, "", 1, session))
@@ -126,7 +199,9 @@ class LivePlaybackV5Test {
                 awaitPosition(19000)
                 instrumentation.runOnMainSync {
                     val size = player.videoSize
-                    android.util.Log.i("PlaybackQA", "episode=$id quality=${track.definition} " +
+                    assertTrue("No video size", size.width > 0 && size.height > 0)
+                    val label = suppliedLabel ?: "episode=$id quality=${track.definition}"
+                    android.util.Log.i("PlaybackQA", "$label " +
                         "size=${size.width}x${size.height} frames=${player.videoDecoderCounters?.renderedOutputBufferCount} " +
                         "audioBuffers=${player.audioDecoderCounters?.renderedOutputBufferCount} " +
                         "first_frame=true seek=true resume=true positionMs=${player.currentPosition}")

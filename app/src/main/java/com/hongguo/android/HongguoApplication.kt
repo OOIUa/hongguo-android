@@ -6,6 +6,7 @@ import android.os.Build
 import android.os.Bundle
 import com.hongguo.account.AccountRepository
 import com.hongguo.api.playback.AndroidPlaybackProfile
+import com.hongguo.api.playback.UpstreamVideoTab
 import com.hongguo.api.service.AppSource
 import com.hongguo.api.service.PlaybackDevice
 import com.hongguo.api.util.Config
@@ -32,6 +33,10 @@ class HongguoApplication : Application() {
         val config = assets.open("upstream.json").bufferedReader().use { it.readText() }
         Config.initialize(config, cacheDir.resolve("media").absolutePath, deviceId, hardware)
         AppSource.initializePlaybackIdentityStorage(noBackupFilesDir, hardware)
+        // Older Android releases cannot isolate the official login process's WebView profile.
+        if (Build.VERSION.SDK_INT >= 28 && getProcessName() == packageName) {
+            UpstreamVideoTab.engine = WebViewTabEngine(this)
+        }
         PlaybackDevice.initializeRecommendationIdentityStorage(noBackupFilesDir, hardware)
         registerActivityLifecycleCallbacks(RecommendationVisibility())
     }

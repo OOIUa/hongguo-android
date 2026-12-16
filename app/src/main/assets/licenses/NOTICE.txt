@@ -48,3 +48,7 @@ On 2026-10-27 the upstream playback endpoint began rejecting per-request synthet
   https://github.com/sunnysky123/hongguo-web/tree/79babdfefb6a80284e371b1ba14be897f7988c96
 
 Local changes: the registered identity (device_id / iid / cdid only) is kept in process memory and is fully separate from the personal account module; no device token, cookie or raw response is stored. Successful registration is shared by playback, prefetch and retries; a failed registration is reused only for a 30-second cooldown instead of until process restart, because an Android process may first play while offline and then stay resident.
+
+UpstreamVideoTab.js — jackotom/hongguo-drama v9.9.2 (GPL-3.0-only)
+https://github.com/jackotom/hongguo-drama/tree/db3c1d1b94312e04f812cdfe00380e5c0498a5a3
+Adapted 2026-12-16 to expose a single local batch request builder. Network access remains in the Android app. The source distribution includes the build scripts in scripts/upstream-tab. Upstream credits include 327044572/hongguo-downloader, N3urda/hongguoTV and drpys. The license notices for buffer, base64-js and ieee754 are embedded in UpstreamVideoTab.js.

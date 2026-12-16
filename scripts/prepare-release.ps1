@@ -1,5 +1,5 @@
 ﻿param(
-    [string]$Apk = 'app/build/outputs/apk/debug/app-debug.apk',
+    [string]$Apk = 'app/build/outputs/apk/release/app-release.apk',
     [string]$OutputDirectory = '../dist',
     [string]$Repository = 'OOIUa/hongguo-android'
 )
@@ -22,6 +22,9 @@ try {
     }
     $code = [long]$Matches[1]
     $version = $Matches[2]
+    if ($badging -match '(?m)^application-debuggable') {
+        throw 'Refusing to publish a debuggable APK. Use the distribution Release build.'
+    }
     if ($version -cnotmatch '^\d+\.\d+\.\d+(\.\d+)?(-beta\.[1-9][0-9]*)?$') {
         throw 'Use a numeric release version or add a suffix such as -beta.1.'
     }
@@ -53,7 +56,33 @@ try {
         sha256 = (Get-FileHash -LiteralPath (Join-Path $output $apkName) -Algorithm SHA256).Hash.ToLowerInvariant()
         sizeBytes = (Get-Item -LiteralPath (Join-Path $output $apkName)).Length
         minSdk = $minimum
-        notes = "### 新增`n- 竖屏播放底栏新增弹幕设置和清晰度入口，横竖屏都能直接切换弹幕设置、清晰度和倍速面板。`n`n### 优化`n- 三种倍速面板均取消背景模糊和压暗，调速时视频画面保持原有清晰度和亮度。`n- 弹幕设置、清晰度和倍速面板统一使用深色半透明背景。弹幕开关开启时显示橙色，关闭时显示白色。`n`n### 修复`n- 修复自动连播切到下一集时，复用的音轨异常暂停后无法自行恢复声音的问题。"
+        notes = @'
+### 新增
+- 新增短剧离线下载，可按集数和画质下载，支持后台下载、暂停、继续和批量管理。播放已下载的分集时优先使用本地文件。
+- 首页新增「真人剧」频道，发现页可左右滑动切换短剧、漫剧和 AI 剧。
+- 片单新增「概览」和「追更」，可查看连载更新、批量取消追更，并自定义四个频道的顺序。
+- 「我的」新增观看统计，可查看每日观看时长、连续观看天数和近 16 周热力图。
+- 新增 0.5× 至 3× 无级调速，可按 0.01× 微调，支持三种倍速面板和长按下滑锁定倍速。
+- 拖动进度条可实时预览画面，超过 30 集的剧可按每 30 集分段选集。
+- 播放器支持切换「原始比例」和「等比铺满」，并记住上次选择。
+- 电视端新增遥控器拼音键盘，播放时可用左右键微调倍速。
+
+### 优化
+- 沉浸暗场首页可按观看进度续播，开启自动连播后可接着看下一集。推荐预加载可单独关闭。
+- 横屏时评论从右侧展开，按住亮度或音量按钮上下滑动即可调节。
+- 横竖屏均可直接切换弹幕设置、清晰度和倍速面板，调速时画面保持清晰。
+- 改进云端收藏和取消收藏，支持在预约榜直接预约或取消预约真人剧，也可从新剧日历和「我的预约」取消预约。
+- 优化境外手机号验证码登录，支持粘贴带国际区号的号码。
+- 改善深色模式下搜索框、上新日历和热门榜单的显示，优化频道切换动画。
+
+### 修复
+- 修复部分分集因播放信息为空而无法开始播放的问题。
+- 修复退到桌面或锁屏后无法连播、自动切集后偶尔无声的问题。
+- 修复部分剧集声音偏小、进入全屏时音量突增和退出播放时偶发爆音的问题。
+- 修复返回首页后试看进度丢失、回滑画面错位和横屏试看不居中的问题。
+- 修复竖屏切集误调进度、收起评论误触播放和弹幕周期性卡顿的问题。
+- 修复搜索联想词被遮挡、电视端搜索无法唤起系统输入法的问题。
+'@
         publishedAt = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
     }
     $utf8 = New-Object System.Text.UTF8Encoding($false)

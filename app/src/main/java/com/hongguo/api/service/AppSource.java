@@ -10,6 +10,7 @@ import com.hongguo.api.core.PlayerSign;
 import com.hongguo.api.core.PureSign;
 import com.hongguo.api.core.Spade;
 import com.hongguo.api.playback.MobilePlayerV5;
+import com.hongguo.api.playback.UpstreamVideoTab;
 import com.hongguo.api.util.Crypto;
 import com.hongguo.api.util.Http;
 import com.hongguo.api.util.Json;
@@ -37,7 +38,10 @@ import java.util.concurrent.TimeUnit;
 /**
  * App 取直链，移植自 jackotom/hongguo-drama 的 src/native/app-source.js。
  *
- * <p><b>为什么需要这个类</b>：老的 multi_video_model/preload/v1 链路对部分分集
+ * <p>当前取源顺序见 {@link ModelRoute}。先查两个单集接口，再按 hongguo-drama v9.9.2
+ * 的格式请求当前分集的 preload，随后才尝试其他批量接口。各线路共享同一播放会话和总时限。
+ *
+ * <p><b>历史背景</b>：老的 multi_video_model/preload/v1 链路对部分分集
  * （实测 vid=7693917197759958040）已不再返回 video_model 数据 —— data 为 null，
  * 表现为「预热失败：无直链 / video_model」。他的修复（提交
  * "Fix later-episode playback with signed App source"）是换一条路：
@@ -50,9 +54,6 @@ import java.util.concurrent.TimeUnit;
  *   <li>spade_a -&gt; content key 的推导与既有 {@link Spade#unwrapV1} 等价
  *       （他的 deriveContentKey 是同一算法），直接复用。</li>
  * </ol>
- *
- * <p>与 {@link Client} 的 preload/v1 老路并存：老路先不动，取址时本类优先、
- * 失败再回落，保证其他分集不受影响。
  *
  * <p><b>2026-10-27 上游变化</b>（同步自 sunnysky123/hongguo-web 1.1.5 {@code 79babdf}、
  * jackotom/hongguo-drama 3.9 {@code 5febca2}、tsukiyo-zero/hongguoTV {@code 3889318}）：
@@ -69,7 +70,7 @@ import java.util.concurrent.TimeUnit;
  * 目录、搜索等其他接口不受影响，仍走 {@link Client} 原有签名链路。
  *
  * <p><b>2026-11-05 上游变化</b>（同步自 tsukiyo-zero/hongguoTV 0.1.22–0.1.25）：无签名请求一律返回
- * 200 + 0 字节，上面「不带签名头」已失效。现在 GET 和 POST 都带完整签名、注册下发的 Cookie 与 x-ss-stub，
+ * 200 + 0 字节，上面「不带签名头」已失效。当时的 GET 和 POST 都带完整签名、注册下发的 Cookie 与 x-ss-stub，
  * 见 {@link #signPlayback} 和 {@link #fetch}。
  */
 public final class AppSource {
@@ -122,7 +123,7 @@ public final class AppSource {
      * 有 H.264 时，HEVC 只有在本机硬件解码器报告支持片源尺寸的情况下才可能排在前面。
      * 指定数值（如 1080p）时优先匹配该清晰度，缺档时选择最接近的可播放档位。
      *
-     * @return 可播放轨道；任何一步失败都抛异常，由调用方决定是否回落老路
+     * @return 首条可用轨道。明确拒绝、限流、取消或所有可尝试线路均失败时抛出异常。
      */
     public static Stream.VideoTrack fetch(String vid, String quality) throws Exception {
         return fetch(vid, quality, null);
@@ -149,7 +150,7 @@ public final class AppSource {
         PlaybackDevice.Identity identity = cached.identity;
         if (identity == null) identity = PlaybackDevice.freshWithHardware(playbackIdentity.hardware);
 
-        // Core 1.1.9 and iOS 0.1.36: try each model endpoint once with the same identity.
+        // Try the single-episode endpoints before preload and other batches, all in one session.
         for (ModelRoute route : ModelRoute.values()) {
             SinglePlayback reader = route.reader;
             if (reader == null) continue;
@@ -427,6 +428,7 @@ public final class AppSource {
     private enum ModelRoute {
         SINGLE_TAB((v, q, i, d) -> fetchTabV5(v, q, i, d, true)),
         SINGLE_V5(AppSource::fetchSingleV5),
+        PRELOAD_V5(AppSource::fetchPreloadV5),
         MOBILE_V5((v, q, i, d) -> fetchMobileV5(v, q, i, d, false)),
         LEGACY_MULTI((v, q, i, d) -> fetchMobileV5(v, q, i, d, true)),
         TAB_V5((v, q, i, d) -> fetchTabV5(v, q, i, d, false)),
@@ -992,14 +994,34 @@ public final class AppSource {
      */
     private static Stream.VideoTrack fetchTabV5(String vid, String quality, PlaybackDevice.Identity identity, long deadline, boolean single)
             throws Exception {
+        if (!single) {
+            Stream.VideoTrack upstream = fetchUpstreamTabV5(vid, quality, identity, deadline);
+            if (upstream != null) return upstream;
+        }
+        checkPlaybackCancellation();
         MobilePlayerV5.TabRequest signed = MobilePlayerV5.requestVideoTab(
                 vid, identity.deviceId, identity.iid, identity.cdid, System.currentTimeMillis(), identity.egdi, single, identity.hardware);
+        return sendTabV5(vid, quality, identity, deadline, signed, single, false);
+    }
+
+    /** Only local builder unavailability returns null. A sent request always resolves or throws. */
+    static Stream.VideoTrack fetchUpstreamTabV5(String vid, String quality, PlaybackDevice.Identity identity, long deadline)
+            throws Exception {
+        checkPlaybackCancellation();
+        MobilePlayerV5.TabRequest signed = UpstreamVideoTab.request(vid, identity.deviceId, identity.iid, identity.cdid, deadline);
+        checkPlaybackCancellation();
+        if (signed == null) return null;
+        return sendTabV5(vid, quality, identity, deadline, signed, false, true);
+    }
+
+    private static Stream.VideoTrack sendTabV5(String vid, String quality, PlaybackDevice.Identity identity, long deadline,
+            MobilePlayerV5.TabRequest signed, boolean single, boolean upstream) throws Exception {
         Http.Req req = new Http.Req(signed.getUrl()).method("GET").timeout(PLAYBACK_TIMEOUT_MS);
         req.followRedirect = false;
         for (Map.Entry<String, String> header : signed.getHeaders().entrySet()) {
             req.header(header.getKey(), header.getValue());
         }
-        Http.Resp response = Http.sendPlaybackMetadata(req, deadline);
+        Http.Resp response = upstream ? Http.sendPlaybackMetadataOnce(req, deadline) : Http.sendPlaybackMetadata(req, deadline);
         checkPlaybackCancellation();
         checkPlaybackResponse(response);
         if (response.status != 200) throw new PlaybackHttpException(response.status);
@@ -1008,6 +1030,15 @@ public final class AppSource {
         Map<String, Object> model = single ? parseSingleTabResponse(vid, response.text()) : parseTabResponse(vid, response.text());
         if (model == null) throw new IllegalStateException("播放接口未返回本集片源");
         return resolveReceivedModel(vid, model, quality, deadline, identity.hardware);
+    }
+
+    /** 独立的预加载模型入口，和其他批量接口共用请求时限与片源校验。 */
+    static Stream.VideoTrack fetchPreloadV5(String vid, String quality, PlaybackDevice.Identity identity,
+            long deadline) throws Exception {
+        checkPlaybackCancellation();
+        MobilePlayerV5.Request signed = MobilePlayerV5.requestPreload(vid, identity.deviceId, identity.iid,
+                identity.cdid, System.currentTimeMillis(), identity.egdi, identity.hardware);
+        return resolveReceivedModel(vid, parsePreloadResponse(vid, postModel(signed, deadline)), quality, deadline, identity.hardware);
     }
 
     /** v5 gzip 模型 POST；精确选择本集，沿用 parseModel 的编码与加密规则。 */
@@ -1079,6 +1110,18 @@ public final class AppSource {
         Map<String, Object> entries = asObject(data.get("1"));
         if (!entries.containsKey(vid)) entries = asObject(data.get("1004"));
         if (!entries.containsKey(vid)) entries = data;
+        return indexedModelResponse(vid, entries);
+    }
+
+    static Map<String, Object> parsePreloadResponse(String vid, String text) {
+        Map<String, Object> data = episodePayload(vid, text);
+        // A declared group is authoritative. Never substitute a sibling group for a missing or denied row.
+        Object entries = data.get(MobilePlayerV5.PRELOAD_CONTENT_TYPE);
+        if (entries == null) entries = data.get("video_model_data");
+        return indexedModelResponse(vid, entries == null ? data : asObject(entries));
+    }
+
+    private static Map<String, Object> indexedModelResponse(String vid, Map<String, Object> entries) {
         checkEpisodeRow(vid, entries);
         if (!entries.containsKey(vid)) throw new IllegalStateException("当前分集未返回播放信息");
         Map<String, Object> row = asObject(entries.get(vid));

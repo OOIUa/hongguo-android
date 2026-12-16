@@ -11,16 +11,20 @@ android {
         applicationId = "com.hongguo.android"
         minSdk = 26
         targetSdk = 36
-        versionCode = providers.gradleProperty("appVersionCode").orElse("63").get().toInt()
-        versionName = providers.gradleProperty("appVersionName").orElse("0.9.3-beta.7").get()
+        versionCode = providers.gradleProperty("appVersionCode").orElse("64").get().toInt()
+        versionName = providers.gradleProperty("appVersionName").orElse("0.9.3").get()
         buildConfigField("String", "UPDATE_REPOSITORY", "\"OOIUa/hongguo-android\"")
         buildConfigField("String", "UPDATE_MANIFEST_URL", "\"https://github.com/OOIUa/hongguo-android/releases/latest/download/update.json\"")
         testInstrumentationRunner = "com.hongguo.android.HongguoTestRunner"
     }
     buildTypes {
         release {
-            isMinifyEnabled = true
-            isShrinkResources = true
+            // Only the opt-in distribution build uses the historical installation certificate.
+            val distribution = providers.gradleProperty("useDistributionSigning").orNull == "true"
+            if (distribution) signingConfig = signingConfigs.getByName("debug")
+            isDebuggable = false
+            isMinifyEnabled = !distribution
+            isShrinkResources = !distribution
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",

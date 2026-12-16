@@ -43,7 +43,7 @@ import java.io.ByteArrayInputStream
 
 /**
  * Private, in-app official login. Manifest MUST assign this Activity to :official_login.
- * No other app component creates a WebView; API 26–27 therefore also have one profile owner.
+ * The playback WebView is disabled on API 26–27 so this is the only profile owner there.
  * API 28+ uses a separate data directory. Every entry begins with an empty browser profile;
  * every exit clears cookies/storage, destroys the WebView and ends this dedicated process.
  */

@@ -16,15 +16,15 @@
 
 ## 下载与安装
 
-当前发布版本为 **v0.9.2**（versionCode 56），支持 Android **8.0 / API 26** 及以上（手机、平板与 Android TV / 电视盒子通用单包）。
+当前发布版本为 **v0.9.3**（versionCode 64），支持 Android **8.0 / API 26** 及以上（手机、平板与 Android TV / 电视盒子通用单包）。
 
 | 下载方式 | 链接 |
 | --- | --- |
-| GitHub 直连 | [下载 v0.9.2 APK](https://github.com/OOIUa/hongguo-android/releases/download/v0.9.2/hongguo-android-0.9.2.apk) |
-| 加速线路 1 | [通过 gh-proxy.com 下载](https://gh-proxy.com/https://github.com/OOIUa/hongguo-android/releases/download/v0.9.2/hongguo-android-0.9.2.apk) |
-| 加速线路 2 | [通过 ghfast.top 下载](https://ghfast.top/https://github.com/OOIUa/hongguo-android/releases/download/v0.9.2/hongguo-android-0.9.2.apk) |
-| 加速线路 3 | [通过 gh.monlor.com 下载](https://gh.monlor.com/https://github.com/OOIUa/hongguo-android/releases/download/v0.9.2/hongguo-android-0.9.2.apk) |
-| 发布说明与源码 | [全部版本](https://github.com/OOIUa/hongguo-android/releases) · [v0.9.2 完整源码](https://github.com/OOIUa/hongguo-android/releases/download/v0.9.2/hongguo-android-0.9.2-source.zip) · [SHA-256 校验文件](https://github.com/OOIUa/hongguo-android/releases/download/v0.9.2/SHA256SUMS-0.9.2.txt) |
+| GitHub 直连 | [下载 v0.9.3 APK](https://github.com/OOIUa/hongguo-android/releases/download/v0.9.3/hongguo-android-0.9.3.apk) |
+| 加速线路 1 | [通过 gh-proxy.com 下载](https://gh-proxy.com/https://github.com/OOIUa/hongguo-android/releases/download/v0.9.3/hongguo-android-0.9.3.apk) |
+| 加速线路 2 | [通过 ghfast.top 下载](https://ghfast.top/https://github.com/OOIUa/hongguo-android/releases/download/v0.9.3/hongguo-android-0.9.3.apk) |
+| 加速线路 3 | [通过 gh.monlor.com 下载](https://gh.monlor.com/https://github.com/OOIUa/hongguo-android/releases/download/v0.9.3/hongguo-android-0.9.3.apk) |
+| 发布说明与源码 | [全部版本](https://github.com/OOIUa/hongguo-android/releases) · [v0.9.3 完整源码](https://github.com/OOIUa/hongguo-android/releases/download/v0.9.3/hongguo-android-0.9.3-source.zip) · [SHA-256 校验文件](https://github.com/OOIUa/hongguo-android/releases/download/v0.9.3/SHA256SUMS-0.9.3.txt) |
 
 下载后打开 APK，按 Android 系统提示完成安装。GitHub 连接不畅时可尝试加速线路，公共代理的可用性取决于网络与服务状态。
 
@@ -173,7 +173,7 @@ chmod +x gradlew
 ./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
 ```
 
-APK 产物：`app/build/outputs/apk/debug/app-debug.apk`。
+以上命令生成开发测试包 `app/build/outputs/apk/debug/app-debug.apk`。正式发布使用[发布指南](RELEASING.md)中的 Release 构建。
 
 有 Android 设备或模拟器时，可运行设备测试：
 

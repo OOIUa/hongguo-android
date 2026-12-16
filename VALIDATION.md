@@ -1,3 +1,26 @@
+# 0.9.3 / versionCode 64（2026-12-16）
+
+- 使用 `-PuseDistributionSigning=true :app:assembleRelease` 构建。正式包不可调试，清单和 DEX 均不含调试专用的播放及账号测试入口。证书与 `release-signing.sha256` 和 0.9.3-beta.7 一致，权限未增加。最低 API 26，目标 API 36。打包脚本拒绝了可调试的对照包。
+- 安装包为 12,914,494 字节，SHA-256 为 `7124a4099cdedaaafa42c35f55e3980cb266024271d8731fd1f505b6e2ecf653`。内置批量播放资源和许可说明与源码一致。
+- 在 API 37 arm64 模拟器中从 0.9.3-beta.7（63）覆盖升级，首次安装时间不变。回读已安装 APK 与本次发布包的 SHA-256 相同。冷启动后从首页打开《灵葫仙缘：凡夫问道》第 1 集，画面正常推进，暂停和续播通过。未验证真机、个人账号或已有收藏及历史数据迁移。
+- Debug 和 Release 各运行 87 套 JVM 测试，均为 828 项通过，0 项跳过。两种构建的 Android Lint 各报告 0 个错误、43 个警告、2 项提示。以下另列发布前测试包的取源对照和实播结果。
+
+## 上游批量 TAB_V5 播放验证
+
+- Android 9 及以上使用禁用联网的本地 WebView 执行 [hongguo-drama v9.9.2 的批量请求构造模块](scripts/upstream-tab/README.md)。`TAB_V5` 仍在取源顺序的第六位。Android 8.x 或本地构造器不可用时保留原生构造方式。上游请求一旦发出，便不会再用原生构造器重发该请求。
+- API 37 arm64 模拟器独立测试包使用同一匿名会话单独测试该线路。《铁血信使》第 1 集返回播放信息耗时 1,291 毫秒，画面为 1080×1920，共渲染 214 帧。《万妖图录传第九季》第 46 集耗时 492 毫秒，画面为 1920×1080，共渲染 220 帧。两集均直接取源，Media3 首帧、拖动、暂停后续播均通过。
+- 另用带脱敏线路标记的临时测试包，按正常取源顺序播放《铁血信使》第 1、2 集。两集均命中上游 `TAB_V5`，均为 1080p，拖动和暂停后续播通过。未使用电脑代取、个人账号或实体手机。
+- 随后在可见模拟器中从应用搜索页打开《铁血信使》第 1 集。预览包曾出现一次无响应，重新打开后首次选集遇到官网备用线路返回空信息。点击“重新播放”后日志显示 `Resolved TAB_V5`，画面正常推进并可暂停。未定位首次失败的具体原因，单线实测结果不代表每次冷启动都能成功。
+- 复测使用 `LivePlaybackV5Test`。单线用 `upstreamTabOnlyRenders` 和 `-e upstreamTabProbe --live`，正常顺序用 `nativePlaybackOnPublicOpeningEpisodes` 和 `-e playbackLiveProbe true`。
+- Debug 应用和设备测试包构建成功，87 套 JVM 测试共 828 项通过。`upstreamTabBuildsOffline` 和 `node scripts/upstream-tab/verify.cjs` 通过。两端资源可复现构建，生成文件逐字节相同。
+
+## 分集 preload 对照测试
+
+- 在 API 37 arm64 模拟器上，用独立测试包对比 `17e206c` 与本次改动。两版都通过 `SINGLE_V5` 取得《铁血信使》第 1、2 集及《万妖图录传第九季》第 46、47 集的 1080p 片源。Media3 均渲染首帧，拖动和暂停后续播通过。没有复现原播放故障。
+- 单独请求 `PRELOAD_V5` 时，《铁血信使》第 1 集和《万妖图录传第九季》第 46 集都在取播放信息时收到空响应，未进入解码。此次没有实网样本由 preload 恢复播放。未使用个人账号或实体手机。
+- 复测使用 `LivePlaybackV5Test` 的 `nativePlaybackOnPublicOpeningEpisodes`、`issue40ReportedEpisodeAndNext` 和 `preloadOnlyRenders`。实网测试需传 `-e playbackLiveProbe true`。单独验证 preload 时另传 `-e preloadLiveProbe true -e preloadEpisodeId 7696085244503411774`，第 46 集改用 `7663320678182947865`。
+- Debug 应用和设备测试包构建成功。86 套 JVM 测试共 818 项通过。模拟响应覆盖单集为空后 preload 命中、继续回退、错集、明确拒绝、限流及取消。
+
 # 0.9.3-beta.7 / versionCode 63（2026-12-16）
 
 - 应用与设备测试 APK 构建成功。86 套 JVM 测试共 812 项全部通过。Android Lint 报告 0 个错误、44 个警告和 2 项提示。

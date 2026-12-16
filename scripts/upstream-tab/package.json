@@ -1,0 +1,14 @@
+{
+  "name": "hongguo-video-tab-build",
+  "private": true,
+  "version": "1.0.0",
+  "license": "GPL-3.0-only",
+  "scripts": {
+    "build": "node build.cjs",
+    "test": "node verify.cjs"
+  },
+  "devDependencies": {
+    "buffer": "6.0.3",
+    "esbuild": "0.25.12"
+  }
+}

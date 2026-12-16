@@ -4,7 +4,7 @@
 
 - GitHub 仓库：[OOIUa/hongguo-android](https://github.com/OOIUa/hongguo-android)。
 - 首个支持在线更新的版本：`0.3.0`，`versionCode=3`，tag 为 `v0.3.0`。
-- 当前源码版本为 `0.9.2`，`versionCode=56`。本版支持首页左右滑动切换频道与参与 Beta 版本更新，改版发现、榜单、上新日历、搜索及弹幕设置面板，优化弹幕流畅度、本机设备型号注册及全屏/清晰度切换，并修复浮点 PCM 输出倍速异常。建议清除软件数据后重新登录红果账号。
+- 当前正式版为 `0.9.3`，`versionCode=64`。支持从 0.9.3-beta.7（63）及更早的同签名版本直接覆盖升级。
 - 账号功能仍处于测试阶段。发行说明需简要说明官网验证、固定批次片单及可选进度上报的使用范围，实际登录与同步结果需用本人账号核对。
 - 应用 ID：`com.hongguo.android`；当前最低系统为 API 26。
 - 支持 Beta 的手机版默认只检查正式版。用户在「我的 → 关于软件」开启「参与 Beta 版本更新」后，客户端额外检查同仓库最新发布且附有 `update.json` 的预发行版，并提示 `versionCode` 最高的兼容更新。Beta 检查失败时仍可发现正式版。 [正式版更新清单](https://github.com/OOIUa/hongguo-android/releases/latest/download/update.json)
@@ -24,13 +24,15 @@
 
 ## 构建与验证
 
-在保有原签名密钥的机器上构建。例如准备 0.7.31：
+在保有原签名密钥的机器上构建。版本号取自 `app/build.gradle.kts`，正式发布使用以下命令。
 
 ```powershell
-.\gradlew.bat -PappVersionCode=42 -PappVersionName=0.7.31 :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
+.\gradlew.bat -PuseDistributionSigning=true :app:assembleRelease :app:testDebugUnitTest :app:lintDebug :app:lintRelease
 ```
 
-当前版本 APK 来自 `app/build/outputs/apk/debug/app-debug.apk`。正式版和 Beta 共用递增的 `appVersionCode`。例如 0.9.1 使用 55，0.9.2-beta.1 可使用 56，随后发布的 0.9.2 使用 57，确保 Beta 用户也能覆盖升级到正式版。`appVersionName` 可为三段或四段数字，Beta 在末尾加 `-beta.N`，其中 `N` 从 1 起递增。
+发布 APK 为 `app/build/outputs/apk/release/app-release.apk`。在 macOS 和 Linux 上使用 `./gradlew`。显式指定 `-PuseDistributionSigning=true` 时，Release 构建复用既有安装证书，关闭代码和资源精简，不包含调试专用组件。普通 Release 构建仍未签名。打包脚本会拒绝可调试 APK 或签名证书不符的 APK。
+
+正式版和 Beta 共用递增的 `appVersionCode`。例如 0.9.2 使用 56，0.9.3-beta.1 至 beta.7 使用 57 至 63，0.9.3 正式版使用 64。`appVersionName` 可为三段或四段数字，Beta 在末尾加 `-beta.N`，其中 `N` 从 1 起递增。
 
 发布前核对最终 APK 的真实包名、versionCode、versionName、minSdk 和签名证书。清单中的版本名称和最低系统版本必须与 APK 完全一致。若构建后又重新签名或改动 APK，必须重新计算文件大小及 SHA-256。
 
@@ -63,7 +65,7 @@
 pwsh -File scripts/prepare-release.ps1
 ```
 
-脚本可在 Windows 与 macOS / Linux 的 PowerShell 7 下运行，按系统选用 Build Tools 中的 `aapt` / `apksigner`。脚本默认读取已构建的 `app/build/outputs/apk/debug/app-debug.apk`，从 APK 提取包名、版本和 minSdk，并核对签名指纹；源码有未提交修改或未跟踪文件时会停止。它把以下资产写入项目上级的 `../dist/`：
+脚本可在 Windows 与 macOS / Linux 的 PowerShell 7 下运行，按系统选用 Build Tools 中的 `aapt` / `apksigner`。脚本默认读取已构建的 `app/build/outputs/apk/release/app-release.apk`，从 APK 提取包名、版本和 minSdk，并核对签名指纹；源码有未提交修改或未跟踪文件时会停止。它把以下资产写入项目上级的 `../dist/`：
 
 - `hongguo-android-<版本>.apk`：最终 APK。
 - `hongguo-android-<版本>-source.zip`：由当前干净的 Git HEAD 通过 `git archive` 生成的对应源码。

@@ -183,6 +183,10 @@ Android 0.8.5 优先使用单集播放接口。请求格式和直接返回画质
 
 Android 0.8.6 的分集请求格式和响应解析参考 [Amor5207/lvguo-core 1.1.9](https://github.com/Amor5207/lvguo-core/commit/98e13a601012d70a87ef0aaf409e4c25f727148d)（GPL-3.0）和 [OOIUa/hongguo-ios v0.1.36](https://github.com/OOIUa/hongguo-ios/tree/v0.1.36/Sources/Networking)（GPL-3.0-only）。取源时优先使用单集接口，空响应时沿用同一身份尝试其余接口，收到拒绝或限流后停止。
 
+## 分集预加载接口
+
+请求体和分集索引选择参考 jackotom/hongguo-drama v9.9.2（GPL-3.0-only）的 [app-source.js](https://github.com/jackotom/hongguo-drama/blob/v9.9.2/src/native/app-source.js#L282-L300) 和 [app-race-source.js](https://github.com/jackotom/hongguo-drama/blob/v9.9.2/src/native/app-race-source.js#L341-L366)。本应用每次只查当前分集，沿用本机播放会话、请求签名和解码器选择逻辑。
+
 ## 官网访客播放器
 
 官网访客分集校验和片源解析移植自 OOIUa/hongguo-ios 的 `PublicEpisodeSource.swift`（GPL-3.0-only），其公开片源流程参考 jackotom/hongguo-drama v8.0 的 `src/native/hongguo.js`（GPL-3.0）。Android 实现沿用分集开放范围和媒体域名检查，通过独立的匿名 HTTP 客户端读取网页数据。[iOS 源码](https://github.com/OOIUa/hongguo-ios/blob/665868b5275b7d7c02767a32f30a5670a5e71efa/Sources/Networking/PublicEpisodeSource.swift) · [桌面端源码](https://github.com/jackotom/hongguo-drama/blob/8d14d07b3aaf99ecbe6b3ecb8ba2d0308261845d/src/native/hongguo.js)
@@ -190,3 +194,7 @@ Android 0.8.6 的分集请求格式和响应解析参考 [Amor5207/lvguo-core 1.
 ## 本集评论
 
 评论的列表请求、文字发表及回执字段从 iOS 项目同步，参考 [Amor5207/lvguo-core `faa878c3`](https://github.com/Amor5207/lvguo-core/tree/faa878c3c781b830c0781114751e5bb0f8dbbcdc/core/src)（GPL-3.0）和 [tsukiyo-zero/hongguoTV `e510388`](https://github.com/tsukiyo-zero/hongguoTV/blob/e51038899efb559a8911f4ca7354a7b8767ecdf1/kotlin-tv/core/src/main/kotlin/com/hongguotv/core/AppCommentPages.kt)（GPL-3.0-only）。Android 端沿用本应用的账号会话、本机签名和弹幕表情组件，评论抽屉使用本项目的 Compose 界面。
+
+## 批量 video_tab 取源
+
+2026-12-16 集成 [jackotom/hongguo-drama v9.9.2](https://github.com/jackotom/hongguo-drama/tree/db3c1d1b94312e04f812cdfe00380e5c0498a5a3) 的批量取源模块（GPL-3.0-only）。本应用仅保留本地构造请求的入口，沿用应用自身的 HTTP 发送和播放校验。上游署名包括 327044572/hongguo-downloader、N3urda/hongguoTV 和 drpys。[构建脚本与修改说明](scripts/upstream-tab/README.md)随源码提供。buffer 6.0.3、base64-js 1.5.1 和 ieee754 1.2.1 的许可全文随资源一同分发。
