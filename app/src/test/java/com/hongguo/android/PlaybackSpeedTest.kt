@@ -3,7 +3,6 @@ package com.hongguo.android
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PlaybackSpeedTest {
@@ -22,27 +21,6 @@ class PlaybackSpeedTest {
         for (style in PlaybackSpeedStyle.entries) {
             assertEquals(style, PlaybackSpeedStyle.fromKey(style.key))
         }
-    }
-
-    @Test fun backdropKeepsSolidColorsEvenAtSmallFrameEdges() {
-        val solid = 0xffc73911.toInt()
-        val pixels = IntArray(5 * 2) { solid }
-        blurSpeedFrame(pixels, 5, 2)
-        assertTrue(pixels.all { it == solid })
-    }
-
-    @Test fun backdropSoftensBothAxesWithoutShiftingThePicture() {
-        val width = 17
-        val center = 5 * width + 10
-        val pixels = IntArray(width * 13) { 0xff000000.toInt() }
-        pixels[center] = 0xffff0000.toInt()
-        blurSpeedFrame(pixels, width, 13)
-        fun red(index: Int) = pixels[index] ushr 16 and 255
-        assertTrue(red(center) in 1..254)
-        assertTrue(red(center + 2) in 1 until red(center))
-        assertEquals(red(center + 2), red(center - 2))
-        assertEquals(red(center + 2), red(center + 2 * width))
-        assertEquals(0, pixels[center] and 0xffff)
     }
 
     @Test fun oldSavedSpeedsAndQuickChoicesStayExact() {

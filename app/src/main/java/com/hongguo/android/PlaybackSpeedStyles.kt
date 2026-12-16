@@ -54,10 +54,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 
-private val speedCoral = Color(0xFFFF966D)
-private val speedTint = Color.White.copy(alpha = .08f)
-private val speedInk = Color(0xFF271F1D)
-private val rulerAccent = Color(0xFFCD4027)
+private val speedTint = Color.White.copy(alpha = .10f)
+private val speedInk = Color(0xFF251812)
 
 @Composable
 private fun SpeedReadout(selection: SpeedSelection, size: Int, color: Color) {
@@ -71,93 +69,93 @@ private fun SpeedReadout(selection: SpeedSelection, size: Int, color: Color) {
 
 @Composable
 internal fun GlassSpeedCard(selection: SpeedSelection, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
-    Column(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 15.dp)) {
+    Column(modifier.fillMaxWidth().padding(15.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween) {
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Canvas(Modifier.size(16.dp)) {
                         val pen = 1.5.dp.toPx()
-                        drawArc(speedCoral, 145f, 250f, false, Offset(pen, pen),
+                        drawArc(PlayerOverlayAccent, 145f, 250f, false, Offset(pen, pen),
                             Size(size.width - 2 * pen, size.height - 2 * pen), style = Stroke(pen, cap = StrokeCap.Round))
-                        drawLine(speedCoral, center, Offset(size.width * .69f, size.height * .33f), pen, StrokeCap.Round)
+                        drawLine(PlayerOverlayAccent, center, Offset(size.width * .69f, size.height * .33f), pen, StrokeCap.Round)
                     }
-                    Text("播放倍速", fontSize = 13.sp, color = Color(0xDBFFFCEB), fontWeight = FontWeight.Medium)
+                    Text("播放倍速", fontSize = 13.sp, color = Color.White.copy(alpha = .75f), fontWeight = FontWeight.Medium)
                 }
                 SpeedReadout(selection, 36, Color.White)
             }
             Row(Modifier.clip(CircleShape).background(speedTint), verticalAlignment = Alignment.CenterVertically) {
-                SpeedStep(selection, false, Modifier.width(50.dp))
-                Spacer(Modifier.size(1.dp, 18.dp).background(Color.White.copy(alpha = .17f)))
-                SpeedStep(selection, true, Modifier.width(50.dp))
+                SpeedStep(selection, false, Modifier.width(48.dp))
+                Spacer(Modifier.size(1.dp, 17.dp).background(Color.White.copy(alpha = .20f)))
+                SpeedStep(selection, true, Modifier.width(48.dp))
             }
         }
-        SpeedSlider(selection, Color.White, speedCoral, thumbColor = Color.White)
+        SpeedSlider(selection, Color.White, PlayerOverlayAccent, thumbColor = Color.White)
         Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
             for (half in 1..6) {
-                Text(playbackSpeedLabel(half / 2f), Modifier.widthIn(min = 26.dp), color = Color.White.copy(alpha = .72f),
+                Text(playbackSpeedLabel(half / 2f), Modifier.widthIn(min = 26.dp), color = Color.White.copy(alpha = .75f),
                     textAlign = TextAlign.Center, fontSize = 11.sp, maxLines = 1)
             }
         }
-        SpeedPresetRows(selection, "player_speed", Color.White, speedTint, speedCoral,
-            selectedInk = speedInk, shape = RoundedCornerShape(13.dp), onDismiss = onDismiss)
+        SpeedPresetRows(selection, "player_speed", Color.White, speedTint, PlayerOverlayAccent,
+            selectedInk = speedInk, shape = RoundedCornerShape(12.dp), onDismiss = onDismiss)
     }
 }
 
 @Composable
-internal fun RulerSpeedSheet(selection: SpeedSelection, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
-    val button = Modifier.width(64.dp).clip(CircleShape).background(Color(0x0D352019))
-    Column(modifier.fillMaxWidth().padding(top = 6.dp, bottom = 18.dp)) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("播放倍速", Modifier.weight(1f), color = speedInk, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+internal fun RulerSpeedCard(selection: SpeedSelection, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
+    val button = Modifier.width(64.dp).clip(CircleShape).background(speedTint)
+    Column(modifier.fillMaxWidth().padding(start = 15.dp, end = 15.dp, top = 4.dp, bottom = 15.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("播放倍速", Modifier.weight(1f), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             Box(Modifier.size(44.dp).clip(CircleShape).testTag("player_speed_done")
                 .clickable(role = Role.Button, onClick = onDismiss), contentAlignment = Alignment.Center) {
-                Text("完成", color = rulerAccent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Text("完成", color = PlayerOverlayAccent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             }
         }
-        Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            SpeedStep(selection, false, button, foreground = speedInk, showAmount = true)
-            SpeedReadout(selection, if (LocalDensity.current.fontScale > 1.16f) 32 else 40, speedInk)
-            SpeedStep(selection, true, button, foreground = speedInk, showAmount = true)
+        Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+            SpeedStep(selection, false, button, showAmount = true)
+            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                SpeedReadout(selection, if (LocalDensity.current.fontScale > 1.16f) 30 else 36, Color.White)
+            }
+            SpeedStep(selection, true, button, showAmount = true)
         }
         PlaybackSpeedRuler(selection.current, selection::preview, selection::commit, selection::cancel)
-        Box(Modifier.padding(start = 18.dp, end = 18.dp, top = 14.dp)) {
-            SpeedPresetRows(selection, "player_speed", speedInk, Color(0x0D352019), rulerAccent,
-                selectedInk = Color.White, shape = CircleShape, onDismiss = onDismiss)
-        }
+        Spacer(Modifier.height(10.dp))
+        SpeedPresetRows(selection, "player_speed", Color.White, speedTint, PlayerOverlayAccent,
+            selectedInk = speedInk, shape = CircleShape, onDismiss = onDismiss)
     }
 }
 
 @Composable
 internal fun SideSpeedCard(selection: SpeedSelection, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
     BoxWithConstraints(modifier.fillMaxWidth()) {
-        val controlsHeight = (maxHeight - 66.dp).coerceIn(204.dp, 264.dp)
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(13.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        val controlsHeight = (maxHeight - 62.dp).coerceIn(220.dp, 250.dp)
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically) {
                 Text("播放倍速", Modifier.weight(1f), fontSize = 12.sp, color = Color.White)
-                SpeedReadout(selection, 21, speedCoral)
+                SpeedReadout(selection, 18, PlayerOverlayAccent)
             }
-            Row(Modifier.height(controlsHeight), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Column(Modifier.weight(1f).selectableGroup(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.height(controlsHeight), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(Modifier.weight(1f).selectableGroup(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     for (preset in PlaybackSpeedPresets.asReversed()) {
                         val selected = selection.current == preset
-                        Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(15.dp))
-                            .background(if (selected) speedCoral else speedTint)
+                        Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(12.dp))
+                            .background(if (selected) PlayerOverlayAccent else speedTint)
                             .testTag("player_speed_$preset")
                             .selectable(selected, role = Role.RadioButton) {
                                 selection.commit(preset)
                                 onDismiss()
                             }, contentAlignment = Alignment.Center) {
-                            Text(playbackSpeedLabel(preset), fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                            Text(playbackSpeedLabel(preset), fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
                                 color = if (selected) speedInk else Color.White, maxLines = 1)
                         }
                     }
                 }
-                Column(Modifier.width(46.dp), horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Column(Modifier.width(44.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     val button = Modifier.size(44.dp).clip(CircleShape).background(speedTint)
                     SpeedStep(selection, true, button)
                     SideSpeedTrack(selection, Modifier.weight(1f).width(44.dp))
@@ -178,7 +176,7 @@ internal fun speedAtVerticalPosition(y: Float, height: Float): Float {
 private fun SideSpeedTrack(selection: SpeedSelection, modifier: Modifier) {
     val fraction = (selection.current - PlaybackSpeedRange.start) /
         (PlaybackSpeedRange.endInclusive - PlaybackSpeedRange.start)
-    Box(modifier.clip(RoundedCornerShape(19.dp)).background(speedTint).testTag("player_speed_slider")
+    Box(modifier.clip(RoundedCornerShape(22.dp)).background(speedTint).testTag("player_speed_slider")
         .semantics(mergeDescendants = true) {
             contentDescription = "播放倍速"
             stateDescription = selection.label
@@ -213,7 +211,7 @@ private fun SideSpeedTrack(selection: SpeedSelection, modifier: Modifier) {
                 }
             }
         }) {
-        Spacer(Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(fraction).background(speedCoral))
+        Spacer(Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(fraction).background(PlayerOverlayAccent))
         Canvas(Modifier.matchParentSize()) {
             val margin = minOf(6.dp.toPx(), size.height / 2)
             val y = (size.height * (1f - fraction)).coerceIn(margin, size.height - margin)

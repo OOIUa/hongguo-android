@@ -54,12 +54,12 @@ internal fun PlaybackSpeedRuler(
     val labelSize = with(LocalDensity.current) { 11.sp.toDp() }
     val paint = remember {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xff6a5b55.toInt()
+            color = android.graphics.Color.WHITE
             textAlign = Paint.Align.CENTER
         }
     }
     Canvas(
-        modifier.fillMaxWidth().height(61.dp + labelSize).clipToBounds()
+        modifier.fillMaxWidth().height(54.dp + labelSize).clipToBounds()
             .testTag("player_speed_slider")
             .semantics {
                 contentDescription = "播放倍速"
@@ -108,10 +108,10 @@ internal fun PlaybackSpeedRuler(
             },
     ) {
         if (size.isEmpty()) return@Canvas
-        val baseline = 47.dp.toPx()
+        val baseline = 34.dp.toPx()
         val spacing = tickSpacing.toPx()
         val selected = speed / PlaybackSpeedStep
-        val fadeWidth = size.width * .13f
+        val fadeWidth = size.width * .10f
         paint.textSize = labelSize.toPx()
         drawIntoCanvas { canvas ->
             for (tick in firstTick..lastTick step 5) {
@@ -124,25 +124,24 @@ internal fun PlaybackSpeedRuler(
                     tick % 10 == 0 -> 18.dp
                     else -> 11.dp
                 }
-                val opacity = if (label != null) .68f else if (tick % 10 == 0) .44f else .27f
-                drawLine(Color(0xff412f29), Offset(x, baseline - height.toPx()), Offset(x, baseline),
+                val opacity = if (label != null) .75f else if (tick % 10 == 0) .52f else .38f
+                drawLine(Color.White, Offset(x, baseline - height.toPx()), Offset(x, baseline),
                     strokeWidth = if (label != null) 2.dp.toPx() else 1.5.dp.toPx(),
                     cap = StrokeCap.Round, alpha = fade * opacity)
                 if (label != null) {
-                    paint.alpha = (255 * fade).roundToInt()
-                    canvas.nativeCanvas.drawText(label, x, size.height - 5.dp.toPx() - paint.descent(), paint)
+                    paint.alpha = (255 * fade * opacity).roundToInt()
+                    canvas.nativeCanvas.drawText(label, x, size.height - 9.dp.toPx() - paint.descent(), paint)
                 }
             }
         }
-        val accent = Color(0xffcd4027)
-        val top = 9.dp.toPx()
-        drawLine(accent, Offset(center.x, top), Offset(center.x, baseline + 3.dp.toPx()),
+        val top = 2.dp.toPx()
+        drawLine(PlayerOverlayAccent, Offset(center.x, top), Offset(center.x, baseline + 3.dp.toPx()),
             strokeWidth = 3.dp.toPx(), cap = StrokeCap.Round)
         drawPath(Path().apply {
             moveTo(center.x - 6.dp.toPx(), top)
             lineTo(center.x + 6.dp.toPx(), top)
             lineTo(center.x, top + 8.dp.toPx())
             close()
-        }, accent)
+        }, PlayerOverlayAccent)
     }
 }

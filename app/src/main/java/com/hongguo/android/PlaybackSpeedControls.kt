@@ -96,8 +96,8 @@ internal fun PlaybackSpeedControls(
 ) {
     val selection = rememberSpeedSelection(speed, onSelect, onPreview)
     val foreground = if (inPlayer) Color.White else Ink
-    val accent = if (inPlayer) Color(0xFFFF926F) else AccentInk
-    val background = if (inPlayer) Color.White.copy(alpha = .09f) else Canvas
+    val accent = if (inPlayer) PlayerOverlayAccent else AccentInk
+    val background = if (inPlayer) Color.White.copy(alpha = .10f) else Canvas
     val title = if (inPlayer) "播放倍速" else "默认播放倍速"
     val button = Modifier.widthIn(min = 50.dp).clip(RoundedCornerShape(11.dp)).background(background)
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {

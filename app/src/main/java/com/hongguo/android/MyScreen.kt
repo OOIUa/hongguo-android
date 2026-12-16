@@ -994,8 +994,8 @@ private fun SpeedStylePreview(style: PlaybackSpeedStyle) {
     androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
         val w = size.width
         val h = size.height
-        val dark = Color(0xEB1D191B)
-        val accent = Color(0xFFFF966D)
+        val dark = PlayerOverlayColor
+        val accent = PlayerOverlayAccent
         val muted = Color.White.copy(alpha = .24f)
         fun bar(x: Float, y: Float, width: Float, height: Float, color: Color, radius: Float = 2f) {
             drawRoundRect(color, Offset(w * x, h * y), Size(w * width, h * height), CornerRadius(radius.dp.toPx()))
@@ -1010,14 +1010,14 @@ private fun SpeedStylePreview(style: PlaybackSpeedStyle) {
                 repeat(5) { bar(.15f + it * .145f, .75f, .12f, .09f, if (it == 2) accent else muted) }
             }
             PlaybackSpeedStyle.RULER -> {
-                bar(0f, .4f, 1f, .72f, Color(0xFFFFFAF5), 7f)
-                bar(.39f, .48f, .22f, .07f, dark)
+                bar(.07f, .25f, .86f, .67f, dark, 7f)
+                bar(.39f, .34f, .22f, .07f, Color.White)
                 repeat(13) { i ->
                     val length = if (i % 3 == 0) .15f else .08f
-                    bar(.07f + i * .07f, .78f - length, .02f, length,
-                        if (i == 6) Color(0xFFCD4027) else Color(0xFFA49A95))
+                    bar(.13f + i * .06f, .65f - length, .02f, length,
+                        if (i == 6) accent else Color.White.copy(alpha = .65f))
                 }
-                repeat(5) { bar(.06f + it * .18f, .86f, .15f, .07f, Color(0xFFDED6D1)) }
+                repeat(5) { bar(.15f + it * .145f, .75f, .12f, .09f, if (it == 2) accent else muted) }
             }
             PlaybackSpeedStyle.SIDE -> {
                 bar(.47f, .27f, .46f, .66f, dark, 7f)

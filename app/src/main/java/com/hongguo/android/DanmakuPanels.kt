@@ -65,6 +65,7 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -72,6 +73,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -81,27 +83,34 @@ import kotlin.math.roundToInt
 
 private enum class DanmakuPanelTab { STYLE, BLOCKLIST }
 
-/** 弹幕开关与设置的图标入口，尺寸刚好贴在倍速左边，横竖屏一致。 */
 @Composable
-internal fun DanmakuControl(enabled: Boolean, onToggle: () -> Unit, onSettings: () -> Unit, modifier: Modifier = Modifier) {
-    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(34.dp).clip(RoundedCornerShape(9.dp))
-            .background(if (enabled) Orange.copy(alpha = .22f) else Color.White.copy(alpha = .10f))
-            .clickable(onClickLabel = if (enabled) "关闭弹幕" else "开启弹幕", onClick = onToggle)
-            .testTag("player_danmaku")
-            .semantics { contentDescription = if (enabled) "关闭弹幕" else "开启弹幕" },
-            contentAlignment = Alignment.Center) {
-            DanmakuGlyph(enabled = enabled, tint = if (enabled) Orange else Color.White.copy(alpha = .6f),
-                modifier = Modifier.size(22.dp))
-        }
-        Box(Modifier.size(34.dp).clip(RoundedCornerShape(9.dp))
-            .clickable(onClickLabel = "弹幕设置", onClick = onSettings)
-            .testTag("player_danmaku_settings")
-            .semantics { contentDescription = "弹幕设置" },
-            contentAlignment = Alignment.Center) {
-            DanmakuGlyph(enabled = true, tint = Color.White.copy(alpha = .82f), settings = true,
-                modifier = Modifier.size(22.dp))
-        }
+private fun shortPlayerWindow() = with(LocalDensity.current) {
+    LocalWindowInfo.current.containerSize.height.toDp() < 420.dp
+}
+
+@Composable
+private fun danmakuSectionGap(compact: Boolean) = when {
+    !compact -> 12.dp
+    shortPlayerWindow() -> 2.dp
+    else -> 5.dp
+}
+
+@Composable
+internal fun DanmakuControl(enabled: Boolean, settingsOpen: Boolean, onToggle: () -> Unit, onSettings: () -> Unit) {
+    val toggleLabel = if (enabled) "关闭弹幕" else "开启弹幕"
+    Box(Modifier.size(44.dp).playerControlBackground(enabled)
+        .testTag("player_danmaku")
+        .clickable(onClickLabel = toggleLabel, onClick = onToggle)
+        .semantics { contentDescription = toggleLabel },
+        contentAlignment = Alignment.Center) {
+        DanmakuGlyph(enabled, if (enabled) PlayerOverlayAccent else Color.White, Modifier.size(26.dp))
+    }
+    Box(Modifier.size(44.dp).playerControlBackground(settingsOpen)
+        .testTag("player_danmaku_settings")
+        .clickable(onClickLabel = "弹幕设置", onClick = onSettings)
+        .semantics { contentDescription = "弹幕设置" },
+        contentAlignment = Alignment.Center) {
+        DanmakuGlyph(true, if (settingsOpen) PlayerOverlayAccent else Color.White, Modifier.size(26.dp), settings = true)
     }
 }
 
@@ -115,6 +124,7 @@ internal fun DanmakuSettingsPanel(
     onChange: (DanmakuSettings) -> Unit,
     modifier: Modifier = Modifier,
     scrollable: Boolean = true,
+    compact: Boolean = false,
 ) {
     var activeTab by remember { mutableStateOf(DanmakuPanelTab.STYLE) }
     val scrollModifier = if (scrollable) Modifier.verticalScroll(rememberScrollState()) else Modifier
@@ -122,7 +132,7 @@ internal fun DanmakuSettingsPanel(
 
     Column(
         modifier.fillMaxWidth().then(scrollModifier).testTag("player_danmaku_panel"),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(danmakuSectionGap(compact)),
     ) {
         // 顶栏：左侧双 Tab 胶囊，右侧重置图标 + 开关
         Row(
@@ -187,11 +197,13 @@ internal fun DanmakuSettingsPanel(
                 Switch(
                     checked = settings.enabled,
                     onCheckedChange = { onChange(settings.copy(enabled = it)) },
-                    modifier = Modifier.scale(.80f),
+                    modifier = Modifier.height(if (compact && shortPlayerWindow()) 36.dp else 48.dp)
+                        .scale(.80f).testTag("player_danmaku_switch")
+                        .semantics { contentDescription = "显示弹幕" },
                     colors = SwitchDefaults.colors(
                         checkedThumbColor = Color.White,
-                        checkedTrackColor = Orange,
-                        uncheckedThumbColor = Color.White.copy(alpha = .82f),
+                        checkedTrackColor = PlayerOverlayAccent,
+                        uncheckedThumbColor = Color.White,
                         uncheckedTrackColor = Color.White.copy(alpha = .20f),
                         uncheckedBorderColor = Color.White.copy(alpha = .28f),
                     ),
@@ -205,7 +217,7 @@ internal fun DanmakuSettingsPanel(
             label = "danmaku_panel_tab",
         ) { tab ->
             when (tab) {
-                DanmakuPanelTab.STYLE -> DanmakuStyleTab(settings, onChange)
+                DanmakuPanelTab.STYLE -> DanmakuStyleTab(settings, onChange, compact)
                 DanmakuPanelTab.BLOCKLIST -> DanmakuBlocklistTab(
                     words = settings.blockedWords,
                     enabled = settings.enabled,
@@ -228,7 +240,7 @@ private fun DanmakuHeaderTab(
         modifier = modifier
             .clip(RoundedCornerShape(8.dp))
             .selectable(selected = selected, role = Role.Tab, onClick = onClick)
-            .padding(horizontal = 11.dp, vertical = 5.dp),
+            .padding(horizontal = 8.dp, vertical = 5.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -246,57 +258,60 @@ private fun DanmakuHeaderTab(
 private fun DanmakuStyleTab(
     settings: DanmakuSettings,
     onChange: (DanmakuSettings) -> Unit,
+    compact: Boolean,
 ) {
     val enabled = settings.enabled
     Column(
         Modifier.fillMaxWidth().alpha(if (enabled) 1f else .52f),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(danmakuSectionGap(compact)),
     ) {
-        // 1. 屏幕占比（方案 2：5 格可视化迷你屏占比选择器）
-        DanmakuCoveragePicker(
-            selected = settings.coverage,
-            enabled = enabled,
-            onSelect = { onChange(settings.copy(coverage = it)) },
-        )
+        val setCoverage = { index: Int -> onChange(settings.copy(coverage = index)) }
+        if (compact) {
+            DanmakuInlineSegment(
+                label = "屏幕占比", labels = DanmakuPrefs.COVERAGE_LABELS, selected = settings.coverage,
+                enabled = enabled, previewEffect = false, compact = true, onSelect = setCoverage,
+            )
+        } else {
+            DanmakuCoveragePicker(settings.coverage, enabled, setCoverage)
+        }
 
-        // 2. 字体大小 / 不透明度 / 移动速度（方案 1：紧凑暗玻璃卡片 + 顺滑步进滑块）
         Column(
-            modifier = Modifier
+            modifier = if (compact) Modifier.fillMaxWidth() else Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(14.dp))
                 .background(Color.White.copy(alpha = .055f))
                 .border(1.dp, Color.White.copy(alpha = .08f), RoundedCornerShape(14.dp))
                 .padding(horizontal = 13.dp, vertical = 9.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 0.dp else 6.dp),
         ) {
             DanmakuSliderRow(
                 label = "字体大小",
                 labels = DanmakuPrefs.FONT_LABELS,
                 selected = settings.font,
-                enabled = enabled,
+                enabled = enabled, compact = compact,
                 onSelect = { onChange(settings.copy(font = it)) },
             )
-            HorizontalDivider(color = Color.White.copy(alpha = .06f))
+            if (!compact) HorizontalDivider(color = Color.White.copy(alpha = .06f))
             DanmakuSliderRow(
                 label = "不透明度",
                 labels = DanmakuPrefs.OPACITY_LABELS,
                 selected = DanmakuPrefs.opacityIndex(settings.opacity),
-                enabled = enabled,
+                enabled = enabled, compact = compact,
                 onSelect = { onChange(settings.copy(opacity = DanmakuPrefs.OPACITY_STEPS[it])) },
             )
-            HorizontalDivider(color = Color.White.copy(alpha = .06f))
+            if (!compact) HorizontalDivider(color = Color.White.copy(alpha = .06f))
             DanmakuSliderRow(
                 label = "移动速度",
                 labels = DanmakuPrefs.SPEED_LABELS,
                 selected = settings.speed,
-                enabled = enabled,
+                enabled = enabled, compact = compact,
                 onSelect = { onChange(settings.copy(speed = it)) },
             )
         }
 
         // 3. 文字效果 + 弹幕密度（方案 2：底部行内分段胶囊，窄面板自动换行）
         BoxWithConstraints(Modifier.fillMaxWidth()) {
-            if (maxWidth >= 306.dp) {
+            if (maxWidth >= 306.dp || (compact && maxWidth >= 252.dp && LocalDensity.current.fontScale <= 1.2f)) {
                 Row(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -359,7 +374,7 @@ private fun DanmakuCoveragePicker(
     val labels = DanmakuPrefs.COVERAGE_LABELS
     val safeSelected = selected.coerceIn(0, labels.lastIndex)
     val valueText = if (labels[safeSelected] == "全屏") "全屏" else "${labels[safeSelected]} 屏"
-    val accent = Orange
+    val accent = PlayerOverlayAccent
 
     Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
         Row(
@@ -375,7 +390,7 @@ private fun DanmakuCoveragePicker(
             )
             Text(
                 text = valueText,
-                color = if (enabled) DanmakuAccentGlow else Color.White.copy(alpha = .45f),
+                color = if (enabled) PlayerOverlayAccent else Color.White.copy(alpha = .45f),
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
             )
@@ -448,6 +463,32 @@ private fun DanmakuCoveragePicker(
     }
 }
 
+/** The floating controls keep each slider beside its label. The full settings page has room for separate rows. */
+@Composable
+private fun DanmakuOptionRow(
+    label: String, compact: Boolean, modifier: Modifier = Modifier, value: String? = null,
+    content: @Composable () -> Unit,
+) {
+    if (compact) {
+        Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(label, modifier = Modifier.width(56.dp), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            Box(Modifier.weight(1f)) { content() }
+            if (value != null) Text(value, modifier = Modifier.width(42.dp), textAlign = TextAlign.End,
+                color = Color.White.copy(alpha = .75f), fontSize = 12.sp)
+        }
+    } else {
+        Column(modifier, verticalArrangement = Arrangement.spacedBy(if (value == null) 5.dp else 2.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text(label, color = Color.White.copy(alpha = if (value == null) .72f else .86f),
+                    fontSize = if (value == null) 11.5.sp else 12.5.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                if (value != null) Text(value, color = PlayerOverlayAccent, fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold, maxLines = 1)
+            }
+            content()
+        }
+    }
+}
+
 /** 方案 1 风格的紧凑步进滑块：支持手指平滑拖动、点按直达档位，并保留每个档位的测试标签。 */
 @Composable
 private fun DanmakuSliderRow(
@@ -455,6 +496,7 @@ private fun DanmakuSliderRow(
     labels: List<String>,
     selected: Int,
     enabled: Boolean,
+    compact: Boolean,
     onSelect: (Int) -> Unit,
 ) {
     val count = labels.size.coerceAtLeast(2)
@@ -464,7 +506,7 @@ private fun DanmakuSliderRow(
     var dragFraction by remember(label) { mutableFloatStateOf(safeSelected.toFloat() / lastIndex) }
     var lastEmitted by remember(label) { mutableIntStateOf(safeSelected) }
     val latestOnSelect by rememberUpdatedState(onSelect)
-    val accent = Orange
+    val accent = PlayerOverlayAccent
 
     val targetFraction = if (dragging) dragFraction else safeSelected.toFloat() / lastIndex
     val animatedFraction by animateFloatAsState(
@@ -473,32 +515,14 @@ private fun DanmakuSliderRow(
         label = "danmaku_slider_$label",
     )
 
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = label,
-                color = Color.White.copy(alpha = .86f),
-                fontSize = 12.5.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-            )
-            Text(
-                text = labels[safeSelected],
-                color = if (enabled) DanmakuAccentGlow else Color.White.copy(alpha = .45f),
-                fontSize = 12.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-            )
+    DanmakuOptionRow(label, compact, value = labels[safeSelected]) {
+        val sliderHeight = when {
+            !compact -> 26.dp
+            shortPlayerWindow() -> 30.dp
+            else -> 40.dp
         }
-
         BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(26.dp),
+            modifier = Modifier.fillMaxWidth().height(sliderHeight),
             contentAlignment = Alignment.Center,
         ) {
             val density = LocalDensity.current
@@ -632,19 +656,13 @@ private fun DanmakuInlineSegment(
     enabled: Boolean,
     previewEffect: Boolean,
     modifier: Modifier = Modifier,
+    compact: Boolean = false,
     onSelect: (Int) -> Unit,
 ) {
     val safeSelected = selected.coerceIn(0, labels.lastIndex)
     val indicator = rememberTabIndicator()
 
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        Text(
-            text = label,
-            color = Color.White.copy(alpha = .72f),
-            fontSize = 11.5.sp,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-        )
+    DanmakuOptionRow(label, compact, modifier) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -653,7 +671,7 @@ private fun DanmakuInlineSegment(
                 .background(Color.White.copy(alpha = .065f))
                 .border(1.dp, Color.White.copy(alpha = .09f), RoundedCornerShape(10.dp))
                 .padding(3.dp)
-                .slidingPill(indicator, safeSelected, Orange.copy(alpha = .90f), 7.dp)
+                .slidingPill(indicator, safeSelected, PlayerOverlayAccent, 7.dp)
                 .selectableGroup(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -661,18 +679,18 @@ private fun DanmakuInlineSegment(
                 val active = index == safeSelected
                 val textColor by animatedTabColor(
                     selected = active,
-                    on = Color.White,
+                    on = Color(0xFF241913),
                     off = Color.White.copy(alpha = .70f),
                 )
                 val effectShadow = when {
                     !previewEffect -> null
                     index == DanmakuPrefs.EFFECT_STROKE -> Shadow(
-                        color = Color.Black.copy(alpha = .95f),
+                        color = Color.Black.copy(alpha = if (active) .4f else .95f),
                         offset = Offset(0f, 0f),
                         blurRadius = 3f,
                     )
                     index == DanmakuPrefs.EFFECT_SHADOW -> Shadow(
-                        color = Color.Black.copy(alpha = .85f),
+                        color = Color.Black.copy(alpha = if (active) .35f else .85f),
                         offset = Offset(1.5f, 2f),
                         blurRadius = 5f,
                     )
@@ -750,7 +768,7 @@ private fun DanmakuBlocklistTab(
                     onValueChange = { input = it.take(120) },
                     singleLine = true,
                     textStyle = TextStyle(color = Color.White, fontSize = 13.sp),
-                    cursorBrush = SolidColor(Orange),
+                    cursorBrush = SolidColor(PlayerOverlayAccent),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { addWords() }),
                     modifier = Modifier.fillMaxWidth().testTag("player_danmaku_block_input"),
@@ -760,7 +778,7 @@ private fun DanmakuBlocklistTab(
                 modifier = Modifier
                     .height(32.dp)
                     .clip(RoundedCornerShape(9.dp))
-                    .background(if (canAdd) Orange else Color.White.copy(alpha = .10f))
+                    .background(if (canAdd) PlayerOverlayAccent else Color.White.copy(alpha = .10f))
                     .clickable(enabled = canAdd, onClickLabel = "添加屏蔽词") { addWords() }
                     .padding(horizontal = 13.dp)
                     .testTag("player_danmaku_block_add"),
@@ -768,7 +786,7 @@ private fun DanmakuBlocklistTab(
             ) {
                 Text(
                     "添加",
-                    color = if (canAdd) Color.White else Color.White.copy(alpha = .38f),
+                    color = if (canAdd) Color(0xFF241913) else Color.White.copy(alpha = .38f),
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
                 )

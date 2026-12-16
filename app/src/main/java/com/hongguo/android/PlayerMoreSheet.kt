@@ -62,7 +62,7 @@ private val MoreSheetAccentDeep = Color(0xFFD4522F)
 private val MoreSheetCardBg = Color.White.copy(alpha = 0.055f)
 private val MoreSheetBorder = Color.White.copy(alpha = 0.08f)
 private val MoreSheetTrackBg = Color.Black.copy(alpha = 0.34f)
-private val MoreQualityOrder = listOf("", "1080p", "720p", "480p")
+internal val MoreQualityOrder = listOf("", "1080p", "720p", "480p")
 
 private fun moreQualityHint(quality: String): String = when (quality.lowercase(Locale.ROOT)) {
     "1080p" -> "超清画质 · 细节更锐利"
