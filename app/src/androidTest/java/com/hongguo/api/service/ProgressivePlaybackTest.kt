@@ -27,6 +27,7 @@ import com.hongguo.android.createVideoPlayer
 import com.hongguo.android.PreparedVideo
 import com.hongguo.android.ProgressiveVideoDataSource
 import com.hongguo.android.RecentFeedPreviews
+import com.hongguo.android.cast.CastMediaServer
 import com.hongguo.android.previewWarmOffset
 import com.hongguo.android.videoSourceHandleFor
 import kotlinx.coroutines.runBlocking
@@ -39,6 +40,9 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.InterruptedIOException
 import java.net.HttpURLConnection
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.Socket
 import java.net.URI
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -184,6 +188,52 @@ class ProgressivePlaybackTest {
             origin.close()
             root.deleteRecursively()
         }
+    }
+
+    @Test fun castRangePreservesTheOriginalSessionAndReleasesItsReference() {
+        val root = File(activity.activity.cacheDir, "progressive-cast-${System.nanoTime()}").apply { mkdirs() }
+        val cache = File(root, "session")
+        val local = InetAddress.getByName("127.0.0.1") as Inet4Address
+        try {
+            val origin = RangeOrigin(encodeAvc(File(root, "origin.mp4")), Long.MAX_VALUE)
+            try {
+                openSession(origin, cache).use { session ->
+                    val video = PreparedVideo("1", "", session = session)
+                    val offset = origin.bytes.size / 2
+                    val size = 96 * 1024
+                    val end = offset + size - 1
+                    val before = origin.servedBytes
+                    val uri = CastMediaServer.open(activity.activity, video, local, local).use { server ->
+                        val address = URI(server.url)
+                        val response = Socket(local, address.port).use { socket ->
+                            socket.soTimeout = 10_000
+                            val request = "GET ${address.path} HTTP/1.1\r\nHost: ${address.authority}\r\n" +
+                                "Range: bytes=$offset-$end\r\n\r\n"
+                            socket.getOutputStream().write(request.toByteArray(Charsets.US_ASCII))
+                            socket.getInputStream().readBytes()
+                        }
+                        val header = response.toString(Charsets.ISO_8859_1).substringBefore("\r\n\r\n")
+                        assertTrue(header.startsWith("HTTP/1.1 206 "))
+                        assertTrue(header.contains("Content-Range: bytes $offset-$end/${session.length()}"))
+                        assertArrayEquals(origin.bytes.copyOfRange(offset, end + 1),
+                            response.copyOfRange(header.length + 4, response.size))
+                        assertTrue(origin.servedBytes > before)
+                        assertFalse(session.isComplete())
+                        address
+                    }
+                    // Closing the server is asynchronous. Wait for its socket to stop accepting connections.
+                    awaitCondition(5_000) { runCatching { Socket(local, uri.port).close() }.isFailure }
+                    origin.close()
+                    val sample = ByteArray(4096)
+                    session.newReader().use { phone ->
+                        assertEquals(sample.size, phone.read(offset.toLong(), sample, 0, sample.size))
+                    }
+                    assertArrayEquals(origin.bytes.copyOfRange(offset, offset + sample.size), sample)
+                }
+                // Once the phone releases its own reference, no cast reference may hold the cache open.
+                awaitCondition(5_000) { cache.list()?.isEmpty() == true }
+            } finally { origin.close() }
+        } finally { root.deleteRecursively() }
     }
 
     @Test fun dataSpecRangesEofAndClosingOneReaderPreserveTheSession() {

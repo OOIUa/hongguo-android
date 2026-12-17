@@ -32,6 +32,10 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import com.hongguo.account.AccountSection
 import com.hongguo.account.AccountSessionStatus
+import com.hongguo.android.cast.CastMediaServer
+import com.hongguo.android.cast.CastTransport
+import com.hongguo.android.cast.DlnaClient
+import com.hongguo.android.cast.DlnaDevice
 import com.hongguo.android.comments.EpisodeComment
 import com.hongguo.android.comments.EpisodeCommentPage
 import com.hongguo.android.comments.SeriesReviewApi
@@ -204,7 +208,9 @@ data class HongguoUiState(
 internal fun HongguoUiState.libraryResumeFor(cardId: String): LibraryEntry? =
     history.firstOrNull { it.card.id == cardId } ?: favorites.firstOrNull { it.card.id == cardId }
 
-class HongguoViewModel(application: Application) : AndroidViewModel(application) {
+class HongguoViewModel internal constructor(application: Application, castTransport: CastTransport?) : AndroidViewModel(application) {
+    constructor(application: Application) : this(application, null)
+
     private val repository = DramaRepository()
     internal val immersivePlayback = ImmersivePlaybackHandoff()
     internal val recentFeedPreviews = RecentFeedPreviews()
@@ -258,6 +264,20 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
         themeOnboardingPending = !preferences.getBoolean(ThemePreferences.ONBOARDING_DONE, false) ||
             preferences.getInt(ThemePreferences.ONBOARDING_VERSION, 1) < ThemePreferences.CURRENT_ONBOARDING_VERSION))
     val state = mutableState.asStateFlow()
+    private var castWatch: WatchTimeTracker.Session? = null
+    private val castOwner = lazy {
+        CastController(viewModelScope, castTransport ?: DlnaClient(application),
+            open = { video, device -> CastMediaServer.open(application, video, device.localAddress, device.address) },
+            onProgress = ::recordTvPosition,
+            onEnded = { video, duration ->
+                stopCastClock()
+                onPlaybackEnded(video.episodeId, video.requestId, duration)
+            },
+            onReturn = ::returnToPhone,
+        )
+    }
+    internal val cast by castOwner
+    private val casting get() = castOwner.isInitialized() && cast.active
     private val follows = FollowingController(viewModelScope, mutableState, FollowingStore(application), repository) {
         accounts.state.value.profile?.id
     }
@@ -1026,6 +1046,59 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
         playerCurrentlyPlaying = playing
     }
 
+    private fun castTitle(): String {
+        val current = state.value
+        val detail = current.detail ?: return "红果独立版"
+        val episode = detail.episodes.getOrNull(current.episodePosition) ?: return detail.title
+        return "${detail.title} · 第 ${episode.index} 集"
+    }
+
+    internal fun castTo(device: DlnaDevice, requestId: Long, positionMs: Long, durationMs: Long) {
+        val current = state.value
+        val video = current.video
+        if (!current.playerOpen || current.playbackError != null || video == null || video.requestId != requestId) {
+            cast.dismissPicker()
+            showPlayerNotice("剧集已切换，请重新选择电视")
+            return
+        }
+        cast.connect(device, video, castTitle(), positionMs, durationMs)
+    }
+
+    private fun recordTvPosition(video: PreparedVideo, remote: CastUiState) {
+        if (!isCurrentVideo(video.episodeId, video.requestId)) return
+        if (!state.value.firstFrameRendered) onFirstFrame(video.episodeId, video.requestId)
+        if (remote.playing) accountPlaybacks[video.requestId]?.let { it.watchState = it.watchState.onPlaying() }
+        reportPlayerPlaying(remote.playing)
+        val clock = castWatch ?: watchTimeTracker.openSession().also { castWatch = it }
+        clock.update(remote.playing, hasMedia = true, visible = true, seeking = false)
+        savePosition(video.episodeId, remote.positionMs, video.requestId, remote.durationMs, periodic = true)
+    }
+
+    private fun stopCastClock() {
+        castWatch?.close()
+        castWatch = null
+        reportPlayerPlaying(false)
+    }
+
+    private fun returnToPhone(video: PreparedVideo?, remote: CastUiState, play: Boolean, message: String?) {
+        stopCastClock()
+        if (video != null && isCurrentVideo(video.episodeId, video.requestId)) {
+            val position = if (remote.ended) 0L else remote.positionMs
+            if (!remote.ended) savePosition(video.episodeId, position, video.requestId, remote.durationMs, force = true)
+            mutableState.update {
+                it.copy(resumePositionMs = position, resumePlayWhenReady = play && !remote.ended,
+                    firstFrameRendered = false, playbackStatus = if (play) "正在载入播放器" else "已暂停")
+            }
+        } else if (!play) {
+            mutableState.update { it.copy(resumePlayWhenReady = false) }
+        }
+        if (message != null) showPlayerNotice(message)
+    }
+
+    private fun stopCasting() {
+        if (castOwner.isInitialized()) cast.disconnect(resume = false)
+    }
+
     fun showPlayerNotice(text: String) {
         playerNoticeJob?.cancel()
         mutableState.update { it.copy(playerNotice = text) }
@@ -1146,6 +1219,7 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private fun triggerSleepTimerPause(notice: String) {
+        if (casting) cast.pauseForTimer()
         sleepTimerJob?.cancel()
         sleepTimerJob = null
         mutableState.update {
@@ -1697,6 +1771,14 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
         if (historyOwner != accounts.state.value.profile?.id) return
         val uploadOwner = accounts.ownerKey
         if (historyOwner != accounts.state.value.profile?.id) return
+        if (casting) {
+            val remote = cast.state.value
+            if (current.video != null && !remote.ended) {
+                savePosition(current.video.episodeId, remote.positionMs, current.video.requestId, remote.durationMs, force = true)
+            }
+            stopCastClock()
+            cast.preparingNext()
+        }
         val local = run {
             val preferredId = downloadId ?: if (current.offlinePlayback) current.activeDownloadId else null
             completedDownload(detail.id, episode.id, preferredId)?.takeIf { downloadManager.setPlaybackInUse(it.id) }
@@ -1747,7 +1829,10 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
         }
         releaseVideo(staleQueued)
         releaseVideo(current.video)
-        if (readyVideo != null) return
+        if (readyVideo != null) {
+            if (casting) cast.load(readyVideo, castTitle(), savedPosition)
+            return
+        }
         mediaJob = viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 val prepared = if (current.offlinePlayback) {
@@ -1756,6 +1841,7 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
                         releaseDownload()
                         mutableState.update { it.copy(preparing = false, playbackError = if (local == null)
                             "本集未下载。" else "无法读取下载文件，请检查保存位置或重新下载。", playbackStatus = "") }
+                        stopCasting()
                     }
                     video ?: return@launch
                 } else {
@@ -1777,7 +1863,9 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
                     releaseVideo(prepared)
                     return@launch
                 }
-                mutableState.update { it.copy(video = prepared.copy(requestId = requestId), preparing = false, playbackStatus = "正在载入播放器") }
+                val video = prepared.copy(requestId = requestId)
+                mutableState.update { it.copy(video = video, preparing = false, playbackStatus = "正在载入播放器") }
+                if (casting) cast.load(video, castTitle(), savedPosition)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -1787,6 +1875,7 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
                         it.copy(preparing = false, playbackError = if (current.offlinePlayback)
                             "无法读取下载文件，请检查保存位置或重新下载。" else readableFailure(error, "准备播放"), playbackStatus = "")
                     }
+                    stopCasting()
                 }
             }
         }
@@ -1834,6 +1923,7 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
      * back on that page (or 继续播放) reopens the player where it was. Anything else that leaves the page releases it.
      */
     fun showDetailFromPlayer() {
+        stopCasting()
         flushPendingPlaybackPosition()
         val current = state.value
         if (current.selectedCard == null || current.detail == null) return closePlayer()
@@ -1848,6 +1938,7 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun closePlayer() {
+        stopCasting()
         val current = state.value
         if (!current.playerOpen) return
         val previous = current.video
@@ -1918,7 +2009,7 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
         if (!active) {
             flushPendingPlaybackPosition()
             state.value.video?.let { accounts.flushProgress(accountPlaybacks[it.requestId]?.owner) }
-            if (state.value.backgroundPlayback && state.value.playerOpen) {
+            if ((state.value.backgroundPlayback || casting) && state.value.playerOpen) {
                 return
             }
             discardPrefetch()
@@ -2194,7 +2285,7 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
                 next == null -> onPlaybackStatus(episodeId, requestId, "已播完最后一集")
                 next.upcoming -> onPlaybackStatus(episodeId, requestId, "已播完最后一集，${next.season}" +
                     next.releaseText.ifEmpty { "待上线" } + "，可在详情页预约")
-                current.autoPlayNext -> playDrama(next.toCard())
+                current.autoPlayNext && !casting -> playDrama(next.toCard())
                 else -> onPlaybackStatus(episodeId, requestId, "已播完最后一集，${next.season}可在详情页观看")
             }
         }
@@ -2308,6 +2399,7 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private fun cancelDetailAndMedia() {
+        stopCasting()
         immersivePlaybackCardId = null
         immersivePlayback.clear()
         ++detailVersion
