@@ -689,6 +689,14 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
     val toggleFollowing: (() -> Unit)? = if (active && state.followingReady) {
         { model.toggleFollowing(detail) }
     } else null
+    val seasons: @Composable () -> Unit = {
+        if (accountModel != null) {
+            SeasonSelector(detail, state, accountModel) { work ->
+                showEpisodes = false
+                model.playSeason(detail.id, work)
+            }
+        }
+    }
     val cloudState = accountModel?.state?.collectAsStateWithLifecycle()?.value
     LaunchedEffect(active, cloudState?.message) {
         val msg = cloudState?.message ?: return@LaunchedEffect
@@ -1332,7 +1340,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
         PlayerSidePanel(visible = landscape && showEpisodes, onDismiss = { showEpisodes = false }, tag = "player_episode_panel") {
             EpisodeChooser(detail, selected, Modifier.weight(1f), downloadedEpisodeIds = downloadedEpisodeIds,
                 following = following != null, onToggleFollowing = toggleFollowing,
-                newAfter = following?.baseline) { index ->
+                newAfter = following?.baseline, seasons = seasons) { index ->
                 showEpisodes = false
                 model.playEpisode(index)
             }
@@ -1456,7 +1464,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
             Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).navigationBarsPadding()) {
                 EpisodeChooser(detail, selected, maxGridHeight = (LocalConfiguration.current.screenHeightDp * .52f).dp,
                     downloadedEpisodeIds = downloadedEpisodeIds, following = following != null,
-                    onToggleFollowing = toggleFollowing, newAfter = following?.baseline) { index ->
+                    onToggleFollowing = toggleFollowing, newAfter = following?.baseline, seasons = seasons) { index ->
                     showEpisodes = false
                     model.playEpisode(index)
                 }
@@ -1859,6 +1867,7 @@ internal fun EpisodeChooser(detail: DramaDetail, selected: Int, modifier: Modifi
                            following: Boolean = false,
                            onToggleFollowing: (() -> Unit)? = null,
                            newAfter: Int? = null,
+                           seasons: @Composable () -> Unit = {},
                            onChoose: (Int) -> Unit) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(13.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
@@ -1878,6 +1887,7 @@ internal fun EpisodeChooser(detail: DramaDetail, selected: Int, modifier: Modifi
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
+        seasons()
         val grid = key(detail.id, selected) { rememberLazyGridState(initialFirstVisibleItemIndex = (selected / 5) * 5) }
         if (detail.episodes.size > PlayerEpisodeRangeSize) PlayerEpisodeRanges(detail.episodes, selected, grid)
         LazyVerticalGrid(columns = GridCells.Fixed(5), state = grid,

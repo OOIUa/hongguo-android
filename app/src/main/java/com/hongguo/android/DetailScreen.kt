@@ -207,8 +207,16 @@ private fun CinemaDetailContent(
         allDownloads.count { it.series.id == card.id && it.state in setOf(DownloadState.QUEUED, DownloadState.DOWNLOADING) }
     }
 
+    val seasons = rememberSeasonChoices(state)
     val episodes: LazyListScope.() -> Unit = {
         if (detail != null) {
+            if (seasons.isNotEmpty()) {
+                item(key = "detail_seasons") {
+                    Box(Modifier.padding(horizontal = 16.dp)) {
+                        SeasonRow(detail.id, seasons, accountModel, dark = false) { model.playSeason(detail.id, it) }
+                    }
+                }
+            }
             detailEpisodes(
                 detail = detail,
                 episodePosition = state.episodePosition,

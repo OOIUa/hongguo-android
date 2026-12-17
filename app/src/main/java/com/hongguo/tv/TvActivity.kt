@@ -22,6 +22,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
@@ -241,7 +242,8 @@ internal fun TvButton(
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(6.dp)
     Box(
-        modifier.onFocusChanged { focused = it.isFocused }
+        // Keep the remote usable after a touch or mouse click switches the input mode.
+        modifier.focusProperties { canFocus = enabled }.onFocusChanged { focused = it.isFocused }
             .clip(shape).background(if (selected) Selected else Color(0xFF302C2F))
             .border(2.dp, if (focused) Focus else Color.Transparent, shape)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)

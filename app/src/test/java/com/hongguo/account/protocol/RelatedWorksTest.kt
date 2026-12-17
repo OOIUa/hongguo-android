@@ -50,6 +50,65 @@ class RelatedWorksTest {
         assertNull("同IP 不算季", RelatedWorks.nextSeason(listOf(RelatedWork(Series("1", "a"), "同IP", false))))
     }
 
+    @Test fun seasonChoicesInferTheFirstMiddleAndLatestSeason() {
+        val first = work(1)
+        val second = work(2)
+        val third = work(3, upcoming = true).copy(releaseText = "预计12月30日上线")
+        assertEquals(listOf(SeasonChoice(1, null), SeasonChoice(2, second)),
+            RelatedWorks.seasonChoices("99", "作品", listOf(second)))
+        assertEquals(listOf(SeasonChoice(1, first), SeasonChoice(2, null)),
+            RelatedWorks.seasonChoices("99", "作品", listOf(first)))
+        assertEquals(listOf(SeasonChoice(1, first), SeasonChoice(2, null), SeasonChoice(3, third)),
+            RelatedWorks.seasonChoices("99", "作品", listOf(third, first)))
+        assertEquals(SeasonChoice(3, null), RelatedWorks.seasonChoices("99", "作品", listOf(second, first)).last())
+    }
+
+    @Test fun explicitCurrentTitleKeepsOnlyKnownSeasonsInAnIncompletePlan() {
+        val first = work(1)
+        val fifth = work(5)
+        val mixed = listOf(fifth, first)
+        assertTrue(RelatedWorks.seasonChoices("99", "作品", mixed).isEmpty())
+        assertEquals(listOf(SeasonChoice(1, first), SeasonChoice(3, null), SeasonChoice(5, fifth)),
+            RelatedWorks.seasonChoices("99", "作品第三部", mixed))
+        assertEquals(listOf(SeasonChoice(1, first), SeasonChoice(4, null)),
+            RelatedWorks.seasonChoices("99", "作品第4季", listOf(first)))
+    }
+
+    @Test fun seasonChoicesSkipTheCurrentIdDuplicatesAndUnrelatedCards() {
+        val second = work(2)
+        val works = listOf(work(1, id = "99"), second, second.copy(releaseText = "重复"),
+            work(4).copy(season = "同 IP"), work(0), work(-1), work(1000), work(Int.MAX_VALUE))
+        assertEquals(listOf(SeasonChoice(1, null), SeasonChoice(2, second)),
+            RelatedWorks.seasonChoices("99", "作品", works))
+        assertTrue(RelatedWorks.seasonChoices("99", "作品第一季", emptyList()).isEmpty())
+        assertTrue(RelatedWorks.seasonChoices("99", "作品", listOf(work(1, id = "99"), work(0))).isEmpty())
+    }
+
+    @Test fun contradictorySeasonNumbersCannotIdentifyACurrentSeason() {
+        val second = work(2)
+        for (title in listOf("作品第二季", "第一季与第三季", "作品第0季", "作品第2147483647季")) {
+            assertTrue(title, RelatedWorks.seasonChoices("99", title, listOf(second)).isEmpty())
+        }
+        val conflicting = listOf(
+            listOf(second, work(2, id = "82")),
+            listOf(second, work(3, id = second.series.id)),
+            listOf(second.copy(season = "第3季")),
+            listOf(second.copy(series = second.series.copy(title = "作品第一季"))),
+        )
+        for (works in conflicting) assertTrue(RelatedWorks.seasonChoices("99", "作品", works).isEmpty())
+    }
+
+    @Test fun extremeSeasonIndexesNeitherWrapNorExpandTheGapSearch() {
+        val works = RelatedWorks.parse(JSONObject(plan(
+            row("1", 1004, "热播", extra = ",\"season_index\":4294967298"),
+            row("2", 1004, "热播", extra = ",\"season_index\":2147483647"),
+            row("3", 1004, "热播", extra = ",\"season_index\":\"2\""),
+        )), "99")
+        assertEquals(listOf(0, 0, 2), works.map { it.seasonNumber })
+        assertEquals(listOf(1, 2), RelatedWorks.seasonChoices("99", "作品", works).map { it.number })
+        assertNull(RelatedWorks.nextSeason(listOf(work(2), work(Int.MAX_VALUE))))
+    }
+
     @Test fun parseSupportsChineseNumeralsPartsAndSeasonIndexFallback() {
         val works = RelatedWorks.parse(JSONObject(plan(
             row("1", 1004, "第一季"),

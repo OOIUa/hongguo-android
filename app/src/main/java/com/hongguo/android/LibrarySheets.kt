@@ -33,6 +33,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.hongguo.account.AccountViewModel
+import com.hongguo.account.protocol.RelatedWorks
+import com.hongguo.account.protocol.SeasonChoice
 import kotlinx.coroutines.CancellationException
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -83,8 +86,10 @@ internal fun LibraryTabOrderSheet(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun LibraryEpisodeSheet(card: DramaCard, state: HongguoUiState, model: HongguoViewModel, onDismiss: () -> Unit) {
+internal fun LibraryEpisodeSheet(card: DramaCard, state: HongguoUiState, model: HongguoViewModel,
+                                 accountModel: AccountViewModel, onDismiss: () -> Unit) {
     var detail by remember(card.id) { mutableStateOf<DramaDetail?>(null) }
+    var seasons by remember(card.id) { mutableStateOf(emptyList<SeasonChoice>()) }
     var failure by remember(card.id) { mutableStateOf<String?>(null) }
     var retry by remember(card.id) { mutableIntStateOf(0) }
     val entry = state.following.firstOrNull { it.card.id == card.id }
@@ -97,6 +102,10 @@ internal fun LibraryEpisodeSheet(card: DramaCard, state: HongguoUiState, model: 
         } catch (e: Exception) {
             failure = readableFailure(e, "加载选集")
         }
+    }
+    LaunchedEffect(card.id, detail?.title) {
+        val series = detail ?: return@LaunchedEffect
+        model.collectRelatedWorks(series.id) { seasons = RelatedWorks.seasonChoices(series.id, series.title, it) }
     }
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = PlayerPanelColor, contentColor = Color.White,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
@@ -115,7 +124,12 @@ internal fun LibraryEpisodeSheet(card: DramaCard, state: HongguoUiState, model: 
                     val windowHeight = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
                     EpisodeChooser(series, selected, maxGridHeight = windowHeight * .48f,
                         following = entry != null, onToggleFollowing = { model.toggleFollowing(series) },
-                        newAfter = entry?.baseline) { index ->
+                        newAfter = entry?.baseline, seasons = {
+                            SeasonRow(series.id, seasons, accountModel) { work ->
+                                onDismiss()
+                                model.playFromLibrary(work.toCard())
+                            }
+                        }) { index ->
                         onDismiss()
                         model.playLibraryEpisode(card, series, index)
                     }
