@@ -977,7 +977,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                         ) BoxWithConstraints(Modifier.fillMaxSize()) {
                             val top = fullScreenButtonTop(maxWidth.value, maxHeight.value, playback.videoWidth, playback.videoHeight, 14f)
                             FullScreenWatchButton(onClick = { activity?.requestPlayerFullScreen(true) },
-                                overPicture = aspectMode == PlayerAspectMode.ZOOM,
+                                overPicture = aspectMode != PlayerAspectMode.FIT,
                                 modifier = Modifier.align(Alignment.TopCenter).padding(top = top.dp))
                         }
                     }

@@ -12,6 +12,7 @@ class PlayerWindowModesTest {
         assertEquals(PlayerAspectMode.FIT, PlayerAspectMode.fromKey("unknown"))
         assertEquals(PlayerAspectMode.FIT, PlayerAspectMode.fromKey("fit"))
         assertEquals(PlayerAspectMode.ZOOM, PlayerAspectMode.fromKey("zoom"))
+        assertEquals(PlayerAspectMode.FILL, PlayerAspectMode.fromKey("fill"))
     }
 
     @Test fun onlyWidePicturesOfferFullScreen() {

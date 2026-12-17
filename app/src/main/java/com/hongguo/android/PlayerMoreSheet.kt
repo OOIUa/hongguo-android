@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -352,27 +353,15 @@ private fun MoreMainView(
         }
     }
 
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(MoreSheetCardBg)
-            .border(1.dp, MoreSheetBorder, RoundedCornerShape(16.dp))
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        Text("画面比例", color = Color.White.copy(alpha = 0.92f), fontSize = 12.sp, fontWeight = FontWeight.Medium)
-        Row(Modifier.weight(1f).moreSegmentTrack(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            PlayerAspectMode.entries.forEach { mode ->
-                MoreSegmentItem(
-                    text = mode.label,
-                    selected = state.playerAspectMode == mode,
-                    tag = "player_aspect_${mode.key}",
-                    modifier = Modifier.weight(1f),
-                    onClick = { onSelectAspectMode(mode) },
-                )
-            }
+    MoreSegmentCard("画面比例", state.playerAspectMode.hint) {
+        PlayerAspectMode.entries.forEach { mode ->
+            MoreSegmentItem(
+                text = mode.label,
+                selected = state.playerAspectMode == mode,
+                tag = "player_aspect_${mode.key}",
+                modifier = Modifier.weight(1f),
+                onClick = { onSelectAspectMode(mode) },
+            )
         }
     }
 
@@ -400,6 +389,22 @@ private fun MoreMainView(
 
 @Composable
 private fun MoreQualityCard(currentQuality: String, onSelectQuality: (String) -> Unit) {
+    MoreSegmentCard("清晰度", moreQualityHint(currentQuality)) {
+        MoreQualityOrder.forEach { quality ->
+            val selected = currentQuality == quality
+            MoreSegmentItem(
+                text = moreQualityShortLabel(quality),
+                selected = selected,
+                tag = "player_more_quality_${quality.ifEmpty { "auto" }}",
+                modifier = Modifier.weight(1f),
+                onClick = { onSelectQuality(quality) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun MoreSegmentCard(title: String, hint: String, options: @Composable RowScope.() -> Unit) {
     Column(
         Modifier
             .fillMaxWidth()
@@ -409,22 +414,12 @@ private fun MoreQualityCard(currentQuality: String, onSelectQuality: (String) ->
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("清晰度", color = Color.White.copy(alpha = 0.92f), fontSize = 12.sp, fontWeight = FontWeight.Medium)
-            Text(moreQualityHint(currentQuality), color = Color.White.copy(alpha = 0.50f), fontSize = 11.sp)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(title, color = Color.White.copy(alpha = 0.92f), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            Text(hint, modifier = Modifier.weight(1f).padding(start = 8.dp), textAlign = TextAlign.End,
+                color = Color.White.copy(alpha = 0.55f), fontSize = 11.sp)
         }
-        Row(Modifier.fillMaxWidth().moreSegmentTrack(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            MoreQualityOrder.forEach { quality ->
-                val selected = currentQuality == quality
-                MoreSegmentItem(
-                    text = moreQualityShortLabel(quality),
-                    selected = selected,
-                    tag = "player_more_quality_${quality.ifEmpty { "auto" }}",
-                    modifier = Modifier.weight(1f),
-                    onClick = { onSelectQuality(quality) },
-                )
-            }
-        }
+        Row(Modifier.fillMaxWidth().moreSegmentTrack(), horizontalArrangement = Arrangement.spacedBy(4.dp), content = options)
     }
 }
 
@@ -497,7 +492,7 @@ private fun MoreSegmentItem(
     val shape = RoundedCornerShape(9.dp)
     Box(
         modifier
-            .height(32.dp)
+            .heightIn(min = 32.dp)
             .clip(shape)
             .then(
                 if (selected) Modifier.background(Brush.linearGradient(listOf(MoreSheetAccent, MoreSheetAccentDeep)))
@@ -512,7 +507,8 @@ private fun MoreSegmentItem(
             color = if (selected) Color.White else Color.White.copy(alpha = 0.72f),
             fontSize = 12.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            maxLines = 1,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
         )
     }
 }

@@ -1006,6 +1006,7 @@ internal fun VideoSurface(playback: VideoPlaybackUi, modifier: Modifier = Modifi
         view.resizeMode = when (aspectMode) {
             PlayerAspectMode.FIT -> AspectRatioFrameLayout.RESIZE_MODE_FIT
             PlayerAspectMode.ZOOM -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+            PlayerAspectMode.FILL -> AspectRatioFrameLayout.RESIZE_MODE_FILL
         }
         view.setKeepContentOnPlayerReset(keepContentOnReset)
         if (view.player !== playback.player) view.player = playback.player

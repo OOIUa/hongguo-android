@@ -48,9 +48,10 @@ internal val PlaybackQualities = listOf("", "480p", "720p", "1080p")
 
 internal fun playbackQualityLabel(quality: String): String = quality.ifEmpty { "自动" }
 
-enum class PlayerAspectMode(val key: String, val label: String) {
-    FIT("fit", "原始比例"),
-    ZOOM("zoom", "等比铺满");
+enum class PlayerAspectMode(val key: String, val label: String, val hint: String) {
+    FIT("fit", "原始比例", "完整显示，可能留边"),
+    ZOOM("zoom", "等比铺满", "保持比例，可能裁切"),
+    FILL("fill", "拉伸填充", "不裁切，画面可能变形");
 
     companion object {
         fun fromKey(key: String?): PlayerAspectMode = entries.firstOrNull { it.key == key } ?: FIT
