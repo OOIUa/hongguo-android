@@ -197,8 +197,7 @@ internal fun ImmersiveHome(
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = Color.White)
-                    val loadingLabel = if (state.homeFeed == HomeFeed.LIVE_ACTION) "正在加载真人剧…" else "正在查找新推荐…"
-                    Text(loadingLabel, Modifier.padding(start = 12.dp), color = Color.White.copy(alpha = .8f), fontSize = 14.sp)
+                    Text(state.homeFeed.loadingLabel, Modifier.padding(start = 12.dp), color = Color.White.copy(alpha = .8f), fontSize = 14.sp)
                 }
             }
             items.isEmpty() -> Column(Modifier.align(Alignment.Center).padding(24.dp),
@@ -223,6 +222,14 @@ internal fun ImmersiveHome(
                 val settledCard = items.getOrNull(settledPage)
                 LaunchedEffect(settledCard?.id) {
                     settledCard?.id?.let(model::onHomeCardViewed)
+                }
+                HomeCardVisibilityEffect(state, model) {
+                    val page = pager.settledPage
+                    val card = items.getOrNull(page)
+                    if (card == null || commentsVisible || pager.isScrollInProgress || pager.currentPage != page ||
+                        kotlin.math.abs(pager.currentPageOffsetFraction) > .001f ||
+                        pager.layoutInfo.visiblePagesInfo.none { it.index == page && it.key == card.id }) emptyMap()
+                    else mapOf(card.id to 0)
                 }
                 val feedKey = items.first().id
                 val preview = rememberFeedPreview(settledCard, previewEnabled, state.historyOwnerId, state.playbackQuality, model,
@@ -371,8 +378,7 @@ internal fun ImmersiveHome(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(onClick = model::refreshHome, modifier = Modifier.testTag("immersive_refresh")) {
-                val refreshLabel = if (state.homeFeed == HomeFeed.LIVE_ACTION) "刷新真人剧" else "刷新推荐"
-                Icon(AppIcons.Refresh, refreshLabel, tint = Color.White.copy(alpha = 0.92f))
+                Icon(AppIcons.Refresh, "刷新${state.homeFeed.channelLabel}", tint = Color.White.copy(alpha = 0.92f))
             }
 
             Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {

@@ -141,6 +141,55 @@ public class DiscoveryPagingTest {
         assertEquals("1", page.shown.get(179));
     }
 
+    private static List<String> channelHistory() {
+        List<String> history = new ArrayList<>();
+        for (int i = 1; i <= 540; i++) history.add(String.valueOf(i));
+        history.addAll(Arrays.asList("1", "invalid", null));
+        return history;
+    }
+
+    @Test public void liveActionHintsPrioritizeCurrentRoundAndKeepHistoricalRowsForFallback() {
+        List<String> history = channelHistory();
+        Client.DiscoveryAccumulator page = new Client.DiscoveryAccumulator(18, 18, List.of("400", "900"), false);
+        List<String> filters = page.filters(history);
+        assertEquals(180, filters.size());
+        assertEquals("363", filters.get(0));
+        assertEquals(List.of("540", "1", "400", "900"), filters.subList(176, 180));
+        assertEquals(1, Collections.frequency(filters, "400"));
+
+        // Upstream ignored the hints. Reject current-round duplicates but return older titles to the pager.
+        assertTrue(page.consume(data(true, 23, "400", "1", "900", "1", "541")));
+        assertEquals(List.of("1", "541"), ids(page.result()));
+        assertEquals(List.of("400", "900", "1", "541"), page.filters(history).subList(176, 180));
+        assertEquals(List.of("400", "900", "1", "541"), page.filters(null));
+    }
+
+    @Test public void comicHistoryHintsStayWithOneRoundAndNeverSuppressFallbackRows() throws Exception {
+        Client.RankRound round = new Client.RankRound(channelHistory());
+        Client.RankPage first = round.page(0, 2, filters -> {
+            assertEquals(200, filters.size());
+            assertEquals("342", filters.get(0));
+            assertEquals(List.of("540", "1"), filters.subList(198, 200));
+            return Json.parseObject("{\"has_more\":true,\"cell_data\":[{\"video_data\":{\"series_id\":\"400\"}},"
+                    + "{\"video_data\":{\"series_id\":\"900\"}}]}");
+        });
+        assertEquals(2, first.items.size());
+        assertEquals("400", Json.optObj(first.items.get(0)).get("series_id"));
+        Client.RankPage second = round.page(first.nextOffset, 2, filters -> {
+            assertEquals(200, filters.size());
+            assertEquals(List.of("540", "1", "400", "900"), filters.subList(196, 200));
+            assertEquals(1, Collections.frequency(filters, "400"));
+            return Json.parseObject("{\"has_more\":false,\"cell_data\":[{\"video_data\":{\"series_id\":\"400\"}},"
+                    + "{\"video_data\":{\"series_id\":\"1\"}}]}");
+        });
+        assertEquals(1, second.items.size());
+        assertEquals("1", Json.optObj(second.items.get(0)).get("series_id"));
+        new Client.RankRound(List.of()).page(0, 2, filters -> {
+            assertTrue(filters.isEmpty());
+            return Json.obj();
+        });
+    }
+
     @Test public void firstPageCacheKeepsItsRealContinuationAndTerminalFlag() throws Exception {
         List<Object> rows = Json.optArr(data(false, 77, "1", "2").get("video_data"));
         String key = Safeguards.cacheKey("latest-v2", "short_play", "false", "18");

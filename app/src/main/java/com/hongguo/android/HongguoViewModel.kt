@@ -277,7 +277,10 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
     private var homeJob: Job? = null
     private var lastViewedHomeCardId: String? = null
     private var guessPager: GuessFeedPager? = null
-    private val recommendationHistory = RecommendationHistory(application.filesDir.resolve("recommendations"))
+    private val historyDirectory = application.filesDir.resolve("recommendations")
+    private val recommendationHistory = RecommendationHistory(historyDirectory)
+    private val channelPager = HomeChannelPager(historyDirectory, accounts::recommendations, repository::discover)
+    private var channelOwner: String? = null
     private val loadedRecommendationOwners = mutableSetOf<String>()
     private var relatedJob: Job? = null
     private var categoryJob: Job? = null
@@ -500,10 +503,12 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
             }
         }
         viewModelScope.launch {
-            // Login, logout or switching account changes whose feed 猜你喜欢 shows.
+            // Changing owner also changes which recent IDs the home channel can use.
             accounts.state.map { accounts.ownerKey }.distinctUntilChanged().collect { owner ->
+                val feed = state.value.homeFeed
                 val pager = guessPager
-                if (state.value.homeFeed == HomeFeed.GUESS && pager != null && pager.owner != owner) refreshHome()
+                if (feed == HomeFeed.GUESS && pager != null && pager.owner != owner ||
+                    channelPager.supports(feed) && channelOwner != owner) refreshHome()
             }
         }
         requestHome(append = false, readStartupCard = true)
@@ -521,6 +526,15 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
         mutableState.update { it.copy(home = FeedState(loaded = true, error = "账号恢复时间较长，正在等待验证")) }
         accounts.state.first { it.sessionStatus != AccountSessionStatus.RESTORING }
         mutableState.update { it.copy(home = FeedState(loading = true)) }
+    }
+
+    internal fun activeSingleColumn(feed: HomeFeed): Boolean =
+        if (feed == HomeFeed.GUESS) guessPager != null else channelPager.activeSingleColumn(feed)
+
+    internal fun onHomeCardsVisible(feed: HomeFeed, ids: List<String>) {
+        if (state.value.homeFeed != feed || ids.isEmpty()) return
+        if (feed == HomeFeed.GUESS) guessPager?.onVisible(ids)
+        else channelPager.onVisible(feed, ids)
     }
 
     internal fun onHomeCardViewed(cardId: String) {
@@ -640,10 +654,12 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
     private fun requestHome(append: Boolean, retry: Boolean = false, readStartupCard: Boolean = false) {
         val current = state.value
         val guess = current.homeFeed == HomeFeed.GUESS
+        val channel = channelPager.supports(current.homeFeed)
         if (append && (current.home.loading || current.home.loadingMore || !current.home.hasMore)) return
-        val ownerAtRequest = if (guess) accounts.ownerKey else null
+        val ownerAtRequest = if (guess || channel) accounts.ownerKey else null
         val samePager = guessPager?.let { it.owner == ownerAtRequest } == true
-        val continuing = append && (!guess || samePager)
+        val continuing = append && (!guess || samePager) && (!channel || channelOwner == ownerAtRequest)
+        if (channel) channelOwner = ownerAtRequest
         if (!continuing) clearRecommendationPreloads(includeSelected = true)
         // A failed first page can leave a playable cached card. Keep it visible through a retry.
         val keepFirst = retry && guess && samePager && current.home.items.isNotEmpty() && !current.home.hasMore
@@ -656,13 +672,15 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
             var owner = ownerAtRequest
             var firstCard = if (keepFirst) previous.items.first() else null
             val home = try {
-                val page = if (guess) {
+                if (guess || channel) {
                     awaitRecommendationAccount()
                     owner = accounts.ownerKey
                     if (owner != ownerAtRequest && previous.items.isNotEmpty()) {
                         refreshHome()
                         return@launch
                     }
+                }
+                val page = if (guess) {
                     if (readStartupCard) {
                         val historyKey = accounts.recommendationHistoryKey(owner)
                         firstCard = withContext(Dispatchers.IO) { recommendationHistory.recentHomeCards(historyKey).firstOrNull() }
@@ -676,6 +694,11 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
                         }
                     }
                     guessPage(continuing, owner, retryEmpty)
+                } else if (channel) {
+                    channelOwner = owner
+                    channelPager.page(current.homeFeed, accounts.recommendationHistoryKey(owner), previous, owner) {
+                        accounts.ownerKey == owner
+                    }
                 } else {
                     repository.discover(current.homeFeed, previous.nextOffset, previous.items.map { it.id })
                 }
@@ -688,7 +711,7 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
                     error = readableFailure(error, if (guess) "加载推荐" else "加载首页"))
             }
             if (version != homeVersion || !currentCoroutineContext().isActive) return@launch
-            if (guess && owner != accounts.ownerKey) refreshHome()
+            if ((guess || channel) && owner != accounts.ownerKey) refreshHome()
             else {
                 mutableState.update { it.copy(home = home) }
                 if (guess && home.error == null && home.items.isNotEmpty()) {
@@ -716,6 +739,7 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
                     initialCheckpoint = activeCheckpoint,
                     pullRefresh = !firstLoadForOwner,
                     fallbackOldestOnEmpty = true,
+                    isCurrentOwner = { accounts.ownerKey == owner },
                     onImpressions = { impressionOwner, impressions ->
                         viewModelScope.launch { accounts.reportRecommendationImpressions(impressionOwner, impressions) }
                     },

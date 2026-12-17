@@ -13,7 +13,7 @@ import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
 
-/** 猜你喜欢 against a loopback server; card shape follows the anonymous probe of 2026-10-30. */
+/** Single-column home feeds against a loopback server. */
 class GuessFeedTest {
     private lateinit var server: MockWebServer
     private val http = OkHttpClient()
@@ -195,6 +195,109 @@ class GuessFeedTest {
     private fun recFilter(group: Long) = JSONObject("""
         {"rec_group_id":$group,"filter_id_map":{"series":${group + 1}},"extra":{"keep":[true,"短剧"]}}
         """.trimIndent())
+
+    @Test fun liveAndComicUseTheSelectedTabsVideoCellAndOnlyItsFilterRecords() {
+        val client = client()
+        for ((tab, code) in listOf(GuessTab.LIVE_ACTION to "39", GuessTab.COMIC to "36")) {
+            val group = 7600000000000000000L + code.toLong()
+            val record = recFilter(group)
+            server.enqueue(infiniteFeed().withJson { reply ->
+                val tabs = reply.getJSONObject("data").getJSONArray("tab_item")
+                tabs.getJSONObject(1).put("rec_filter_info", recFilter(999))
+                tabs.put(JSONObject("""
+                    {"tab_type":$code,"session_id":"session-$code","bookstore_id":80$code,"version_tag":"v-$code",
+                     "cell_data":[{"cell_id":123,"cell_data":[{"banner_data":{}}]},
+                       {"cell_id_str":"90$code","cell_id":456,"cell_data":[
+                         {"cell_extra_data":{"rec_filter_info":$record},
+                          "video_data":{"series_id":"10$code","video_detail":{"series_title":"首屏"}}}]}]}
+                """.trimIndent()))
+            })
+            server.enqueue(cellReply("11$code", 6).withJson { reply ->
+                reply.getJSONObject("data").getJSONObject("cell_view").put("tab_type", code)
+            })
+            val c = GuessCursor(tab).apply {
+                pullRefresh = true
+                filterIds = listOf("77")
+                recentImprGids = listOf("66")
+            }
+            val first = client.page(null, c).items.single()
+            assertEquals("10$code", first.series.id)
+            assertEquals(group.toString(), first.impression?.groupId)
+            assertEquals(Json.parseObject(record.toString()), Json.parseObject(checkNotNull(first.filterInfo)))
+            assertEquals(GuessFlow("90$code", "80$code", "v-$code"), c.flow)
+            assertEquals(0, c.offset)
+            val entry = server.takeRequest()
+            assertEquals("GET", entry.method)
+            val entryUrl = entry.requestUrl!!
+            assertEquals(GuessFeedClient.PATH, entryUrl.encodedPath)
+            assertEquals(code, entryUrl.queryParameter("tab_type"))
+            assertEquals("1026", entryUrl.queryParameter("client_req_type"))
+            assertEquals("77", entryUrl.queryParameter("filter_ids"))
+            assertEquals("66", entryUrl.queryParameter("recent_impr_gid"))
+
+            c.filterIds = listOf(group.toString())
+            val next = client.page(null, c).items.single()
+            assertEquals("11$code", next.series.id)
+            assertNull(next.impression)
+            assertEquals(6, c.offset)
+            val continuation = server.takeRequest()
+            assertEquals("GET", continuation.method)
+            val url = continuation.requestUrl!!
+            assertEquals(GuessFeedClient.CELL_PATH, url.encodedPath)
+            assertEquals(code, url.queryParameter("tab_type"))
+            assertEquals("90$code", url.queryParameter("cell_id"))
+            assertEquals("80$code", url.queryParameter("plan_id"))
+            assertEquals("session-$code", url.queryParameter("session_id"))
+            assertEquals("2", url.queryParameter("client_req_type"))
+            assertEquals(group.toString(), url.queryParameter("filter_ids"))
+            assertEquals(Json.parse("[$record]"), Json.parse(url.queryParameter("rec_filter_info_list")!!))
+        }
+        assertEquals(4, server.requestCount)
+    }
+
+    @Test fun channelGroupsUseVideoThenDetailThenFilterAndNeverInventAGroupFromTheWorkId() {
+        val reply = JSONObject("""
+            {"code":0,"data":{"cell_view":{"cell_data":[
+                {"rec_filter_info":{"rec_group_id":33},"video_data":[
+                    {"series_id":"1","series_title":"同名","recommend_group_id":11,"video_detail":{"recommend_group_id":22}},
+                    {"series_id":"2","series_title":"同名","recommend_group_id":0,"video_detail":{"recommend_group_id":"22"}},
+                    {"series_id":"3","series_title":"第三部","recommend_group_id":"invalid"},
+                    {"series_id":"3","series_title":"第三部重复","recommend_group_id":44}]},
+                {"video_data":[{"series_id":"4","series_title":"无分组","rec_filter_info":{"rec_group_id":0}},
+                    {"series_id":"5","series_title":"视频级记录","video_detail":{"rec_filter_info":{"rec_group_id":55}}}]}
+            ]}}}
+        """.trimIndent())
+        for (tab in listOf(GuessTab.LIVE_ACTION, GuessTab.COMIC)) {
+            val batch = GuessFeedClient.parseCell(reply, tab)
+            assertEquals(6, batch.served)
+            assertEquals(listOf("1", "2", "3", "4", "5"), batch.items.map { it.series.id })
+            assertEquals(listOf("11", "22", "33", null, "55"), batch.items.map { it.impression?.groupId })
+            assertEquals(55, JSONObject(checkNotNull(batch.items.last().filterInfo)).getInt("rec_group_id"))
+        }
+        assertEquals("4", GuessFeedClient.parseCell(reply).items[3].impression?.groupId)
+    }
+
+    @Test fun wrongChannelOrErrorDoesNotAdvanceCursorOrConsumePendingRecords() {
+        val c = GuessCursor(GuessTab.COMIC)
+        val client = client()
+        server.enqueue(infiniteFeed())
+        assertThrows(AccountProtocolException::class.java) { client.page(null, c) }
+        assertFalse(c.hasProgress)
+        c.flow = GuessFlow("123", "456", "v")
+        c.session = "original"
+        c.offset = 6
+        c.pendingRecFilterInfo.add(recFilter(789).toString())
+        val before = c.checkpoint()
+        server.enqueue(cellReply("111", 12).withJson { it.getJSONObject("data").put("tab_type", 39) })
+        server.enqueue(cellReply("222", 12).withJson {
+            it.getJSONObject("data").getJSONObject("cell_view").put("tab_type", 16)
+        })
+        server.enqueue(MockResponse().setBody("""{"code":99}"""))
+        repeat(3) {
+            assertThrows(AccountProtocolException::class.java) { client.page(null, c) }
+            assertEquals(before, c.checkpoint())
+        }
+    }
 
     private fun assertRecFilters(vararg expected: JSONObject, session: String = "cell-session") {
         val url = server.takeRequest().requestUrl!!
@@ -499,6 +602,87 @@ class GuessFeedTest {
         assertEquals(GuessFeedClient.FALLBACK_FILTER_LIMIT, shrunkIds.size)
         assertEquals(ids.first(), shrunkIds.first())
         assertEquals(ids.last(), shrunkIds.last())
+    }
+
+    @Test fun recordBudgetUsesEncodedBytesAndKeepsNewestWholeRecords() {
+        val records = (1L..3L).map { recFilter(it).put("title", "剧".repeat(180)) }
+        val oversized = recFilter(4).put("title", "剧".repeat(600))
+        val c = cursor().apply {
+            pullRefresh = true
+            (records + oversized).forEach { pendingRecFilterInfo.add(it.toString()) }
+        }
+        server.enqueue(feed())
+        client().page(null, c)
+        val url = server.takeRequest().requestUrl!!
+        val encoded = url.encodedQuery!!.substringAfter("rec_filter_info_list=").substringBefore('&')
+        assertTrue(encoded.length <= GuessFeedClient.REC_FILTER_QUERY_BYTES)
+        val expected = records.takeLast(2).joinToString(",", "[", "]")
+        assertEquals(Json.parse(expected), Json.parse(url.queryParameter("rec_filter_info_list")!!))
+    }
+
+    @Test fun consecutiveEmptyPagesBoundThePendingRecordsAndRefreshTheirOrder() {
+        val c = cursor("cell-session").apply { flow = GuessFlow("9001", "8001", "fixture-v7") }
+        val client = client()
+        val ids = listOf(1L, 2L, 1L, 3L)
+        ids.forEachIndexed { index, id ->
+            server.enqueue(cellReply("777", (index + 1) * 6).withJson { reply ->
+                reply.getJSONObject("data").getJSONObject("cell_view")
+                    .put("cell_data", JSONArray()).put("rec_filter_info", recFilter(id).put("title", "剧".repeat(180)))
+            })
+            assertTrue(client.page(null, c).items.isEmpty())
+            assertTrue(c.pendingRecFilterInfo.size <= 2)
+        }
+        assertEquals(listOf(1L, 3L), c.pendingRecFilterInfo.map { JSONObject(it).getLong("rec_group_id") })
+    }
+
+    @Test fun badOrLongRequestWithFewIdsRetriesOnceWithoutRecordsInTheSameSession() {
+        val client = client()
+        for (status in listOf(400, 414)) {
+            val c = GuessCursor(GuessTab.COMIC).apply {
+                session = "cell-session"
+                offset = 6
+                flow = GuessFlow("9001", "8001", "fixture-v7")
+                continueSessionOnly = true
+                filterIds = if (status == 400) listOf("99") else emptyList()
+                pendingRecFilterInfo.add(recFilter(111).toString())
+            }
+            server.enqueue(MockResponse().setResponseCode(status))
+            server.enqueue(cellReply("777", 12).withJson { reply ->
+                reply.getJSONObject("data").getJSONObject("cell_view").put("rec_filter_info", recFilter(222))
+            })
+            assertFalse(client.page(null, c).restarted)
+            val first = server.takeRequest().requestUrl!!
+            val retry = server.takeRequest().requestUrl!!
+            assertNotNull(first.queryParameter("rec_filter_info_list"))
+            assertNull(retry.queryParameter("rec_filter_info_list"))
+            assertEquals(GuessFeedClient.CELL_PATH, retry.encodedPath)
+            for (key in listOf("tab_type", "session_id", "session_uuid", "cell_id", "plan_id", "offset", "filter_ids")) {
+                assertEquals(key, first.queryParameter(key), retry.queryParameter(key))
+            }
+            assertEquals(12, c.offset)
+            assertEquals(222L, JSONObject(c.pendingRecFilterInfo.single()).getLong("rec_group_id"))
+        }
+        assertEquals(4, server.requestCount)
+    }
+
+    @Test fun rejectedShortRetryDoesNotConsumeRecordsOrAdvanceTheCursor() {
+        val c = cursor("cell-session", 6).apply {
+            flow = GuessFlow("9001", "8001", "fixture-v7")
+            filterIds = (1..400).map { it.toString() }
+            pendingRecFilterInfo.add(recFilter(333).toString())
+        }
+        val before = c.checkpoint()
+        server.enqueue(MockResponse().setResponseCode(414))
+        server.enqueue(MockResponse().setResponseCode(400))
+        server.enqueue(cellReply("888", 12))
+        val error = assertThrows(AccountProtocolException::class.java) { client().page(null, c) }
+        assertEquals(400, error.errorCode)
+        assertEquals(2, server.requestCount)
+        server.takeRequest()
+        val retry = server.takeRequest().requestUrl!!
+        assertNull(retry.queryParameter("rec_filter_info_list"))
+        assertEquals(GuessFeedClient.FALLBACK_FILTER_LIMIT, retry.queryParameter("filter_ids")!!.split(",").size)
+        assertEquals(before, c.checkpoint())
     }
 
     @Test fun parsesExactImpressionMetadataAndReportsFilterImpressions() {

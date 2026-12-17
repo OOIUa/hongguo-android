@@ -323,9 +323,10 @@ class GuessFeedPagerTest {
             cursor.session = "active-session"
             cursor.offset = 12
             val imp = GuessImpression("7701000000000000001", """{"req":"1"}""", 1004, 407)
-            GuessBatch(listOf(card(1).copy(impression = imp)), "active-session")
+            GuessBatch(listOf(card(1).copy(impression = imp, filterInfo = """{"old":1}""")), "active-session")
         })
         assertEquals(1, first.next().items.size)
+        first.onVisible(listOf(card(1).series.id))
         val checkpoint = checkNotNull(first.activeCheckpoint())
 
         val refreshed = GuessFeedPager(
@@ -333,6 +334,7 @@ class GuessFeedPagerTest {
             fetch = { _, cursor ->
                 assertEquals("active-session", cursor.session)
                 assertEquals(12, cursor.offset)
+                assertTrue(cursor.pendingRecFilterInfo.isEmpty())
                 assertEquals(listOf("7701000000000000001"), cursor.recentImprGids)
                 cursor.offset = 18
                 val imp = GuessImpression("7701000000000000002", """{"req":"2"}""", 1004, 407)
@@ -345,7 +347,51 @@ class GuessFeedPagerTest {
         )
         val page = refreshed.next(autoContinueEmpty = true)
         assertEquals(listOf(card(2).series.id), page.items.map { it.id })
+        assertTrue(reported.isEmpty())
+        refreshed.onVisible(listOf(card(1).series.id, card(2).series.id))
+        refreshed.onVisible(listOf(card(2).series.id))
         assertEquals(listOf("7701000000000000002"), reported.map { it.groupId })
+    }
+
+    @Test fun newGroupForOldSeriesIsFilteredWithoutBeingMarkedExposed() = runBlocking {
+        fun group(id: Int, gid: Int) = card(id).copy(impression = GuessImpression(gid.toString(), ""))
+        var call = 0
+        val reported = mutableListOf<String>()
+        val pager = GuessFeedPager(null, { _, cursor ->
+            when (++call) {
+                1 -> GuessBatch(listOf(group(1, 100), group(2, 102)), "")
+                2 -> {
+                    assertEquals(listOf("100", "102"), cursor.filterIds)
+                    assertEquals(listOf("102"), cursor.recentImprGids)
+                    GuessBatch(listOf(group(1, 101), group(3, 100)), "")
+                }
+                else -> {
+                    assertEquals(listOf("100", "102", "101"), cursor.filterIds)
+                    assertEquals(listOf("102"), cursor.recentImprGids)
+                    GuessBatch((4..9).map { group(it, 100 + it) }, "")
+                }
+            }
+        }, onImpressions = { _, entries -> reported += entries.map { it.groupId } })
+        pager.next()
+        pager.onVisible(listOf(card(2).series.id))
+        assertEquals((4..9).map { card(it).series.id }, pager.next().items.map { it.id })
+        pager.onVisible((1..4).map { card(it).series.id })
+        assertEquals(listOf("102", "100", "104"), reported)
+    }
+
+    @Test fun singleRoundDoesNotReplayWorksThatHaveLeftThePersistentWindow() = runBlocking {
+        var call = 0
+        val pager = GuessFeedPager(null, { _, _ ->
+            val cards = when (++call) {
+                1 -> (1..541).map(::card)
+                2 -> listOf(card(1))
+                else -> (542..547).map(::card)
+            }
+            GuessBatch(cards, "")
+        })
+        assertEquals(541, pager.next().items.size)
+        assertEquals(540, pager.rememberedCount)
+        assertEquals((542..547).map { card(it).series.id }, pager.next().items.map { it.id })
     }
 
     @Test fun fallbackOldestOnEmptyRecyclesLeastRecentlySeenCardsInsteadOfFailing() = runBlocking {

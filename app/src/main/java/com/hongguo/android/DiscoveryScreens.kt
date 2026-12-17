@@ -65,7 +65,22 @@ import java.util.Locale
 internal fun HomeScreen(state: HongguoUiState, model: HongguoViewModel) {
     val portraitGrid = rememberLazyGridState()
     val landscapeGrid = rememberLazyGridState()
-    val grid = if (isWideLayout()) landscapeGrid else portraitGrid
+    val controlsGrid = rememberLazyGridState()
+    val wide = isWideLayout()
+    val grid = if (wide) landscapeGrid else portraitGrid
+    HomeCardVisibilityEffect(state, model) { bottomInset ->
+        if (grid.isScrollInProgress || (wide && controlsGrid.isScrollInProgress)) emptyMap()
+        else buildMap<String, Int> {
+            fun collectVisible(pane: LazyGridState) {
+                val info = pane.layoutInfo
+                for (item in info.visibleItemsInfo) {
+                    addVisibleCard(item.key, item.offset.y, item.size.height, info.viewportStartOffset, info.viewportEndOffset - bottomInset)
+                }
+            }
+            if (wide) collectVisible(controlsGrid) // The featured banner scrolls in the left pane.
+            collectVisible(grid)
+        }
+    }
     RecommendationPreloadEffect(state, model) {
         if (grid.isScrollInProgress) null
         else nextRecommendationAfterVisible(state.home.items, grid.layoutInfo.visibleItemsInfo.map { it.key })
@@ -77,7 +92,8 @@ internal fun HomeScreen(state: HongguoUiState, model: HongguoViewModel) {
         ),
     ) {
         CatalogGrid(
-            feed = state.home, grid = grid, tagPrefix = "home", emptyTitle = "这一页暂时没有剧集", columns = warmColumns(),
+            feed = state.home, grid = grid, controlsGrid = controlsGrid, loadingLabel = state.homeFeed.loadingLabel,
+            tagPrefix = "home", emptyTitle = "这一页暂时没有剧集", columns = warmColumns(),
             emptyHint = "可以刷新，或切换上方内容类型。", onOpen = model::openDrama,
             onRetry = model::retryHome, onMore = model::loadMoreHome, skipLeading = 1,
             feedTabs = { HomeFeedTabs(state, model) },
@@ -110,12 +126,7 @@ private fun HomeFeedTabs(state: HongguoUiState, model: HongguoViewModel) {
             .slidingIndicator(tabs, state.homeFeed, Orange, width = 32.dp, height = 2.dp),
             horizontalArrangement = Arrangement.spacedBy(22.dp)) {
             HomeFeedOrder.forEach { feed ->
-                val label = when (feed) {
-                    HomeFeed.LATEST -> "最新短剧"
-                    HomeFeed.LIVE_ACTION -> "真人剧"
-                    HomeFeed.COMIC -> "漫剧榜单"
-                    else -> "推荐"
-                }
+                val label = feed.channelLabel
                 val selected = state.homeFeed == feed
                 CatalogTextTab(label, selected, "home_feed_${feed.name.lowercase(Locale.ROOT)}",
                     Modifier.tabAnchor(tabs, feed).revealSelectedHomeFeed(selected)) { model.selectHomeFeed(feed) }
@@ -123,7 +134,7 @@ private fun HomeFeedTabs(state: HongguoUiState, model: HongguoViewModel) {
         }
         IconButton(onClick = model::refreshHome, enabled = !state.home.loading,
             modifier = Modifier.size(36.dp).testTag("home_refresh")) {
-            Icon(AppIcons.Refresh, "刷新首页", tint = Muted)
+            Icon(AppIcons.Refresh, "刷新${state.homeFeed.channelLabel}", tint = Muted)
         }
     }
 }
@@ -321,14 +332,14 @@ internal fun CatalogTextTab(label: String, isSelected: Boolean, tag: String, mod
 
 @Composable
 private fun CatalogGrid(
-    feed: FeedState, grid: LazyGridState, tagPrefix: String, emptyTitle: String, emptyHint: String,
+    feed: FeedState, grid: LazyGridState, controlsGrid: LazyGridState, loadingLabel: String,
+    tagPrefix: String, emptyTitle: String, emptyHint: String,
     onOpen: (DramaCard) -> Unit, onRetry: () -> Unit, onMore: () -> Unit,
     canLoadMore: Boolean = true, columns: Int = 0, skipLeading: Int = 0,
     feedTabs: (@Composable () -> Unit)? = null, header: LazyGridScope.() -> Unit,
 ) {
     val minimumCardWidth = if (LocalDensity.current.fontScale >= 1.5f) 184.dp else 148.dp
     val wide = isWideLayout()
-    val controlsGrid = rememberLazyGridState()
     val resultColumns = if (wide) 2 else columns
     val results: @Composable () -> Unit = {
         LoadAheadEffect(feed, { grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 },
@@ -341,7 +352,7 @@ private fun CatalogGrid(
                 header()
                 if (feedTabs != null) item(key = "home_feeds", span = { GridItemSpan(maxLineSpan) }) { feedTabs() }
             }
-            if (feed.loading && feed.items.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { CatalogLoading("正在读取剧集…") }
+            if (feed.loading && feed.items.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { CatalogLoading(loadingLabel) }
             if (feed.loaded && !feed.loading && feed.items.isEmpty() && feed.error == null) {
                 item(span = { GridItemSpan(maxLineSpan) }) { EmptyPrompt(emptyTitle, emptyHint) }
             }

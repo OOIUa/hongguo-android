@@ -100,7 +100,9 @@ data class PreparedVideo(
 
 /** UI uses the on-device Java core directly; no localhost service is involved. */
 class DramaRepository {
-    suspend fun discover(feed: HomeFeed, offset: Int, seenIds: List<String>): DramaPage =
+    suspend fun discover(
+        feed: HomeFeed, offset: Int, seenIds: List<String>, historyIds: List<String> = emptyList(),
+    ): DramaPage =
         runInterruptible(Dispatchers.IO) {
             val start = offset.coerceAtLeast(0)
             val seen = DiscoveryMapper.seenTail(seenIds)
@@ -111,6 +113,7 @@ class DramaRepository {
                         mapOf("sort" to "hot_score", "limit" to DiscoveryMapper.PAGE_SIZE.toString()),
                         seen,
                         start,
+                        historyIds,
                     )
                     DiscoveryMapper.page(page.items, page.hasMore, page.nextSkip, start, seen)
                 }
@@ -120,8 +123,10 @@ class DramaRepository {
                     DiscoveryMapper.page(page.items, page.hasMore, page.nextSkip, start, seen)
                 }
                 HomeFeed.COMIC -> {
-                    val page = Client.rankPage("recommend", DiscoveryMapper.PAGE_SIZE, start)
-                    DiscoveryMapper.page(page.items, page.hasMore, page.nextOffset, start, seen)
+                    val page = Client.rankPage("recommend", DiscoveryMapper.PAGE_SIZE, start, historyIds)
+                    // HomeChannelPager filters against the preceding single-column cards. A whole
+                    // overlapping rank page must keep its cursor so the caller can scan the next one.
+                    DramaPage(DiscoveryMapper.cards(page.items), page.hasMore, page.nextOffset)
                 }
             }
         }

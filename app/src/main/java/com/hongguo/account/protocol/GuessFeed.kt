@@ -19,8 +19,18 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
-import org.json.JSONArray
 import org.json.JSONObject
+
+/** 书城首页单列信息流。与双列频道、榜单的 tab_type 不同。 */
+enum class GuessTab(val value: String) {
+    RECOMMEND("16"), LIVE_ACTION("39"), COMIC("36");
+
+    internal val label get() = when (this) {
+        RECOMMEND -> "猜你喜欢"
+        LIVE_ACTION -> "真人剧"
+        COMIC -> "漫剧"
+    }
+}
 
 /** 官方推荐卡片的曝光统计元数据，仅在内存用于向推荐服务回报曝光过滤信号，不落盘。 */
 data class GuessImpression(
@@ -35,6 +45,8 @@ data class GuessCard(
     val episodeCount: Int,
     val impression: GuessImpression? = null,
     val firstEpisodeVid: String = "",
+    /** 本卡片的原始推荐过滤信息，仅在所属频道使用。 */
+    val filterInfo: String? = null,
 )
 
 /** 官方单列推荐首屏声明的续刷单元；只含协议分页标识，不含凭据。 */
@@ -54,7 +66,7 @@ internal data class GuessCheckpoint(
  * use: the entry tab by the rows it served, the cell continuation by the server's own next_offset.
  * [identity] is the registered anonymous identity the session belongs to; when it changes the entry is read again.
  */
-class GuessCursor {
+class GuessCursor(val tab: GuessTab = GuessTab.RECOMMEND) {
     /** Server-issued records pending on this session, kept as whole JSON objects. */
     internal val pendingRecFilterInfo = linkedSetOf<String>()
     var session = ""
@@ -66,7 +78,7 @@ class GuessCursor {
     var flow: GuessFlow? = null
     /** A signed request was answered with an explicit 110: keep the original unsigned form for this round. */
     var unsigned = false
-    /** Shown series ids, sent as filter_ids on both entry and cell continuation. */
+    /** IDs selected by this tab's pager, sent on both entry and cell continuation. */
     var filterIds: List<String> = emptyList()
     /** Recently shown group ids, sent as recent_impr_gid when available. */
     var recentImprGids: List<String> = emptyList()
@@ -119,7 +131,7 @@ private fun deviceKey(identity: PlaybackDevice.Identity?): String {
 data class GuessBatch(val items: List<GuessCard>, val session: String, val restarted: Boolean = false, val served: Int = 0)
 
 /**
- * Official App 书城「猜你喜欢」流（bookmall tab_type=16）。No exposure/click/finish reporting.
+ * Official single-column home feeds. A page request never sends an impression report.
  *
  * Signed form (hongguoTV 0.1.26): the registered anonymous identity shared by recommendations,
  * the full App signature, version 7.4.3.32 and the registration cookies. Signed in, the account's own login cookie
@@ -127,10 +139,11 @@ data class GuessBatch(val items: List<GuessCard>, val session: String, val resta
  * unsigned form (account cookie only; hongguoTV measured on 2026-11-03 that the account's own device_id / iid
  * is answered with 110). Without a registered identity the unsigned form is used directly.
  *
- * When the entry declares `bottom_unlimited` with template 7 and a valid cell and plan, later batches use
- * `bookmall/cell/change/v1/` with the server's next_offset, as the official 7.4.3.32 single-column feed does.
+ * The recommendation tab declares `bottom_unlimited` with template 7. Live action and comic entries can
+ * omit these flags. The continuation uses the selected cell and plan with the server's next_offset.
  *
- * A non-zero `code` is retried on the next host from offset 0. HTTP and network failures are not retried.
+ * A non-zero `code` is retried on the next host from offset 0. HTTP 400/414 permits one shorter GET
+ * on the same host, without changing the session or offset.
  */
 class GuessFeedClient internal constructor(
     http: OkHttpClient,
@@ -146,9 +159,10 @@ class GuessFeedClient internal constructor(
     fun cancelAll() = transport.cancelAll()
 
     fun page(credentials: AccountCredentials?, cursor: GuessCursor): GuessBatch {
-        require(cursor.offset in 0..MAX_OFFSET) { "猜你喜欢分页超出范围" }
+        require(cursor.offset in 0..MAX_OFFSET) { "${cursor.tab.label}分页超出范围" }
         credentials?.let { checkCookie(it.cookie) }
         var restarted = false
+        var shorterRequest = false
         hosts.forEachIndexed { attempt, host ->
             if (attempt > 0) { cursor.restartServer(); restarted = true }
             val identity = if (cursor.unsigned) null else identities()
@@ -157,15 +171,16 @@ class GuessFeedClient internal constructor(
             val changedDevice = savedDevice?.let { it != deviceKey(identity) }
                 ?: (identity !== cursor.identity && identity?.sameDevice(cursor.identity) != true)
             if (changedDevice && cursor.hasProgress) {
-                if (cursor.continueSessionOnly) throw AccountProtocolException("猜你喜欢会话已变化，请刷新")
+                if (cursor.continueSessionOnly) throw AccountProtocolException("${cursor.tab.label}会话已变化，请刷新")
                 cursor.restartServer(); restarted = true
             }
             cursor.bindIdentity(identity)
             val flow = cursor.flow
             val path = if (flow == null) PATH else CELL_PATH
-            val sentRecFilterInfo = cursor.pendingRecFilterInfo.toList()
-            fun buildRequest(filterCap: Int): Request {
-                val params = params(credentials, cursor.session, cursor.offset, signed = identity != null)
+            val records = boundedRecFilters(cursor.pendingRecFilterInfo)
+            fun buildRequest(): Request {
+                val filterCap = if (shorterRequest) FALLBACK_FILTER_LIMIT else FILTER_LIMIT
+                val params = params(credentials, cursor.session, cursor.offset, signed = identity != null, tab = cursor.tab)
                 params["client_template"] = "7"
                 if (cursor.sessionUuid.isNotBlank()) params["session_uuid"] = cursor.sessionUuid
                 if (flow == null && cursor.pullRefresh && cursor.offset == 0) {
@@ -179,8 +194,8 @@ class GuessFeedClient internal constructor(
                 if (cursor.recentImprGids.isNotEmpty()) {
                     params["recent_impr_gid"] = cursor.recentImprGids.takeLast(RECENT_IMPR_LIMIT).joinToString(",")
                 }
-                if (sentRecFilterInfo.isNotEmpty()) {
-                    params["rec_filter_info_list"] = sentRecFilterInfo.joinToString(",", "[", "]")
+                if (!shorterRequest && records.isNotEmpty()) {
+                    params["rec_filter_info_list"] = records.joinToString(",", "[", "]")
                 }
                 val request = Request.Builder().header("X-XS-From-Web", "0").header("Sdk-Version", "2")
                 if (identity == null) {
@@ -197,15 +212,14 @@ class GuessFeedClient internal constructor(
                 return request.build()
             }
 
-            var filterCap = FILTER_LIMIT
             val wireReply = try {
-                executePage(buildRequest(filterCap), savedDevice != null)
+                executePage(buildRequest(), savedDevice != null)
             } catch (error: AccountProtocolException) {
-                val canShrinkFilter = (error.errorCode == 414 || error.errorCode == 400) &&
-                    cursor.filterIds.size > FALLBACK_FILTER_LIMIT
+                val canShrinkFilter = !shorterRequest && (error.errorCode == 414 || error.errorCode == 400) &&
+                    (records.isNotEmpty() || cursor.filterIds.size > FALLBACK_FILTER_LIMIT)
                 if (canShrinkFilter) {
-                    filterCap = FALLBACK_FILTER_LIMIT
-                    executePage(buildRequest(filterCap), savedDevice != null)
+                    shorterRequest = true
+                    executePage(buildRequest(), savedDevice != null)
                 } else {
                     // 签名请求被软拦截（200/0B）时换掉这个推荐身份，从入口在下一主机重读。
                     if (cursor.continueSessionOnly || identity == null || !error.emptyResponse || attempt == hosts.lastIndex) throw error
@@ -218,31 +232,32 @@ class GuessFeedClient internal constructor(
                 if (identity != null && code == 110) cursor.unsigned = true
                 return@forEachIndexed
             }
-            val batch = parseWire(wireReply, cell = flow != null)
+            val batch = parseWire(wireReply, cell = flow != null, tab = cursor.tab)
             if (cursor.continueSessionOnly && batch.session.isNotEmpty() && batch.session != cursor.session)
-                throw AccountProtocolException("猜你喜欢会话已变化，请刷新")
+                throw AccountProtocolException("${cursor.tab.label}会话已变化，请刷新")
             when {
                 flow != null -> {
                     val next = Json.optLong(Json.optObj(wireReply["data"])?.get("next_offset"), -1L)
                     if (next <= cursor.offset || next > 1_000_000)
-                        throw AccountProtocolException("猜你喜欢续页游标未前进，请刷新")
+                        throw AccountProtocolException("${cursor.tab.label}续页游标未前进，请刷新")
                     cursor.offset = next.toInt()
                 }
                 else -> {
-                    val discovered = cellFlowWire(wireReply)
+                    val discovered = cellFlowWire(wireReply, cursor.tab)
                     if (discovered != null) { cursor.flow = discovered; cursor.offset = 0 }
                     else cursor.offset += maxOf(1, batch.served)
                 }
             }
             cursor.session = batch.session.ifBlank { cursor.session }
-            // Keep submitted records when the page has no usable cards.
-            if (batch.items.isNotEmpty()) cursor.pendingRecFilterInfo.removeAll(sentRecFilterInfo)
-            if (cursor.session.isNotEmpty()) {
-                cursor.pendingRecFilterInfo.addAll(recFilterInfo(wireReply, cell = flow != null))
-            }
+            // The session setter already discarded the old records if the server rolled over.
+            val retained = if (batch.items.isEmpty()) cursor.pendingRecFilterInfo.toList() else emptyList()
+            val received = if (cursor.session.isNotEmpty())
+                recFilterInfo(wireReply, cell = flow != null, tab = cursor.tab) else emptySet()
+            cursor.pendingRecFilterInfo.clear()
+            cursor.pendingRecFilterInfo.addAll(boundedRecFilters(retained + received))
             return batch.copy(restarted = restarted)
         }
-        throw AccountProtocolException("猜你喜欢暂不可用，请稍后刷新")
+        throw AccountProtocolException("${cursor.tab.label}暂不可用，请稍后刷新")
     }
 
     private fun executePage(request: Request, resumed: Boolean): Map<String, Any?> =
@@ -315,6 +330,8 @@ class GuessFeedClient internal constructor(
          */
         internal const val FILTER_LIMIT = 540
         internal const val FALLBACK_FILTER_LIMIT = 240
+        internal const val REC_FILTER_QUERY_BYTES = 4 * 1024
+        private const val MAX_FILTER_RECORDS = 64 // Same upper bound as a saved checkpoint.
         private val HOSTS = listOf(
             "https://api5-normal-sinfonlinea.fqnovel.com",
             "https://api5-normal-hl.fqnovel.com",
@@ -350,7 +367,28 @@ class GuessFeedClient internal constructor(
             return cleaned.take(headCount) + cleaned.takeLast(tailCount)
         }
 
-        internal fun params(credentials: AccountCredentials?, session: String, offset: Int, signed: Boolean = false) =
+        /** Keep the newest whole JSON records that fit, then send them in their original order. */
+        private fun boundedRecFilters(records: Collection<String>): List<String> {
+            var remaining = REC_FILTER_QUERY_BYTES - 6 // Encoded '[' and ']'.
+            val newest = linkedSetOf<String>()
+            for (record in records.toList().asReversed()) {
+                if (record.length > remaining || record in newest) continue
+                // Conservative for both query encoders. Count %XX for every non-alphanumeric UTF-8 byte
+                // except the three punctuation marks always passed through by both encoders.
+                val bytes = record.toByteArray(Charsets.UTF_8).fold(0) { size, byte ->
+                    val c = byte.toInt().toChar()
+                    size + if (c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c in "-_.") 1 else 3
+                }
+                if (bytes > remaining) continue
+                newest.add(record)
+                remaining -= bytes + 3 // Reserve an encoded comma before another record.
+                if (newest.size == MAX_FILTER_RECORDS || remaining <= 0) break
+            }
+            return newest.toList().asReversed()
+        }
+
+        internal fun params(credentials: AccountCredentials?, session: String, offset: Int, signed: Boolean = false,
+                            tab: GuessTab = GuessTab.RECOMMEND) =
             linkedMapOf(
                 "aid" to "8662", "app_name" to "novelread", "channel" to "update_64", "device_platform" to "android",
                 "os" to "android", "ssmix" to "a", "device_type" to "25053RT47C", "device_brand" to "Redmi",
@@ -369,7 +407,7 @@ class GuessFeedClient internal constructor(
                 put("version_code", version)
                 put("version_name", if (signed) AppSource.RECOMMENDATION_VERSION_NAME else "7.3.5.32")
                 put("manifest_version_code", version); put("update_version_code", version)
-                put("tab_type", "16"); put("bottom_tab_type", "7"); put("landing_bottom_tab_type", "7")
+                put("tab_type", tab.value); put("bottom_tab_type", "7"); put("landing_bottom_tab_type", "7")
                 put("offset", offset.toString())
                 put("client_req_type", if (offset == 0) "1" else "2")
                 put("_rticket", System.currentTimeMillis().toString())
@@ -382,12 +420,11 @@ class GuessFeedClient internal constructor(
             "filter_ids" to selectFilterIds(filterIds, limit).joinToString(","),
         )
 
-        private fun recommendTab(result: JSONObject) =
-            result.optJSONObject("data")?.optJSONArray("tab_item")?.objects()?.firstOrNull { it.str("tab_type") == "16" }
+        private fun rows(value: Any?): List<Map<String, Any?>> =
+            Json.optObj(value)?.let { listOf(it) } ?: Json.optArr(value).mapNotNull(Json::optObj)
 
-        private fun recommendTabWire(reply: Map<String, Any?>): Map<String, Any?>? =
-            Json.optArr(Json.optObj(reply["data"])?.get("tab_item")).mapNotNull(Json::optObj)
-                .firstOrNull { Json.optStr(it["tab_type"]).trim() == "16" }
+        private fun entryTab(reply: Map<String, Any?>, tab: GuessTab): Map<String, Any?>? =
+            rows(Json.optObj(reply["data"])?.get("tab_item")).firstOrNull { Json.optStr(it["tab_type"]).trim() == tab.value }
 
         private fun parseReply(text: String): Map<String, Any?> = try {
             Json.optObj(Json.parse(text)) ?: throw AccountProtocolException("账号接口返回格式异常")
@@ -415,180 +452,132 @@ class GuessFeedClient internal constructor(
             return if (direct.matches(EPISODE_VID)) direct else ""
         }
 
-        private fun extractFirstEpisodeVid(videoObj: JSONObject, detail: JSONObject?): String {
-            val list = detail?.optJSONArray("video_list") ?: videoObj.optJSONArray("video_list")
-            var bestVid = ""
-            var bestIndex = Int.MAX_VALUE
-            if (list != null) {
-                for (i in 0 until list.length()) {
-                    val ep = list.optJSONObject(i) ?: continue
-                    val vid = ep.str("vid")
-                    if (!vid.matches(EPISODE_VID)) continue
-                    val idx = ep.optInt("vid_index", Int.MAX_VALUE)
-                    if (bestVid.isEmpty() || (idx > 0 && idx < bestIndex)) {
-                        bestVid = vid
-                        bestIndex = if (idx > 0) idx else bestIndex
-                        if (bestIndex == 1) return bestVid
-                    }
-                }
-            }
-            if (bestVid.isNotEmpty()) return bestVid
-            val direct = videoObj.str("vid").ifBlank { detail?.str("vid").orEmpty() }
-            return if (direct.matches(EPISODE_VID)) direct else ""
+        private fun cards(cell: Map<String, Any?>): List<Map<String, Any?>> =
+            if ("cell_data" in cell) rows(cell["cell_data"]) else listOf(cell)
+
+        private fun filterRecord(node: Map<String, Any?>): Map<String, Any?>? =
+            Json.optObj(node["rec_filter_info"]) ?: Json.optObj(Json.optObj(node["cell_extra_data"])?.get("rec_filter_info"))
+
+        private fun numericId(vararg values: Any?): String? = values.firstNotNullOfOrNull { value ->
+            Json.optStr(value).trim().takeIf { it.matches(NUMERIC_ID) }
         }
 
-        // Use the wire tree here because Android's JSONObject can convert large numeric IDs to strings.
-        private fun recFilterInfo(reply: Map<String, Any?>, cell: Boolean): Set<String> = buildSet {
+        // Keep server records in their original numeric representation, within the selected tab only.
+        private fun recFilterInfo(reply: Map<String, Any?>, cell: Boolean, tab: GuessTab): Set<String> = buildSet {
             val data = Json.optObj(reply["data"]) ?: return@buildSet
-            val section = if (cell) Json.optObj(data["cell_view"]) else recommendTabWire(reply)
+            val section = if (cell) Json.optObj(data["cell_view"]) else entryTab(reply, tab)
             val nodes = ArrayDeque<Map<String, Any?>>()
             section?.let(nodes::addLast)
             while (nodes.isNotEmpty()) {
                 val node = nodes.removeFirst()
                 Json.optObj(node["rec_filter_info"])?.let { add(Json.stringify(it)) }
                 Json.optObj(Json.optObj(node["cell_extra_data"])?.get("rec_filter_info"))?.let { add(Json.stringify(it)) }
-                Json.optArr(node["cell_data"]).mapNotNull(Json::optObj).forEach(nodes::addLast)
-                Json.optArr(node["video_data"]).mapNotNull(Json::optObj).forEach(nodes::addLast)
+                rows(node["cell_data"]).forEach(nodes::addLast)
+                rows(node["video_data"]).forEach(nodes::addLast)
                 Json.optObj(node["video_detail"])?.let(nodes::addLast)
             }
         }
 
-        /** Direct wire-tree cellFlow extraction, avoiding a deep JSONObject copy of 1.4+ MiB responses. */
-        internal fun cellFlowWire(reply: Map<String, Any?>): GuessFlow? {
-            val tab = recommendTabWire(reply) ?: return null
-            if (!Json.optBool(tab["bottom_unlimited"], false) || Json.optInt(tab["client_template"], -1) != 7) return null
-            val firstCell = Json.optArr(tab["cell_data"]).firstOrNull()?.let(Json::optObj)
-            val cellId = firstCell?.let {
-                Json.optStr(it["cell_id_str"]).trim().ifBlank { Json.optStr(it["cell_id"]).trim() }
-            }.orEmpty()
-            val planId = Json.optStr(tab["bookstore_id"]).trim()
-            val version = Json.optStr(tab["version_tag"]).trim()
-            if (!cellId.matches(NUMERIC_ID) || !planId.matches(NUMERIC_ID) || version.length > 4096 ||
-                version.any { it == '\r' || it == '\n' || it.code < 32 }) return null
+        internal fun cellFlowWire(reply: Map<String, Any?>, tab: GuessTab = GuessTab.RECOMMEND): GuessFlow? {
+            val root = entryTab(reply, tab) ?: return null
+            val requireFlags = tab == GuessTab.RECOMMEND
+            if (!Json.optBool(root["bottom_unlimited"], !requireFlags) ||
+                Json.optInt(root["client_template"], if (requireFlags) -1 else 7) != 7) return null
+            // Preserve the recommendation tab's first-cell rule, even on an empty first page.
+            // The comic tab can start with a non-video header that has its own cell ID.
+            val cells = rows(root["cell_data"])
+            val content = when (tab) {
+                GuessTab.RECOMMEND -> cells.firstOrNull()
+                GuessTab.LIVE_ACTION, GuessTab.COMIC -> cells.firstOrNull { cell ->
+                    cards(cell).any { rows(it["video_data"]).isNotEmpty() }
+                }
+            } ?: return null
+            val cellId = numericId(content["cell_id_str"], content["cell_id"]) ?: return null
+            val planId = numericId(root["bookstore_id"]) ?: return null
+            val version = Json.optStr(root["version_tag"]).trim()
+            if (version.length > 4096 || version.any { it.code < 32 }) return null
             return GuessFlow(cellId, planId, version)
         }
 
-        /** Single-pass wire-tree parser for both entry and cell continuation replies (no JSONObject deep-copy). */
-        internal fun parseWire(reply: Map<String, Any?>, cell: Boolean): GuessBatch {
+        /** Parse the selected tab or one continuation directly from the wire tree. */
+        internal fun parseWire(reply: Map<String, Any?>, cell: Boolean, tab: GuessTab = GuessTab.RECOMMEND): GuessBatch {
             val code = Json.optInt(reply["code"], -1)
             if (code != 0) throw AccountProtocolException(
-                if (cell) "猜你喜欢续刷暂不可用（错误码 $code），请稍后刷新" else "猜你喜欢暂不可用（错误码 $code），请稍后刷新",
-                code,
+                "${tab.label}${if (cell) "续刷" else ""}暂不可用（错误码 $code），请稍后刷新", code,
             )
             val session: String
             val rootCells: List<Map<String, Any?>>
             if (cell) {
-                val data = Json.optObj(reply["data"]) ?: throw AccountProtocolException("猜你喜欢续刷数据格式已变化")
-                val view = Json.optObj(data["cell_view"]) ?: throw AccountProtocolException("猜你喜欢续刷单元缺失")
+                val data = Json.optObj(reply["data"]) ?: throw AccountProtocolException("${tab.label}续刷数据格式已变化")
+                val view = Json.optObj(data["cell_view"]) ?: throw AccountProtocolException("${tab.label}续刷单元缺失")
+                // Continuations usually omit tab_type. Reject a conflicting echo before advancing the cursor.
+                for (node in listOf(data, view)) {
+                    val returnedTab = Json.optStr(node["tab_type"]).trim()
+                    if (returnedTab.isNotEmpty() && returnedTab != tab.value)
+                        throw AccountProtocolException("${tab.label}续刷频道不匹配，请刷新")
+                }
                 session = Json.optStr(data["session_id"]).trim()
-                rootCells = if (view.containsKey("cell_data")) listOf(view) else listOf(mapOf("cell_data" to listOf(view)))
+                rootCells = listOf(view)
             } else {
-                val tab = recommendTabWire(reply) ?: throw AccountProtocolException("猜你喜欢数据格式已变化")
-                session = Json.optStr(tab["session_id"]).trim()
-                rootCells = Json.optArr(tab["cell_data"]).mapNotNull(Json::optObj)
+                val root = entryTab(reply, tab) ?: throw AccountProtocolException("${tab.label}数据格式已变化")
+                session = Json.optStr(root["session_id"]).trim()
+                rootCells = rows(root["cell_data"])
             }
             if (session.length > 4096 || session.any { it == '\r' || it == '\n' || it.code < 32 })
-                throw AccountProtocolException("猜你喜欢分页标记无效")
+                throw AccountProtocolException("${tab.label}分页标记无效")
 
             val seenIds = LinkedHashSet<String>()
             val items = ArrayList<GuessCard>()
             var served = 0
             for (cellObj in rootCells) {
                 val cellShowType = Json.optInt(cellObj["show_type"], 0)
-                for (cardObj in Json.optArr(cellObj["cell_data"]).mapNotNull(Json::optObj)) {
+                for (cardObj in cards(cellObj)) {
                     val showType = Json.optInt(cardObj["show_type"], cellShowType).takeIf { it > 0 } ?: 407
-                    val cardRecFilter = Json.optObj(cardObj["rec_filter_info"])
-                        ?: Json.optObj(Json.optObj(cardObj["cell_extra_data"])?.get("rec_filter_info"))
+                    val cardRecFilter = filterRecord(cardObj)
                     val cardRecInfo = Json.optStr(cardObj["recommend_info"]).trim()
-                    for (videoObj in Json.optArr(cardObj["video_data"]).mapNotNull(Json::optObj)) {
+                    for (videoObj in rows(cardObj["video_data"])) {
                         served++
                         val detail = Json.optObj(videoObj["video_detail"]) ?: emptyMap()
-                        val row = if (detail.isNotEmpty()) detail else videoObj
-                        val id = Json.optStr(row["series_id"]).trim().ifBlank { Json.optStr(row["book_id"]).trim() }
-                        val title = Json.optStr(row["series_title"]).trim()
-                            .ifBlank { Json.optStr(row["book_name"]).trim() }
-                            .ifBlank { Json.optStr(row["title"]).trim() }
+                        val id = numericId(detail["series_id"], videoObj["series_id"], detail["book_id"], videoObj["book_id"])
+                            ?: continue
+                        val title = Json.optStr(detail["series_title"]).trim()
+                            .ifBlank { Json.optStr(videoObj["series_title"]).trim() }
+                            .ifBlank { Json.optStr(detail["book_name"]).trim() }
+                            .ifBlank { Json.optStr(videoObj["book_name"]).trim() }
+                            .ifBlank { Json.optStr(detail["title"]).trim() }
+                            .ifBlank { Json.optStr(videoObj["title"]).trim() }
                         if (!id.matches(SERIES_ID) || title.isBlank() || !seenIds.add(id)) continue
+                        val row = if (detail.isNotEmpty()) detail else videoObj
                         val cover = cleanUrl(Json.optStr(row["series_cover"]).trim().ifBlank { Json.optStr(row["cover"]).trim() })
                         val intro = Json.optStr(row["series_intro"]).trim().ifBlank { Json.optStr(row["video_desc"]).trim() }
                         val episodeCount = Json.optInt(row["episode_cnt"], 0).coerceAtLeast(0)
                         val firstVid = extractFirstEpisodeVid(videoObj, detail)
-                        val impression = if (id.matches(NUMERIC_ID)) {
-                            val recFilter = Json.optObj(videoObj["rec_filter_info"])
-                                ?: Json.optObj(detail["rec_filter_info"]) ?: cardRecFilter
-                            val groupId = Json.optStr(videoObj["recommend_group_id"]).trim()
-                                .ifBlank { Json.optStr(detail["recommend_group_id"]).trim() }
-                                .ifBlank { Json.optStr(recFilter?.get("rec_group_id")).trim() }
-                                .ifBlank { id }
+                        val recFilter = filterRecord(videoObj) ?: filterRecord(detail) ?: cardRecFilter
+                        val groupId = numericId(videoObj["recommend_group_id"], detail["recommend_group_id"],
+                            recFilter?.get("rec_group_id")) ?: id.takeIf { tab == GuessTab.RECOMMEND }
+                        val impression = groupId?.let {
                             val recInfo = Json.optStr(videoObj["recommend_info"]).trim()
                                 .ifBlank { Json.optStr(detail["recommend_info"]).trim() }
                                 .ifBlank { cardRecInfo }
-                            if (groupId.isBlank() && recInfo.isBlank()) null
-                            else {
-                                val contentType = Json.optInt(row["content_type"], Json.optInt(videoObj["content_type"], 1))
-                                    .takeIf { it > 0 } ?: 1
-                                GuessImpression(groupId, recInfo, contentType, showType)
-                            }
-                        } else null
-                        items += GuessCard(Series(id, title, cover, intro), episodeCount, impression, firstVid)
+                            val contentType = Json.optInt(row["content_type"], Json.optInt(videoObj["content_type"], 1))
+                                .takeIf { it > 0 } ?: 1
+                            GuessImpression(it, recInfo, contentType, showType)
+                        }
+                        items += GuessCard(Series(id, title, cover, intro), episodeCount, impression, firstVid,
+                            filterInfo = recFilter?.let { Json.stringify(it) })
                     }
                 }
             }
             return GuessBatch(items, session, served = served)
         }
 
-        /** Only an explicitly enabled single-column continuation with complete identifiers is used. */
-        internal fun cellFlow(result: JSONObject): GuessFlow? {
-            val tab = recommendTab(result) ?: return null
-            if (!tab.optBoolean("bottom_unlimited") || tab.optInt("client_template", -1) != 7) return null
-            val cellId = tab.optJSONArray("cell_data")?.optJSONObject(0)?.let { it.str("cell_id_str").ifBlank { it.str("cell_id") } }.orEmpty()
-            val planId = tab.str("bookstore_id")
-            val version = tab.str("version_tag")
-            if (!cellId.matches(NUMERIC_ID) || !planId.matches(NUMERIC_ID) || version.length > 4096 ||
-                version.any { it == '\r' || it == '\n' || it.code < 32 }) return null
-            return GuessFlow(cellId, planId, version)
-        }
+        internal fun cellFlow(result: JSONObject, tab: GuessTab = GuessTab.RECOMMEND): GuessFlow? =
+            cellFlowWire(parseReply(result.toString()), tab)
 
-        /** Normalizes a cell continuation reply into the entry shape so parsing and episode hints stay the same. */
-        internal fun parseCell(result: JSONObject): GuessBatch {
-            val code = result.optInt("code", -1)
-            if (code != 0) throw AccountProtocolException("猜你喜欢续刷暂不可用（错误码 $code），请稍后刷新", code)
-            val data = result.optJSONObject("data") ?: throw AccountProtocolException("猜你喜欢续刷数据格式已变化")
-            val view = data.optJSONObject("cell_view") ?: throw AccountProtocolException("猜你喜欢续刷单元缺失")
-            val cell = if (view.has("cell_data")) view else JSONObject().put("cell_data", JSONArray().put(view))
-            val tab = JSONObject().put("tab_type", 16).put("session_id", data.str("session_id"))
-                .put("cell_data", JSONArray().put(cell))
-            // has_more=false on this reply still brings new works; the pager's request cap and dedupe end the round.
-            return parse(JSONObject().put("code", 0).put("data", JSONObject().put("tab_item", JSONArray().put(tab))))
-        }
+        internal fun parseCell(result: JSONObject, tab: GuessTab = GuessTab.RECOMMEND): GuessBatch =
+            parseWire(parseReply(result.toString()), cell = true, tab = tab)
 
-        internal fun parse(result: JSONObject): GuessBatch {
-            val code = result.optInt("code", -1)
-            if (code != 0) throw AccountProtocolException("猜你喜欢暂不可用（错误码 $code），请稍后刷新", code)
-            val tab = recommendTab(result) ?: throw AccountProtocolException("猜你喜欢数据格式已变化")
-            val session = tab.str("session_id")
-            if (session.length > 4096 || session.any { it == '\r' || it == '\n' || it.code < 32 })
-                throw AccountProtocolException("猜你喜欢分页标记无效")
-            val videoRows = tab.optJSONArray("cell_data")?.objects().orEmpty().flatMap { cell ->
-                cell.optJSONArray("cell_data")?.objects().orEmpty().flatMap { card ->
-                    card.optJSONArray("video_data")?.objects().orEmpty()
-                }
-            }
-            // No 30-card cap: a large batch keeps every valid work after the thirtieth (hongguoTV 3d319a6).
-            val items = videoRows.mapNotNull { videoObj ->
-                val detail = videoObj.optJSONObject("video_detail")
-                val row = detail ?: videoObj
-                val id = row.str("series_id").ifBlank { row.str("book_id") }
-                val title = row.str("series_title").ifBlank { row.str("book_name") }.ifBlank { row.str("title") }
-                if (!id.matches(SERIES_ID) || title.isBlank()) null
-                else GuessCard(
-                    Series(id, title, cleanUrl(row.str("series_cover").ifBlank { row.str("cover") }),
-                        row.str("series_intro").ifBlank { row.str("video_desc") }),
-                    row.optInt("episode_cnt").coerceAtLeast(0),
-                    firstEpisodeVid = extractFirstEpisodeVid(videoObj, detail),
-                )
-            }.distinctBy { it.series.id }
-            return GuessBatch(items, session, served = videoRows.size)
-        }
+        internal fun parse(result: JSONObject, tab: GuessTab = GuessTab.RECOMMEND): GuessBatch =
+            parseWire(parseReply(result.toString()), cell = false, tab = tab)
     }
 }

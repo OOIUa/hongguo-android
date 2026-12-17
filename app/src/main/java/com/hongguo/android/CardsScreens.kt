@@ -49,7 +49,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateSetOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,7 +58,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -82,10 +85,20 @@ internal fun CardsHome(state: HongguoUiState, model: HongguoViewModel) {
     val portraitGrid = rememberLazyStaggeredGridState()
     val landscapeGrid = rememberLazyStaggeredGridState()
     val grid = if (wide) landscapeGrid else portraitGrid
-    val visibleRankIds = remember { mutableStateSetOf<String>() }
+    val rankPositions = remember(wide, state.homeFeed) { mutableStateMapOf<String, Int>() }
+    HomeCardVisibilityEffect(state, model) { bottomInset ->
+        if (grid.isScrollInProgress) emptyMap()
+        else buildMap<String, Int> {
+            putAll(rankPositions)
+            val info = grid.layoutInfo
+            for (item in info.visibleItemsInfo) {
+                addVisibleCard(item.key, item.offset.y, item.size.height, info.viewportStartOffset, info.viewportEndOffset - bottomInset)
+            }
+        }
+    }
     RecommendationPreloadEffect(state, model) {
         if (grid.isScrollInProgress) null
-        else nextRecommendationAfterVisible(items, grid.layoutInfo.visibleItemsInfo.map { it.key } + visibleRankIds)
+        else nextRecommendationAfterVisible(items, grid.layoutInfo.visibleItemsInfo.map { it.key } + rankPositions.keys)
     }
     val feed: @Composable () -> Unit = {
         // Staggered columns lay out independently, so the last visible entry is not always the highest index.
@@ -101,14 +114,14 @@ internal fun CardsHome(state: HongguoUiState, model: HongguoViewModel) {
                     item(span = StaggeredGridItemSpan.FullLine) { CardsHomeContinue(entry, model) }
                 }
                 if (ranked.isNotEmpty()) item(span = StaggeredGridItemSpan.FullLine) {
-                    CardsHomeRanking(state, ranked, model, visibleRankIds)
+                    CardsHomeRanking(state, ranked, model, rankPositions)
                 }
             }
-            if (state.home.loading && items.isEmpty()) item(span = StaggeredGridItemSpan.FullLine) { CardsLoading("正在读取剧集…") }
+            if (state.home.loading && items.isEmpty()) item(span = StaggeredGridItemSpan.FullLine) { CardsLoading(state.homeFeed.loadingLabel) }
             if (state.home.loaded && !state.home.loading && items.isEmpty() && state.home.error == null)
                 item(span = StaggeredGridItemSpan.FullLine) { EmptyPrompt("这一页暂时没有剧集", "可以刷新，或切换上方频道。") }
             if (rest.isNotEmpty()) item(span = StaggeredGridItemSpan.FullLine) {
-                val heading = if (state.homeFeed == HomeFeed.LIVE_ACTION) "更多剧集" else "猜你想看"
+                val heading = if (state.homeFeed == HomeFeed.GUESS) "猜你想看" else "更多剧集"
                 Text(heading, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Black, modifier = Modifier.padding(start = 4.dp, top = 4.dp))
             }
             staggeredItemsIndexed(rest, key = { _, card -> card.id }) { index, card ->
@@ -139,7 +152,7 @@ internal fun CardsHome(state: HongguoUiState, model: HongguoViewModel) {
                         CardsHomeSearch(ranked.firstOrNull(), model)
                         CardsHomeChannels(state, model)
                         state.history.firstOrNull()?.let { entry -> CardsHomeContinue(entry, model) }
-                        if (ranked.isNotEmpty()) CardsHomeRanking(state, ranked, model, visibleRankIds)
+                        if (ranked.isNotEmpty()) CardsHomeRanking(state, ranked, model, rankPositions)
                     }
                 },
                 right = { feed() },
@@ -212,24 +225,27 @@ private fun CardsHomeContinue(entry: LibraryEntry, model: HongguoViewModel) {
 
 @Composable
 private fun CardsHomeRanking(
-    state: HongguoUiState, ranked: List<DramaCard>, model: HongguoViewModel, visibleRankIds: MutableSet<String>,
+    state: HongguoUiState, ranked: List<DramaCard>, model: HongguoViewModel, rankPositions: MutableMap<String, Int>,
 ) {
+    val bottomInset = with(LocalDensity.current) { LocalNavClearance.current.roundToPx() }
     Surface(color = CardSurface, shape = RoundedCornerShape(14.dp), modifier = Modifier.testTag("cards_ranking")) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
             Text(when (state.homeFeed) {
                 HomeFeed.LATEST -> "新剧榜"
                 HomeFeed.LIVE_ACTION -> "真人剧"
-                HomeFeed.COMIC -> "漫剧榜"
+                HomeFeed.COMIC -> "漫剧"
                 else -> "为你推荐"
             },
                 color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Black, modifier = Modifier.padding(bottom = 2.dp))
             ranked.forEachIndexed { index, card ->
                 key(card.id) {
                     // All five rows share one grid item in portrait and a separate scroll pane in landscape.
-                    DisposableEffect(visibleRankIds) { onDispose { visibleRankIds.remove(card.id) } }
+                    DisposableEffect(rankPositions) { onDispose { rankPositions.remove(card.id) } }
                     Row(Modifier.fillMaxWidth().onGloballyPositioned { coordinates ->
-                        if (coordinates.boundsInRoot().isEmpty) visibleRankIds.remove(card.id)
-                        else visibleRankIds.add(card.id)
+                        val bounds = coordinates.boundsInRoot()
+                        val bottom = coordinates.findRootCoordinates().size.height - bottomInset
+                        if (bounds.isEmpty || bounds.top >= bottom) rankPositions.remove(card.id)
+                        else rankPositions[card.id] = coordinates.positionInRoot().y.toInt()
                     }.clickable { model.openDrama(card) }.heightIn(min = 52.dp)
                         .padding(vertical = 4.dp).testTag("cards_rank_$index"),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
