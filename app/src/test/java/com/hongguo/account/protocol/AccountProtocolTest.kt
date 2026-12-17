@@ -95,6 +95,23 @@ class AccountProtocolTest {
         assertTrue(error.message!!.contains("滑块验证"))
     }
 
+    @Test fun onlyNetworkErrorsAreRetryableOnReconnectionAcrossBothVerificationStages() {
+        val offline = http.newBuilder().addInterceptor { throw IOException("offline fixture") }.build()
+        val client = CloudAccountClient(offline, server.url("/"), server.url("/service/2/device_register/"))
+        for ((source, stage) in listOf(AccountCredentialSource.WEBSITE to AccountVerificationStage.WEBSITE,
+            AccountCredentialSource.APP to AccountVerificationStage.PROFILE)) {
+            val error = assertThrows(AccountProtocolException::class.java) { client.profile(credentials.copy(source = source)) }
+            assertEquals(stage, error.verificationStage)
+            assertTrue(error.networkFailure)
+            assertFalse(error.requiresLogin)
+            assertFalse(error.message.orEmpty().contains("fixture"))
+        }
+        server.enqueue(MockResponse().setResponseCode(403))
+        val refused = assertThrows(AccountProtocolException::class.java) { cloud().profile(credentials) }
+        assertFalse(refused.networkFailure)
+        assertFalse(refused.requiresLogin)
+    }
+
     @Test fun profilePreservesNineteenDigitIdsAndRejectsAnonymousAndBusinessErrors() {
         val client = cloud()
         server.enqueue(webIdentity())

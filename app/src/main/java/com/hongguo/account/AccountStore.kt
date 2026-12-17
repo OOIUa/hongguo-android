@@ -15,41 +15,60 @@ import com.hongguo.android.LibraryCodec
 import com.hongguo.android.LibrarySnapshot
 import com.hongguo.api.util.Json
 import java.io.File
+import java.io.FileNotFoundException
 import java.io.IOException
+import java.nio.file.Files
+import java.security.GeneralSecurityException
 import java.security.KeyStore
+import java.security.UnrecoverableKeyException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /** Private account and installation files, encrypted and synchronously committed. */
-internal class AccountStore(context: Context) : AccountPersistence {
+internal class AccountStore(context: Context, private val keyAlias: String = KEY_ALIAS) : AccountPersistence {
     private val directory = context.applicationContext.noBackupFilesDir
     private val file = AtomicFile(File(directory, "hongguo-account.enc"))
     private val smsDeviceFile = AtomicFile(File(directory, "hongguo-sms-device.enc"))
+    private var accountReadFailed = false
 
     override fun load(): AccountDisk = synchronized(LOCK) {
         try {
-            read(file, AAD, MAX_BYTES)?.let(AccountDiskCodec::decode) ?: AccountDisk()
+            val result = read(file, AAD, MAX_BYTES)?.let(AccountDiskCodec::decode) ?: AccountDisk()
+            accountReadFailed = false
+            result
         } catch (_: Exception) {
-            // Preserve the file for recovery; do not silently replace inaccessible credentials.
-            throw IOException("无法读取本机加密账号资料，请退出账号后重新登录")
+            accountReadFailed = true
+            throw IOException("无法读取本机加密账号资料，请稍后重试")
         }
     }
 
     override fun save(value: AccountDisk) = synchronized(LOCK) {
+        // A failed initial read must not turn a later cooldown/cache write into a session reset.
+        if (accountReadFailed) throw IOException("请先重新读取本机账号资料")
         write(file, AAD, MAX_BYTES, AccountDiskCodec.encode(value))
     }
 
     fun smsDeviceRegistration(register: () -> DeviceRegister.Registered?) = SmsDeviceRegistration(
-        read = { read(smsDeviceFile, SMS_DEVICE_AAD, MAX_SMS_DEVICE_BYTES) },
-        write = { write(smsDeviceFile, SMS_DEVICE_AAD, MAX_SMS_DEVICE_BYTES, it) },
+        read = { synchronized(LOCK) { read(smsDeviceFile, SMS_DEVICE_AAD, MAX_SMS_DEVICE_BYTES) } },
+        write = { synchronized(LOCK) { write(smsDeviceFile, SMS_DEVICE_AAD, MAX_SMS_DEVICE_BYTES, it) } },
         register = register,
     )
 
+    // File.exists() also returns false on access errors. Only a confirmed absence of both
+    // the base and the pre-Android 11 AtomicFile backup means there is no committed snapshot.
+    private fun missing(file: AtomicFile) = Files.notExists(file.baseFile.toPath()) &&
+        Files.notExists(File(file.baseFile.path + ".bak").toPath())
+
     private fun read(file: AtomicFile, aad: ByteArray, maxBytes: Int): String? {
-        if (!file.baseFile.exists() && !File(file.baseFile.path + ".bak").exists()) return null
-        val encoded = file.openRead().use { input ->
+        val stream = try {
+            file.openRead()
+        } catch (error: FileNotFoundException) {
+            if (missing(file)) return null
+            throw error
+        }
+        val encoded = stream.use { input ->
             val result = java.io.ByteArrayOutputStream()
             val buffer = ByteArray(8192)
             while (true) {
@@ -62,7 +81,8 @@ internal class AccountStore(context: Context) : AccountPersistence {
         }
         if (encoded.size < 32 || encoded[0] != VERSION) throw IOException("账号文件格式无效")
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, encoded.copyOfRange(1, 13)))
+        val key = existingKey(keyStore(), file) ?: throw IOException("暂时无法读取本机账号密钥")
+        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, encoded.copyOfRange(1, 13)))
         cipher.updateAAD(aad)
         return String(cipher.doFinal(encoded.copyOfRange(13, encoded.size)), Charsets.UTF_8)
     }
@@ -71,8 +91,7 @@ internal class AccountStore(context: Context) : AccountPersistence {
         val bytes = value.toByteArray(Charsets.UTF_8)
         if (bytes.size > maxBytes - 64) throw IOException("账号本机资料过大，请清理后重试")
         val encoded = try {
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.ENCRYPT_MODE, key())
+            val cipher = encryptionCipher(file)
             cipher.updateAAD(aad)
             byteArrayOf(VERSION) + cipher.iv + cipher.doFinal(bytes)
         } catch (_: Exception) { throw IOException("无法加密保存账号资料") }
@@ -91,20 +110,53 @@ internal class AccountStore(context: Context) : AccountPersistence {
     override fun erase() = synchronized(LOCK) {
         // This is deliberately confined to the account snapshot. Guest LibraryStore is independent.
         file.delete()
-        if (listOf(file.baseFile, File(file.baseFile.path + ".bak"), File(file.baseFile.path + ".new")).any { it.exists() }) {
+        if (!missing(file) || !Files.notExists(File(file.baseFile.path + ".new").toPath())) {
             throw IOException("本机账号登录资料未能清除")
         }
+        accountReadFailed = false
     }
 
-    private fun key(): SecretKey = synchronized(KEY_LOCK) {
-        val keys = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (keys.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return@synchronized it }
+    private fun keyStore() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+
+    private val separateAccountAlias get() = "$keyAlias.account"
+
+    private fun existingKey(keys: KeyStore, target: AtomicFile): SecretKey? {
+        val alias = if (target === file && keys.containsAlias(separateAccountAlias)) separateAccountAlias else keyAlias
+        val key = keys.getKey(alias, null)
+        if (key is SecretKey) return key
+        if (key != null || keys.containsAlias(alias)) throw UnrecoverableKeyException()
+        return null
+    }
+
+    private fun encryptionCipher(target: AtomicFile): Cipher {
+        val keys = keyStore()
+        fun cipher(key: SecretKey) = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key) }
+        try {
+            existingKey(keys, target)?.let { return cipher(it) }
+        } catch (error: GeneralSecurityException) {
+            // An invalidated key can still have a visible alias. Only a new account without
+            // a snapshot may move to its own alias. Never replace the installation key.
+            if (target !== file || !missing(file) || keys.containsAlias(separateAccountAlias)) throw error
+            return cipher(createKey(separateAccountAlias))
+        }
+        if (!missing(target)) throw IOException("已有加密资料，无法创建新密钥")
+        // Account and SMS registration historically share an alias. If the user explicitly
+        // erased the account while the SMS key is missing, never replace that installation key.
+        val alias = when {
+            target === file && !missing(smsDeviceFile) -> separateAccountAlias
+            target === smsDeviceFile && !missing(file) -> throw IOException("暂时无法读取本机账号密钥")
+            else -> keyAlias
+        }
+        if (keys.containsAlias(alias)) throw IOException("本机账号密钥不可用")
+        return cipher(createKey(alias))
+    }
+
+    private fun createKey(alias: String): SecretKey =
         KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply {
-            init(KeyGenParameterSpec.Builder(KEY_ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+            init(KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
                 .setRandomizedEncryptionRequired(true).setKeySize(256).build())
         }.generateKey()
-    }
 
     companion object {
         private const val KEY_ALIAS = "hongguo.personal.account.v1"
@@ -113,7 +165,6 @@ internal class AccountStore(context: Context) : AccountPersistence {
         private const val VERSION: Byte = 1
         private val AAD = "com.hongguo.android.account.v1".toByteArray(Charsets.US_ASCII)
         private val SMS_DEVICE_AAD = "com.hongguo.android.sms-device.v1".toByteArray(Charsets.US_ASCII)
-        private val KEY_LOCK = Any()
         private val LOCK = Any()
     }
 }

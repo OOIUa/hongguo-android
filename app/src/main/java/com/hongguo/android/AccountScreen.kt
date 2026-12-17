@@ -56,7 +56,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -106,27 +105,16 @@ internal fun AccountScreen(
     val sessionKey = accountModel.sessionKey
     val sessionStatus = state.sessionStatus
     val signedIn = sessionStatus == AccountSessionStatus.LOGGED_IN && state.profile != null
-    var logoutRequested by remember(sessionKey, ownerKey, state.profile?.id, sessionStatus) { mutableStateOf(false) }
+    val localResetRequired = state.localReadFailed || state.localClearFailed
+    var logoutRequested by remember(sessionKey, ownerKey, state.profile?.id, sessionStatus, localResetRequired) { mutableStateOf(false) }
     var removeTarget by remember(ownerKey, state.profile?.id, sessionStatus) { mutableStateOf<LibraryEntry?>(null) }
     var diagnosticCopied by remember(state.loginDiagnostic) { mutableStateOf(false) }
-    var localResetRequired by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(ownerKey, sessionStatus) {
         if (ownerKey != null && sessionStatus == AccountSessionStatus.LOGGED_IN && !state.busy) accountModel.refresh()
     }
     BackHandler(enabled = LocalPageActive.current) { accountModel.cancelLogin(); onBack() }
     DisposableEffect(accountModel) { onDispose { accountModel.cancelLogin() } }
-    LaunchedEffect(state.message, state.sessionStatus, state.localClearFailed) {
-        if (state.localClearFailed) {
-            localResetRequired = true
-        } else if (state.sessionStatus == AccountSessionStatus.LOGGED_IN ||
-            state.sessionStatus == AccountSessionStatus.WEBSITE_ONLY || state.message?.startsWith("已退出账号") == true) {
-            localResetRequired = false
-        } else if (state.sessionStatus == AccountSessionStatus.SIGNED_OUT &&
-            state.message?.let { "本机账号资料无法读取" in it || "本机清除保存失败" in it || "账号资料保存失败" in it } == true) {
-            localResetRequired = true
-        }
-    }
 
     val hasNotice = state.message != null || state.loginDiagnostic != null
     val hasPendingNotice = signedIn && state.pendingProgressCount > 0
@@ -177,6 +165,9 @@ internal fun AccountScreen(
             when {
                 signedIn -> AccountSignedInHero(state = state, onAccountSettings = onAccountSettings)
                 sessionStatus == AccountSessionStatus.WEBSITE_ONLY -> AccountBrandHero(title = "官网已登录，账号待连接")
+                state.localReadFailed -> AccountBrandHero(title = "暂时无法读取本机账号")
+                state.localClearFailed -> AccountBrandHero(title = "本机登录信息尚未清除")
+                state.sessionExpired -> AccountBrandHero(title = "账号登录已失效")
                 else -> AccountBrandHero(
                     title = when (sessionStatus) {
                         AccountSessionStatus.NEEDS_VERIFICATION -> "账号需要重新验证"
@@ -373,7 +364,11 @@ internal fun AccountScreen(
                                 )
                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Text(
-                                        text = if (localResetRequired) "恢复本机账号登录" else "已保存的账号等待验证",
+                                        text = when {
+                                            state.localReadFailed -> "本机登录资料已保留"
+                                            state.localClearFailed -> "请重试清除本机登录信息"
+                                            else -> "已保存的账号等待验证"
+                                        },
                                         color = Ink,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 15.sp,
@@ -389,48 +384,7 @@ internal fun AccountScreen(
                                     }
                                 }
                             }
-                            Text(
-                                text = if (sessionStatus == AccountSessionStatus.NEEDS_VERIFICATION) {
-                                    "恢复网络后可重新验证；也可以退出已保存的账号后重新登录。"
-                                } else {
-                                    "本机登录资料未能读取。清除已保存的登录态后可重新登录，未登录时的记录会继续保留。"
-                                },
-                                color = Muted,
-                                fontSize = 12.sp,
-                                lineHeight = 19.sp,
-                            )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                if (sessionStatus == AccountSessionStatus.NEEDS_VERIFICATION) {
-                                    Button(
-                                        onClick = accountModel::refresh,
-                                        enabled = !state.busy,
-                                        shape = RoundedCornerShape(12.dp),
-                                        colors = ButtonDefaults.buttonColors(containerColor = Orange, contentColor = OnOrange),
-                                        modifier = Modifier.weight(1f).heightIn(min = 42.dp).testTag("account_verify_saved"),
-                                    ) {
-                                        Text("重新验证已保存账号", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                                    }
-                                }
-                                OutlinedButton(
-                                    onClick = { logoutRequested = true },
-                                    enabled = !state.busy,
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier
-                                        .then(if (sessionStatus != AccountSessionStatus.NEEDS_VERIFICATION) Modifier.fillMaxWidth() else Modifier)
-                                        .heightIn(min = 42.dp)
-                                        .testTag("account_clear_saved"),
-                                ) {
-                                    Text(
-                                        text = if (localResetRequired) "清除本机保存的登录态" else "退出已保存账号",
-                                        color = AccentInk,
-                                        fontSize = 13.sp,
-                                    )
-                                }
-                            }
+                            AccountRecoveryActions(state, accountModel::refresh) { logoutRequested = true }
                         }
                     }
                 }
@@ -456,7 +410,7 @@ internal fun AccountScreen(
                         }
                     }
                 }
-            } else {
+            } else if (sessionStatus == AccountSessionStatus.SIGNED_OUT && !localResetRequired) {
                 item(key = "login_methods") {
                     Box(Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp)) {
                         AccountLoginMethods(state, accountModel)
@@ -490,7 +444,11 @@ internal fun AccountScreen(
         logoutRequested, { logoutRequested = false },
         {
             logoutRequested = false
-            if (accountModel.sessionKey == sessionKey && accountModel.state.value.sessionStatus == sessionStatus) accountModel.logout()
+            val current = accountModel.state.value
+            if (accountModel.sessionKey == sessionKey && current.sessionStatus == sessionStatus &&
+                current.localReadFailed == state.localReadFailed && current.localClearFailed == state.localClearFailed) {
+                accountModel.logout()
+            }
         },
         removeTarget, { removeTarget = null },
         { entry ->
@@ -503,6 +461,43 @@ internal fun AccountScreen(
         else state.profile?.let { "${it.nickname.ifBlank { "红果用户" }}（账号 ${it.id}）" },
         localReset = localResetRequired,
     )
+}
+
+@Composable
+internal fun AccountRecoveryActions(state: AccountState, onRetry: () -> Unit, onRequestClear: () -> Unit) {
+    val local = state.localReadFailed || state.localClearFailed
+    Text(
+        text = when {
+            state.localReadFailed -> "请先重新读取本机账号。清除登录信息后，将无法再用这份资料恢复账号。"
+            state.localClearFailed -> "请检查设备存储空间，再尝试清除已失效的登录信息。"
+            state.waitingForNetwork -> "账号和片单已保留。联网后会自动验证，也可手动重试。"
+            else -> "账号和片单已保留，请稍后重新验证。"
+        },
+        color = Muted,
+        fontSize = 12.sp,
+        lineHeight = 19.sp,
+    )
+    if (state.sessionStatus == AccountSessionStatus.NEEDS_VERIFICATION) {
+        Button(
+            onClick = onRetry,
+            enabled = !state.busy,
+            shape = RoundedCornerShape(12.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = Orange, contentColor = OnOrange),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp)
+                .testTag(if (state.localReadFailed) "account_reread_saved" else "account_verify_saved"),
+        ) {
+            Text(if (state.localReadFailed) "重新读取本机账号" else "重新验证已保存账号",
+                fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        }
+    }
+    OutlinedButton(
+        onClick = onRequestClear,
+        enabled = !state.busy,
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp).testTag("account_clear_saved"),
+    ) {
+        Text(if (local) "清除本机保存的登录态" else "退出已保存账号", color = AccentInk, fontSize = 13.sp)
+    }
 }
 
 @Composable

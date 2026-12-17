@@ -56,6 +56,12 @@ data class AccountState(
     val lastSyncAt: Long = 0,
     /** Session is stopped in memory, but the private credential file still needs explicit cleanup. */
     val localClearFailed: Boolean = false,
+    /** The encrypted snapshot is still on disk. Retry reading it before any new login. */
+    val localReadFailed: Boolean = false,
+    /** A transport failure permits retry on a new network. A business refusal does not. */
+    val waitingForNetwork: Boolean = false,
+    /** Keep confirmed expiry visible after a transient message has been dismissed. */
+    val sessionExpired: Boolean = false,
     /** Fixed local stage/status and field names only; never cookies, tokens or raw responses. */
     val loginDiagnostic: String? = null,
 ) {

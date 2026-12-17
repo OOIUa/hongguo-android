@@ -73,6 +73,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.hongguo.account.AccountSection
 import com.hongguo.account.AccountSessionStatus
+import com.hongguo.account.AccountForegroundEffect
 import com.hongguo.account.AccountViewModel
 import com.hongguo.tv.TvMode
 
@@ -144,7 +145,7 @@ class MainActivity : ComponentActivity() {
                 val pageStates = rememberSaveableStateHolder()
                 val accountModel: AccountViewModel = viewModel()
                 val accountState by accountModel.state.collectAsStateWithLifecycle()
-                LifecycleEventEffect(Lifecycle.Event.ON_START) { accountModel.checkLocalReservations() }
+                AccountForegroundEffect(accountModel, accountState.sessionStatus)
                 LaunchedEffect(accountModel) {
                     accountModel.localMessages.collect { snackbar.showSnackbar(it, duration = SnackbarDuration.Short) }
                 }
@@ -336,10 +337,15 @@ class MainActivity : ComponentActivity() {
                                     accountStatus = when (accountState.sessionStatus) {
                                         AccountSessionStatus.WEBSITE_ONLY -> "官网已登录，手机云账号未接通"
                                         AccountSessionStatus.LOGGED_IN -> if (accountState.syncEnabled) "观看进度同步已开启" else "观看进度同步已关闭"
-                                        AccountSessionStatus.NEEDS_VERIFICATION -> "已保存账号，等待重新验证"
-                                        else -> "登录后查看账号收藏、历史与预约"
+                                        AccountSessionStatus.RESTORING -> "正在读取并验证本机账号"
+                                        AccountSessionStatus.NEEDS_VERIFICATION -> if (accountState.localReadFailed)
+                                            "本机账号读取失败，点击重试" else "已保存账号，等待重新验证"
+                                        AccountSessionStatus.SIGNED_OUT -> if (accountState.sessionExpired)
+                                            "登录已失效，请重新登录" else "登录后查看账号收藏、历史与预约"
                                     },
                                     accountSignedIn = signedIn,
+                                    accountRecovering = accountState.sessionStatus == AccountSessionStatus.RESTORING ||
+                                        accountState.sessionStatus == AccountSessionStatus.NEEDS_VERIFICATION,
                                     onOpenAccountSection = { section ->
                                         if (section == AccountSection.RESERVATIONS) model.openReservations()
                                         else model.openAccountSection(section)

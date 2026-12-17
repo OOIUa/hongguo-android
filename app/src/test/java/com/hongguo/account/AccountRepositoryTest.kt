@@ -421,6 +421,135 @@ class AccountRepositoryTest {
         assertTrue(api.reserved.isEmpty())
     }
 
+    @Test fun qrLoginAndSyncChoiceSurviveRestartWithoutNewScan() = runTest {
+        val store = MemoryStore()
+        val login = Login().apply { confirmed = true }
+        val api = Gateway()
+        val repo = repository(store, api, login); runCurrent()
+        repo.startQrLogin(); advanceTimeBy(2_001); runCurrent()
+        assertNotNull(repo.ownerKey)
+        assertFalse(repo.state.value.syncEnabled)
+        repo.setSyncEnabled(true)
+        val saved = checkNotNull(store.value.credentials)
+        val restarted = repository(store, api, login); runCurrent()
+        assertNotNull(restarted.ownerKey)
+        assertTrue(restarted.state.value.syncEnabled)
+        assertEquals(listOf(saved, saved), api.profileCredentials)
+        assertEquals(1, login.polls)
+    }
+
+    @Test fun transientLocalFailureRecoversBeforeShowingLoginOrAllowingNewQr() = runTest {
+        var attempts = 0
+        val store = signedStore().apply { onLoad = { failLoad = ++attempts < 3 } }
+        val api = Gateway()
+        val repo = repository(store, api); runCurrent()
+        repo.startQrLogin(); repo.refresh(); advanceTimeBy(999); runCurrent()
+        assertEquals(AccountSessionStatus.RESTORING, repo.state.value.sessionStatus)
+        assertNull(repo.state.value.qrBytes)
+        assertEquals(0, store.writes)
+        advanceTimeBy(1); runCurrent()
+        assertEquals(3, attempts)
+        assertEquals(credentials, api.profileCredentials.single())
+        assertNotNull(repo.ownerKey)
+    }
+
+    @Test fun unreadableAccountIsProtectedUntilExplicitReadRetry() = runTest {
+        var attempts = 0
+        val store = signedStore().apply { failLoad = true; onLoad = { attempts++ } }
+        val login = Login()
+        val api = Gateway()
+        val repo = repository(store, api, login)
+        advanceTimeBy(5_000); runCurrent()
+        repo.consumeMessage()
+        assertTrue(repo.state.value.localReadFailed)
+        assertFalse(repo.state.value.busy)
+        assertEquals(AccountSessionStatus.NEEDS_VERIFICATION, repo.state.value.sessionStatus)
+        repo.startQrLogin(); repo.completeWebLogin("sessionid=fixture"); repo.sendSms("13800138000")
+        repo.onNetworkAvailable(); advanceTimeBy(2_000); runCurrent()
+        assertEquals(3, attempts)
+        assertEquals(0, login.sends)
+        assertNull(repo.state.value.qrBytes)
+        assertTrue(api.profileCredentials.isEmpty())
+        assertEquals(0, store.writes + store.erases)
+        store.failLoad = false
+        repo.refresh(); repo.refresh(); runCurrent()
+        assertEquals(4, attempts)
+        assertFalse(repo.state.value.localReadFailed)
+        assertNotNull(repo.ownerKey)
+    }
+
+    @Test fun clearingUnreadableAccountDoesNotRewriteItWithAnEmptySnapshot() = runTest {
+        val store = signedStore().apply { failLoad = true }
+        val repo = repository(store, Gateway())
+        advanceTimeBy(1_001); runCurrent()
+        repo.logout()
+        assertEquals(0, store.writes)
+        assertEquals(1, store.erases)
+        assertNull(store.value.credentials)
+        assertEquals(AccountSessionStatus.SIGNED_OUT, repo.state.value.sessionStatus)
+    }
+
+    @Test fun profileSaveFailureLeavesRestoreRetryableAndStopsCloudUpdates() = runTest {
+        val store = signedStore().apply { failSave = true }
+        val api = Gateway()
+        val repo = repository(store, api); runCurrent()
+        assertNull(repo.ownerKey)
+        assertFalse(repo.state.value.busy)
+        assertEquals(AccountSessionStatus.NEEDS_VERIFICATION, repo.state.value.sessionStatus)
+        assertEquals(credentials, store.value.credentials)
+        assertEquals(0, api.historyCalls)
+        store.failSave = false
+        repo.refresh(); runCurrent()
+        assertNotNull(repo.ownerKey)
+        assertEquals(1, api.historyCalls)
+    }
+
+    @Test fun reconnectionCoalescesCallbacksAndRestoresOnlyAfterProfileVerification() = runTest {
+        val store = signedStore(AccountCache(history = listOf(entry), syncEnabled = true))
+        val api = Gateway().apply {
+            profileError = AccountProtocolException("offline", networkFailure = true)
+        }
+        val repo = repository(store, api); runCurrent()
+        assertNull(repo.ownerKey)
+        assertTrue(repo.state.value.waitingForNetwork)
+        assertEquals(entry, repo.state.value.history.single())
+        api.profileError = null
+        repeat(3) { repo.onNetworkAvailable() }
+        assertEquals(0, api.historyCalls)
+        advanceTimeBy(1_000); runCurrent()
+        assertTrue(repo.state.value.syncEnabled)
+        assertFalse(repo.state.value.waitingForNetwork)
+        assertNotNull(repo.ownerKey)
+        repo.onNetworkAvailable(); advanceTimeBy(5_000); runCurrent()
+        assertEquals(listOf(credentials, credentials), api.profileCredentials)
+        assertEquals(1, api.historyCalls)
+    }
+
+    @Test fun connectionReturningDuringFailedVerificationTriggersOnlyOneRetry() = runTest {
+        val api = Gateway().apply { profileError = IOException("offline") }
+        val repo = repository(signedStore(), api)
+        api.onProfile = { repo.onNetworkAvailable(); api.onProfile = null }
+        advanceTimeBy(10_000); runCurrent()
+        assertEquals(2, api.profileCredentials.size)
+        assertNull(repo.ownerKey)
+        assertEquals(AccountSessionStatus.NEEDS_VERIFICATION, repo.state.value.sessionStatus)
+    }
+
+    @Test fun logoutCancelsScheduledReverificationAndLocalReadRetry() = runTest {
+        for (failedRead in listOf(false, true)) {
+            val store = signedStore().apply { failLoad = failedRead }
+            val api = Gateway().apply { profileError = IOException("offline") }
+            val repo = repository(store, api); runCurrent()
+            repo.onNetworkAvailable()
+            store.failLoad = false
+            api.profileError = null
+            repo.logout(); advanceTimeBy(4_000); runCurrent()
+            assertEquals(AccountSessionStatus.SIGNED_OUT, repo.state.value.sessionStatus)
+            assertNull(store.value.credentials)
+            assertEquals(if (failedRead) 0 else 1, api.profileCredentials.size)
+        }
+    }
+
     @Test fun networkRestorePreservesCredentialsAndCachedListsButDoesNotAllowWrites() = runTest {
         val store = signedStore(AccountCache(history = listOf(entry), syncEnabled = true))
         val api = Gateway().apply { profileError = AccountProtocolException("offline", verificationStage = AccountVerificationStage.PROFILE,
@@ -433,6 +562,8 @@ class AccountRepositoryTest {
         assertNull(repo.ownerKey)
         repo.reportProgress(entry, 60000, true, "$uid:0"); runCurrent()
         assertTrue(api.uploaded.isEmpty())
+        repo.onNetworkAvailable(); advanceTimeBy(2_000); runCurrent()
+        assertEquals(1, api.profileCredentials.size)
         api.profileError = null; repo.refresh(); runCurrent()
         assertEquals(AccountSessionStatus.LOGGED_IN, repo.state.value.sessionStatus)
         assertNull(repo.state.value.loginDiagnostic)
@@ -443,6 +574,10 @@ class AccountRepositoryTest {
         val store = signedStore(AccountCache(history = listOf(entry), pending = mapOf(card.id to queued), syncEnabled = true))
         val api = Gateway().apply { profileError = AccountProtocolException("expired", requiresLogin = true) }
         val repo = repository(store, api); runCurrent()
+        repo.consumeMessage()
+        assertTrue(repo.state.value.sessionExpired)
+        repo.onNetworkAvailable(); advanceTimeBy(2_000); runCurrent()
+        assertEquals(1, api.profileCredentials.size)
         assertEquals(AccountSessionStatus.SIGNED_OUT, repo.state.value.sessionStatus)
         assertNull(store.value.credentials)
         assertTrue(store.value.accounts.getValue(uid).pending.isEmpty())
@@ -541,6 +676,24 @@ class AccountRepositoryTest {
         repo.reportProgress(entry, 60000, true, owner); runCurrent()
         assertEquals(1, api.uploaded.size)
         assertEquals(uid, repo.state.value.profile?.id)
+    }
+
+    @Test fun confirmedQrIsRemovedWhenLoginCannotBeSavedAndANewScanCanSucceed() = runTest {
+        val store = MemoryStore().apply { failSave = true }
+        val login = Login().apply { confirmed = true }
+        val repo = repository(store, Gateway(), login); runCurrent()
+        repo.startQrLogin(); runCurrent()
+        assertNotNull(repo.state.value.qrBytes)
+        advanceTimeBy(2_001); runCurrent()
+        assertNull(repo.ownerKey)
+        assertNull(repo.state.value.qrBytes)
+        assertEquals(0, repo.state.value.qrRemainingSeconds)
+        assertFalse(repo.state.value.busy)
+        assertTrue(repo.state.value.message.orEmpty().contains("保存失败"))
+        assertNull(store.value.credentials)
+        store.failSave = false
+        repo.startQrLogin(); advanceTimeBy(2_001); runCurrent()
+        assertNotNull(repo.ownerKey)
     }
 
     @Test fun loginDoesNotExposeSuccessIfEncryptedStoreCannotCommit() = runTest {

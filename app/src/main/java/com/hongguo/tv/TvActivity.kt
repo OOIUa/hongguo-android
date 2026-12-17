@@ -37,11 +37,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.hongguo.account.AccountSessionStatus
+import com.hongguo.account.AccountForegroundEffect
 import com.hongguo.account.AccountViewModel
 import com.hongguo.android.*
 import com.hongguo.android.R
@@ -107,7 +107,7 @@ private fun TelevisionApp(activity: ComponentActivity, model: HongguoViewModel) 
     val updateState by updateModel.state.collectAsStateWithLifecycle()
     val signedIn = accountState.sessionStatus == AccountSessionStatus.LOGGED_IN
     LaunchedEffect(signedIn) { model.onAccountSession(signedIn) }
-    LifecycleEventEffect(Lifecycle.Event.ON_START) { account.checkLocalReservations() }
+    AccountForegroundEffect(account, accountState.sessionStatus)
     LaunchedEffect(account, activity) {
         activity.repeatOnLifecycle(Lifecycle.State.STARTED) {
             account.localMessages.collect { Toast.makeText(activity, it, Toast.LENGTH_SHORT).show() }

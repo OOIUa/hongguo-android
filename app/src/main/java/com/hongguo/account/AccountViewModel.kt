@@ -1,7 +1,14 @@
 package com.hongguo.account
 
 import android.app.Application
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import androidx.compose.runtime.Composable
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.viewModelScope
 import com.hongguo.android.LocalReservation
 import com.hongguo.android.LocalReservationController
@@ -15,6 +22,35 @@ import com.hongguo.account.protocol.ReservationOrigin
 import com.hongguo.android.DramaCard
 import com.hongguo.android.HongguoApplication
 import com.hongguo.android.LibraryEntry
+
+/** Observe only while the phone or TV UI is visible. A manual retry remains available on older TV ROMs. */
+@Composable
+internal fun AccountForegroundEffect(model: AccountViewModel, status: AccountSessionStatus) {
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { model.checkLocalReservations() }
+    // Keep the same callback across retries. Re-registering on each failure would replay onAvailable.
+    if (status != AccountSessionStatus.RESTORING && status != AccountSessionStatus.NEEDS_VERIFICATION) return
+    LifecycleStartEffect(model) {
+        val manager = model.getApplication<Application>().getSystemService(ConnectivityManager::class.java)
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            private var validated = false
+
+            override fun onAvailable(network: Network) {
+                validated = false
+                model.onNetworkAvailable()
+            }
+
+            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+                val ready = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                if (ready && !validated) model.onNetworkAvailable()
+                validated = ready
+            }
+        }
+        val registered = manager != null && runCatching { manager.registerDefaultNetworkCallback(callback) }.isSuccess
+        onStopOrDispose {
+            if (registered) runCatching { manager?.unregisterNetworkCallback(callback) }
+        }
+    }
+}
 
 /** UI recreation does not create a new login session or resend a verification code. */
 class AccountViewModel internal constructor(
@@ -45,6 +81,7 @@ class AccountViewModel internal constructor(
     }
 
     internal fun checkLocalReservations() { local.refresh() }
+    internal fun onNetworkAvailable() = repository.onNetworkAvailable()
     internal fun refreshLocalReservations() { local.refresh(manual = true) }
     internal fun setReservationReminders(enabled: Boolean) { local.setReminders(enabled) }
 

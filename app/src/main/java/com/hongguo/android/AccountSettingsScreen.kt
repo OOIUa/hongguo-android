@@ -26,11 +26,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,9 +53,13 @@ import java.util.Locale
 internal fun accountSettingsStatusPill(state: AccountState): String = when (state.sessionStatus) {
     AccountSessionStatus.LOGGED_IN -> if (state.syncEnabled) "同步已开" else "已登录"
     AccountSessionStatus.WEBSITE_ONLY -> "待连接"
-    AccountSessionStatus.NEEDS_VERIFICATION -> "待验证"
+    AccountSessionStatus.NEEDS_VERIFICATION -> if (state.localReadFailed) "待读取" else "待验证"
     AccountSessionStatus.RESTORING -> "确认中"
-    AccountSessionStatus.SIGNED_OUT -> if (state.localClearFailed) "需清理" else "未登录"
+    AccountSessionStatus.SIGNED_OUT -> when {
+        state.localClearFailed -> "需清理"
+        state.sessionExpired -> "已失效"
+        else -> "未登录"
+    }
 }
 
 internal fun formatAccountSyncTime(epochMs: Long): String {
@@ -89,24 +91,9 @@ internal fun AccountSettingsScreen(
         sessionStatus == AccountSessionStatus.NEEDS_VERIFICATION ||
         state.localClearFailed
 
-    var logoutRequested by remember(sessionKey, ownerKey, state.profile?.id, sessionStatus) { mutableStateOf(false) }
+    val localResetRequired = state.localReadFailed || state.localClearFailed
+    var logoutRequested by remember(sessionKey, ownerKey, state.profile?.id, sessionStatus, localResetRequired) { mutableStateOf(false) }
     var diagnosticCopied by remember(state.loginDiagnostic) { mutableStateOf(false) }
-    var localResetRequired by rememberSaveable { mutableStateOf(false) }
-
-    LaunchedEffect(state.message, state.sessionStatus, state.localClearFailed) {
-        if (state.localClearFailed) {
-            localResetRequired = true
-        } else if (state.sessionStatus == AccountSessionStatus.LOGGED_IN ||
-            state.sessionStatus == AccountSessionStatus.WEBSITE_ONLY ||
-            state.message?.startsWith("已退出账号") == true
-        ) {
-            localResetRequired = false
-        } else if (state.sessionStatus == AccountSessionStatus.SIGNED_OUT &&
-            state.message?.let { "本机账号资料无法读取" in it || "本机清除保存失败" in it || "账号资料保存失败" in it } == true
-        ) {
-            localResetRequired = true
-        }
-    }
 
     val cardShape = RoundedCornerShape(22.dp)
     val navClearance = LocalNavClearance.current
@@ -203,6 +190,7 @@ internal fun AccountSettingsScreen(
                     subtitle = when {
                         signedIn && state.syncEnabled -> "已开启：此后实际播放的剧集与进度将自动同步至红果账号"
                         signedIn -> "默认关闭：开启后仅同步此后实际播放的进度，不上传本机旧记录"
+                        state.localReadFailed -> "重新读取本机账号后可管理观看进度同步"
                         sessionStatus == AccountSessionStatus.WEBSITE_ONLY -> "完成云账号连接后，才可开启观看进度同步"
                         sessionStatus == AccountSessionStatus.NEEDS_VERIFICATION -> "重新验证账号后，可管理观看进度同步"
                         sessionStatus == AccountSessionStatus.RESTORING -> "正在确认账号状态…"
@@ -336,16 +324,23 @@ internal fun AccountSettingsScreen(
                     }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(
-                            text = if (sessionStatus == AccountSessionStatus.NEEDS_VERIFICATION) "重新验证并刷新账号" else "刷新账号数据",
+                            text = when {
+                                state.localReadFailed -> "重试读取账号资料"
+                                sessionStatus == AccountSessionStatus.NEEDS_VERIFICATION -> "重新验证并刷新账号"
+                                else -> "刷新账号数据"
+                            },
                             color = if (canRefresh || state.busy) Ink else Ink.copy(alpha = 0.55f),
                             fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold,
                         )
                         Text(
                             text = when {
+                                sessionStatus == AccountSessionStatus.RESTORING -> "正在恢复已保存的账号…"
+                                state.localReadFailed -> "本机登录资料已保留"
                                 state.busy -> "正在与红果云端同步数据…"
                                 signedIn -> "更新观看历史、收藏、点赞和预约"
-                                sessionStatus == AccountSessionStatus.NEEDS_VERIFICATION -> "恢复网络后可重新验证账号并刷新数据"
+                                state.waitingForNetwork -> "联网后将自动验证，也可手动重试"
+                                sessionStatus == AccountSessionStatus.NEEDS_VERIFICATION -> "使用本机保存的账号重新验证"
                                 else -> "登录红果账号后可手动刷新"
                             },
                             color = Muted,
@@ -359,7 +354,12 @@ internal fun AccountSettingsScreen(
                         color = if (canRefresh) Cream else Color.Transparent,
                     ) {
                         Text(
-                            text = if (state.busy) "同步中" else "刷新",
+                            text = when {
+                                sessionStatus == AccountSessionStatus.RESTORING -> "恢复中"
+                                state.localReadFailed -> "重试"
+                                state.busy -> "同步中"
+                                else -> "刷新"
+                            },
                             color = if (canRefresh) Ink else Muted.copy(alpha = 0.65f),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -399,13 +399,24 @@ internal fun AccountSettingsScreen(
                     }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(
-                            text = if (signedIn) "我的账号" else "登录与连接方式",
+                            text = when {
+                                signedIn -> "我的账号"
+                                localResetRequired || sessionStatus == AccountSessionStatus.NEEDS_VERIFICATION ||
+                                    sessionStatus == AccountSessionStatus.RESTORING -> "账号恢复"
+                                else -> "登录与连接方式"
+                            },
                             color = Ink,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.SemiBold,
                         )
                         Text(
-                            text = if (signedIn) "查看账号的收藏、点赞和预约" else "支持手机验证码和扫码登录",
+                            text = when {
+                                signedIn -> "查看账号的收藏、点赞和预约"
+                                localResetRequired -> "管理本机保存的登录信息"
+                                sessionStatus == AccountSessionStatus.NEEDS_VERIFICATION -> "重新验证已保存账号"
+                                sessionStatus == AccountSessionStatus.RESTORING -> "查看账号恢复进度"
+                                else -> "支持手机验证码和扫码登录"
+                            },
                             color = Muted,
                             fontSize = 12.sp,
                             maxLines = 1,
@@ -450,7 +461,7 @@ internal fun AccountSettingsScreen(
                                 fontWeight = FontWeight.SemiBold,
                             )
                             Text(
-                                text = "退出后停止账号同步，未登录时的记录会继续保留",
+                                text = if (localResetRequired) "清除后无法再用这份资料恢复账号" else "退出后停止账号同步，未登录时的记录会继续保留",
                                 color = Muted,
                                 fontSize = 12.sp,
                                 maxLines = 1,
@@ -499,7 +510,9 @@ internal fun AccountSettingsScreen(
         onDismissLogout = { logoutRequested = false },
         onLogout = {
             logoutRequested = false
-            if (accountModel.sessionKey == sessionKey && accountModel.state.value.sessionStatus == sessionStatus) {
+            val current = accountModel.state.value
+            if (accountModel.sessionKey == sessionKey && current.sessionStatus == sessionStatus &&
+                current.localReadFailed == state.localReadFailed && current.localClearFailed == state.localClearFailed) {
                 accountModel.logout()
             }
         },
@@ -533,16 +546,21 @@ private fun AccountSettingsIdentityCard(
     val displayTitle = when (status) {
         AccountSessionStatus.LOGGED_IN -> state.profile?.nickname?.ifBlank { "红果用户" } ?: "红果用户"
         AccountSessionStatus.WEBSITE_ONLY -> state.websiteProfile?.nickname ?: "官网登录已保存"
-        AccountSessionStatus.NEEDS_VERIFICATION -> state.profile?.nickname?.ifBlank { "已保存账号" } ?: "已保存账号"
+        AccountSessionStatus.NEEDS_VERIFICATION -> if (state.localReadFailed) "暂时无法读取本机账号"
+            else state.profile?.nickname?.ifBlank { "已保存账号" } ?: "已保存账号"
         AccountSessionStatus.RESTORING -> "正在确认已保存账号"
-        AccountSessionStatus.SIGNED_OUT -> "未登录红果账号"
+        AccountSessionStatus.SIGNED_OUT -> when {
+            state.localClearFailed -> "本机登录信息尚未清除"
+            state.sessionExpired -> "账号登录已失效"
+            else -> "未登录红果账号"
+        }
     }
     val statusSubtitle = when (status) {
         AccountSessionStatus.LOGGED_IN -> "红果号 ${state.profile?.id.orEmpty()} · 账号已连接"
         AccountSessionStatus.WEBSITE_ONLY -> "官网已登录，手机云账号待连接"
-        AccountSessionStatus.NEEDS_VERIFICATION -> "登录态需要重新验证后继续同步"
+        AccountSessionStatus.NEEDS_VERIFICATION -> if (state.localReadFailed) "本机登录资料已保留，可重新读取" else "登录态需要重新验证后继续同步"
         AccountSessionStatus.RESTORING -> "正在读取本机加密登录态…"
-        AccountSessionStatus.SIGNED_OUT -> "登录后可同步收藏并开启进度同步"
+        AccountSessionStatus.SIGNED_OUT -> if (state.localClearFailed) "请检查设备存储空间后重试清除" else "登录后可同步收藏并开启进度同步"
     }
     val dotColor = when (status) {
         AccountSessionStatus.LOGGED_IN -> StatusOk
@@ -617,7 +635,7 @@ private fun AccountSettingsIdentityCard(
                     Text(
                         text = when (status) {
                             AccountSessionStatus.LOGGED_IN -> "我的账号"
-                            AccountSessionStatus.SIGNED_OUT -> "去登录"
+                            AccountSessionStatus.SIGNED_OUT -> if (state.localClearFailed) "管理" else "去登录"
                             else -> "管理"
                         },
                         color = if (signedIn) Ink else AccentInk,
@@ -684,7 +702,11 @@ private fun AccountSettingsIdentityCard(
                             .weight(1f)
                             .heightIn(min = 40.dp)
                             .clip(CircleShape)
-                            .testTag(if (isWebsiteOnly) "account_settings_retry_website" else "account_settings_verify")
+                            .testTag(when {
+                                state.localReadFailed -> "account_settings_reread"
+                                isWebsiteOnly -> "account_settings_retry_website"
+                                else -> "account_settings_verify"
+                            })
                             .clickable(enabled = !state.busy) {
                                 if (isWebsiteOnly) onRetryWebsite() else onVerifySaved()
                             },
@@ -703,6 +725,7 @@ private fun AccountSettingsIdentityCard(
                                 text = when {
                                     state.busy && isWebsiteOnly -> "正在连接云账号…"
                                     state.busy -> "正在验证账号…"
+                                    state.localReadFailed -> "重新读取本机账号"
                                     isWebsiteOnly -> "重试连接云账号"
                                     else -> "重新验证已保存账号"
                                 },

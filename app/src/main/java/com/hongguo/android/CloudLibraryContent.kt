@@ -98,9 +98,13 @@ internal fun CloudLibraryContent(
                     Text(
                         text = when (state.sessionStatus) {
                             AccountSessionStatus.WEBSITE_ONLY -> "官网已登录，云片单待连接"
-                            AccountSessionStatus.NEEDS_VERIFICATION -> "账号需要重新验证"
+                            AccountSessionStatus.NEEDS_VERIFICATION -> if (state.localReadFailed) "暂时无法读取本机账号" else "账号需要重新验证"
                             AccountSessionStatus.RESTORING -> "正在确认已保存账号"
-                            else -> "连接红果账号，查看云片单"
+                            else -> when {
+                                state.localClearFailed -> "本机登录信息尚未清除"
+                                state.sessionExpired -> "账号登录已失效"
+                                else -> "连接红果账号，查看云片单"
+                            }
                         },
                         color = Ink,
                         fontWeight = FontWeight.SemiBold,
@@ -109,17 +113,23 @@ internal fun CloudLibraryContent(
                     Text(
                         text = when (state.sessionStatus) {
                             AccountSessionStatus.WEBSITE_ONLY -> "连接账号后可查看收藏、点赞和预约。"
-                            AccountSessionStatus.NEEDS_VERIFICATION -> "已保留账号和上次读取的片单，验证完成后可继续使用。"
+                            AccountSessionStatus.NEEDS_VERIFICATION -> if (state.localReadFailed) "登录资料仍保存在本机，请重新读取。"
+                                else "已保留账号和上次读取的片单，验证完成后可继续使用。"
                             AccountSessionStatus.RESTORING -> "确认完成后会显示账号的收藏、点赞和预约。"
-                            else -> "登录后可查看账号的收藏、点赞和预约。"
+                            else -> if (state.localClearFailed) "请检查设备存储空间，在账号管理中重试清除。" else "登录后可查看账号的收藏、点赞和预约。"
                         },
                         color = Muted,
                         fontSize = 14.sp,
                         lineHeight = 22.sp,
                     )
                     if (state.sessionStatus == AccountSessionStatus.RESTORING) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                    if (state.localReadFailed) {
+                        Button(onClick = accountModel::refresh, enabled = !state.busy, modifier = Modifier.testTag("cloud_reread_account")) {
+                            Text("重新读取本机账号", fontSize = 14.sp)
+                        }
+                    }
                     Button(onClick = onSignIn, modifier = Modifier.testTag("cloud_open_account")) {
-                        Text(if (state.sessionStatus == AccountSessionStatus.SIGNED_OUT) "登录红果账号" else "打开账号管理", fontSize = 14.sp)
+                        Text(if (state.sessionStatus == AccountSessionStatus.SIGNED_OUT && !state.localClearFailed) "登录红果账号" else "打开账号管理", fontSize = 14.sp)
                     }
                 }
             }

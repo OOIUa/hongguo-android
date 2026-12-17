@@ -37,7 +37,7 @@ internal class ProtocolTransport(http: OkHttpClient) {
             throw error
         } catch (_: IOException) {
             if (call.isCanceled() || Thread.currentThread().isInterrupted) throw InterruptedIOException("账号请求已取消")
-            throw AccountProtocolException("账号网络请求失败，请稍后重试")
+            throw AccountProtocolException("账号网络请求失败，请稍后重试", networkFailure = true)
         } finally { active.remove(call) }
     }
 }

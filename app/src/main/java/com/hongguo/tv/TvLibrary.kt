@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hongguo.account.AccountSection
 import com.hongguo.account.AccountSessionStatus
+import com.hongguo.account.AccountState
 import com.hongguo.account.AccountViewModel
 import com.hongguo.android.*
 
@@ -61,12 +62,31 @@ private fun Heading(title: String) {
     Text(title, color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
 }
 
-private fun accountLabel(stage: AccountSessionStatus) = when (stage) {
-    AccountSessionStatus.LOGGED_IN -> "已登录红果账号"
-    AccountSessionStatus.RESTORING -> "正在验证已保存的账号"
-    AccountSessionStatus.WEBSITE_ONLY -> "官网已登录，手机云账号待连接"
-    AccountSessionStatus.NEEDS_VERIFICATION -> "账号需要重新验证"
-    AccountSessionStatus.SIGNED_OUT -> "尚未登录红果账号"
+private fun accountLabel(state: AccountState) = when {
+    state.localReadFailed -> "暂时无法读取本机账号"
+    state.waitingForNetwork -> "账号已保存，联网后自动验证"
+    state.localClearFailed -> "本机登录信息尚未清除"
+    state.sessionExpired -> "账号登录已失效"
+    else -> when (state.sessionStatus) {
+        AccountSessionStatus.LOGGED_IN -> state.profile?.nickname.orEmpty().ifBlank { "红果用户" }
+        AccountSessionStatus.RESTORING -> "正在恢复已保存的账号"
+        AccountSessionStatus.WEBSITE_ONLY -> "官网已登录，云账号待连接"
+        AccountSessionStatus.NEEDS_VERIFICATION -> "已保存的账号等待验证"
+        AccountSessionStatus.SIGNED_OUT -> "尚未登录红果账号"
+    }
+}
+
+internal fun AccountState.tvAccountAction() = when {
+    localReadFailed -> "恢复本机账号"
+    localClearFailed -> "管理登录信息"
+    sessionExpired -> "重新登录"
+    else -> when (sessionStatus) {
+        AccountSessionStatus.LOGGED_IN -> "账号管理"
+        AccountSessionStatus.RESTORING -> "查看账号状态"
+        AccountSessionStatus.NEEDS_VERIFICATION -> "验证账号"
+        AccountSessionStatus.WEBSITE_ONLY -> "连接云账号"
+        AccountSessionStatus.SIGNED_OUT -> "登录红果账号"
+    }
 }
 
 @Composable
@@ -82,10 +102,13 @@ private fun MyPage(
     val update = updateState.update
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(23.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Heading("我的")
-        Text(if (signed) user.profile?.nickname.orEmpty().ifBlank { "红果用户" } else accountLabel(user.sessionStatus), color = Color.White, fontSize = 20.sp)
-        if (!signed) Text("预约可保存在本机，登录后还能查看账号片单。", color = libraryMuted)
+        Text(accountLabel(user), color = Color.White, fontSize = 20.sp)
+        if (user.localReadFailed) Text("登录资料仍保存在本机，可重新读取。", color = libraryMuted)
+        else if (user.sessionStatus == AccountSessionStatus.SIGNED_OUT && !user.sessionExpired && !user.localClearFailed) {
+            Text("预约可保存在本机，登录后还能查看账号片单。", color = libraryMuted)
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-            TvButton(if (signed) "账号管理" else "登录红果账号", {
+            TvButton(user.tvAccountAction(), {
                 if (signed) model.openAccountSection(AccountSection.FAVORITES) else model.selectTab(AppTab.ACCOUNT)
             }, Modifier.testTag("tv_my_login"), selected = true)
             TvButton("播放设置", { model.selectTab(AppTab.SETTINGS) }, Modifier.testTag("tv_my_settings"))
@@ -133,17 +156,48 @@ private fun ReservationPage(model: HongguoViewModel, account: AccountViewModel) 
 @Composable
 private fun TvAccountPage(model: HongguoViewModel, account: AccountViewModel, accountPageVisit: Long) {
     val user by account.state.collectAsStateWithLifecycle()
-    var other by rememberSaveable { mutableStateOf(false) }
-    if (other || user.localClearFailed || user.sessionStatus != AccountSessionStatus.SIGNED_OUT) {
+    var other by rememberSaveable(user.sessionStatus) { mutableStateOf(false) }
+    val owner = account.ownerKey
+    val session = account.sessionKey
+    var syncDialog by remember(owner, session) { mutableStateOf(false) }
+    if (other || user.localClearFailed || user.localReadFailed || user.sessionStatus != AccountSessionStatus.SIGNED_OUT) {
         AccountScreen(account, onBack = {
             if (other && user.sessionStatus == AccountSessionStatus.SIGNED_OUT) other = false
             else { other = false; model.closeAccount() }
         }, onOpenLibrary = model::openLibrary, onOpenHistory = model::openPlayHistory,
+            onAccountSettings = { syncDialog = true },
             accountPageVisit = accountPageVisit)
+        if (syncDialog && owner != null && user.sessionStatus == AccountSessionStatus.LOGGED_IN) {
+            TvAccountSyncDialog(user.syncEnabled, user.pendingProgressCount, onToggle = { enabled ->
+                if (session == account.sessionKey && owner == account.ownerKey) account.setSyncEnabled(enabled)
+                syncDialog = false
+            }, onDismiss = { syncDialog = false })
+        }
         return
     }
     DisposableEffect(account) { onDispose { account.cancelLogin() } }
-    LaunchedEffect(account) { if (!user.busy && user.qrBytes == null) account.startQrLogin() }
+    TvQrLogin(user, onRequest = account::startQrLogin, onOther = { other = true }, onBack = model::closeAccount)
+}
+
+internal fun AccountState.canAutoStartTvQr(): Boolean =
+    sessionStatus == AccountSessionStatus.SIGNED_OUT && !localReadFailed && !localClearFailed && !sessionExpired &&
+        !busy && qrBytes == null && message.isNullOrBlank() && loginDiagnostic == null
+
+@Composable
+internal fun TvQrLogin(user: AccountState, onRequest: () -> Unit, onOther: () -> Unit, onBack: () -> Unit) {
+    // A dismissed transient message must never start a new scan over a saved session or an expiry notice.
+    LaunchedEffect(Unit) { if (user.canAutoStartTvQr()) onRequest() }
+    if (user.sessionExpired) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(23.dp),
+            verticalArrangement = Arrangement.spacedBy(15.dp)) {
+            Heading("账号登录已失效")
+            Text(user.message ?: "已停止账号同步，请重新登录。", color = libraryMuted, fontSize = 15.sp)
+            TvButton("重新扫码登录", onRequest, Modifier.testTag("tv_login_retry_qr"), enabled = !user.busy)
+            TvButton("其他登录方式", onOther, Modifier.testTag("tv_login_other"))
+            TvButton("返回", onBack)
+        }
+        return
+    }
     val image = remember(user.qrBytes) { decodeAccountQr(user.qrBytes) }
     Column(Modifier.fillMaxSize().padding(23.dp), verticalArrangement = Arrangement.spacedBy(15.dp)) {
         Heading("扫码登录")
@@ -161,12 +215,35 @@ private fun TvAccountPage(model: HongguoViewModel, account: AccountViewModel, ac
                     user.busy -> "正在获取二维码…"
                     else -> user.message ?: "请重新获取，或使用其他登录方式。"
                 }, color = libraryMuted, fontSize = 14.sp)
-                TvButton(if (image != null) "刷新二维码" else "获取二维码", account::startQrLogin, enabled = !user.busy || image != null)
-                TvButton("其他登录方式", { other = true }, Modifier.testTag("tv_login_other"))
-                TvButton("返回", model::closeAccount)
+                TvButton(if (image != null) "刷新二维码" else "获取二维码", onRequest, enabled = !user.busy || image != null)
+                TvButton("其他登录方式", onOther, Modifier.testTag("tv_login_other"))
+                TvButton("返回", onBack)
             }
         }
     }
+}
+
+@Composable
+internal fun TvAccountSyncDialog(enabled: Boolean, pending: Int, onToggle: (Boolean) -> Unit, onDismiss: () -> Unit) {
+    val back = remember { FocusRequester() }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("同步此后的观看进度") },
+        text = {
+            Text(when {
+                !enabled -> "当前已关闭。开启后仅上报此后实际播放的进度，不会上传本机旧记录。"
+                pending > 0 -> "当前已开启，还有 $pending 条进度待上报。关闭后将移除未发送的进度。"
+                else -> "当前已开启。关闭后将停止上报，已保存的观看记录会保留。"
+            })
+        },
+        confirmButton = {
+            TvButton(if (enabled) "关闭同步" else "开启同步", { onToggle(!enabled) }, Modifier.testTag("tv_account_toggle_sync"))
+        },
+        dismissButton = {
+            TvButton("返回", onDismiss, Modifier.focusRequester(back).testTag("tv_account_sync_back"))
+            LaunchedEffect(back) { back.requestFocus() }
+        },
+    )
 }
 
 @Composable
@@ -190,7 +267,18 @@ private fun TvPlaybackSettings(
         })
         TvButton("播放倍速　${speedLabel(state.playbackSpeed)}", { showSpeed = true })
         val signed = user.sessionStatus == AccountSessionStatus.LOGGED_IN
-        TvButton("同步此后的观看进度　${if (!signed) "需登录" else if (user.syncEnabled) "开" else "关"}", { account.setSyncEnabled(!user.syncEnabled) }, enabled = signed)
+        val sync = when {
+            user.localReadFailed -> "待读取"
+            user.localClearFailed -> "需清理"
+            user.sessionStatus == AccountSessionStatus.RESTORING -> "恢复中"
+            user.sessionStatus == AccountSessionStatus.NEEDS_VERIFICATION -> "待验证"
+            user.sessionStatus == AccountSessionStatus.WEBSITE_ONLY -> "待连接"
+            !signed -> "需登录"
+            user.syncEnabled -> "开"
+            else -> "关"
+        }
+        TvButton("同步此后的观看进度　$sync", { account.setSyncEnabled(!user.syncEnabled) },
+            Modifier.testTag("tv_settings_sync"), enabled = signed)
         TvButton("启动时检查更新　${if (updateState.automaticChecksEnabled) "开" else "关"}", { updateModel.setAutomaticChecksEnabled(!updateState.automaticChecksEnabled) })
         TvButton("切换为手机界面", onSwitchToPhone)
         TvButton("返回", model::closeSettings)

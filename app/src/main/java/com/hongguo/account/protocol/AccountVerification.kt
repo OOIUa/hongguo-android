@@ -15,12 +15,13 @@ internal inline fun <T> verifyAccountStage(stage: AccountVerificationStage, bloc
     throw cancelled
 } catch (error: AccountProtocolException) {
     if (error.verificationStage != null) throw error
-    throw AccountProtocolException(error.message ?: "账号验证未完成", error.errorCode, error.requiresLogin, stage, error.diagnostic)
+    throw AccountProtocolException(error.message ?: "账号验证未完成", error.errorCode, error.requiresLogin, stage, error.diagnostic,
+        emptyResponse = error.emptyResponse, businessRefusal = error.businessRefusal, networkFailure = error.networkFailure)
 } catch (error: PhoneLogin.Failure) {
     throw AccountProtocolException(error.message ?: "官网登录未完成", error.errorCode,
         error.errorCode in setOf(13, 1003), stage)
-} catch (_: Exception) {
-    throw AccountProtocolException("请求未完成，请检查网络后重试", verificationStage = stage)
+} catch (error: Exception) {
+    throw AccountProtocolException("请求未完成，请检查网络后重试", verificationStage = stage, networkFailure = error is java.io.IOException)
 }
 
 /** No arbitrary header value enters a diagnosis, even if the provider or a proxy returns one. */

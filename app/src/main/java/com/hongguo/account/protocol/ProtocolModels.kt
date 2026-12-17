@@ -32,7 +32,8 @@ class AccountProtocolException(message: String, val errorCode: Int? = null, val 
     /** HTTP 成功但正文为空（服务端软拦截的常见形态）；消息里只带状态码、字节数与协议。 */
     val emptyResponse: Boolean = false,
     /** The reply was parsed and carried a non-zero business code: the server refused the request. */
-    val businessRefusal: Boolean = false) : IOException(message)
+    val businessRefusal: Boolean = false,
+    val networkFailure: Boolean = false) : IOException(message)
 
 internal fun validIdentifier(value: String): Boolean = value.matches(Regex("[0-9]{1,30}")) && value.any { it != '0' }
 internal fun JSONArray.objects() = (0 until length()).mapNotNull { optJSONObject(it) }

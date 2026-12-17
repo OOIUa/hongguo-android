@@ -118,7 +118,7 @@ internal fun AccountConfirmationDialogs(
             icon = { Icon(if (localReset) AppIcons.Delete else AppIcons.Person, null, tint = AccentInk) },
             title = { Text(if (localReset) "清除本机保存的登录态？" else "退出红果账号？") },
             text = {
-                Text(if (localReset) "将清除这台设备保存的红果登录信息，之后需要重新登录。未登录时的记录保留。"
+                Text(if (localReset) "将清除本机登录信息，无法读取的账号片单缓存也会一起清除。之后需要重新登录。游客记录保留。"
                     else "将退出${accountLabel ?: "本机保存的红果账号"}并停止账号同步，未登录时的记录保留。", fontSize = 14.sp)
             },
             confirmButton = {

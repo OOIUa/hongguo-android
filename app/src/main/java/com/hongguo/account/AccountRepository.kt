@@ -50,6 +50,7 @@ import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import okhttp3.OkHttpClient
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
@@ -181,6 +182,8 @@ class AccountRepository internal constructor(
     private var activeLogin: AccountLogin? = null
     private var loginJob: Job? = null
     private var refreshJob: Job? = null
+    private var networkRetryJob: Job? = null
+    private var networkRevision = 0L
     private var progressJob: Job? = null
     private var progressWriting = false
     private var progressTaskId = 0L
@@ -269,27 +272,49 @@ class AccountRepository internal constructor(
     val sessionKey: String get() = synchronized(lock) { generation.toString() }
 
     init {
-        scope.launch(io) {
-            try {
-                val loaded = runInterruptible(io) { persistence.load() }
-                synchronized(lock) {
-                    // A user-triggered login/logout during disk IO owns the newer state.
-                    if (generation != 0L) return@launch
-                    disk = loaded
-                    val profile = loaded.profile
-                    showCacheLocked(AccountState(
-                        websiteProfile = loaded.websiteProfile.takeIf { profile == null && loaded.websiteCredentials != null }, sessionStatus = when {
-                        profile != null -> AccountSessionStatus.RESTORING
-                        loaded.websiteCredentials != null -> AccountSessionStatus.WEBSITE_ONLY
-                        else -> AccountSessionStatus.SIGNED_OUT
-                    }))
-                    updatePhoneCountdownLocked()
-                }
-                startCountdown()
-                if (loaded.profile != null) restore()
+        synchronized(lock) { readSavedAccountLocked() }
+    }
+
+    private fun readSavedAccountLocked() {
+        val g = generation
+        mutableState.value = AccountState(sessionStatus = AccountSessionStatus.RESTORING, busy = true)
+        refreshJob = scope.launch(io) {
+            // Some TVs briefly cannot open the keystore during cold start.
+            val loaded = try {
+                loadWithRetry()
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { synchronized(lock) { if (generation == 0L) mutableState.value = AccountState(message = "本机账号资料无法读取，请退出账号后重新登录") } }
+            catch (_: Exception) {
+                synchronized(lock) {
+                    if (generation == g) mutableState.value = AccountState(
+                        sessionStatus = AccountSessionStatus.NEEDS_VERIFICATION, localReadFailed = true,
+                        message = "暂时无法读取本机账号，已保留原有登录资料，请重试")
+                }
+                return@launch
+            }
+            synchronized(lock) {
+                if (generation != g) return@launch
+                disk = loaded
+                val status = when {
+                    loaded.profile != null -> AccountSessionStatus.RESTORING
+                    loaded.websiteCredentials != null -> AccountSessionStatus.WEBSITE_ONLY
+                    else -> AccountSessionStatus.SIGNED_OUT
+                }
+                showCacheLocked(AccountState(sessionStatus = status, busy = status == AccountSessionStatus.RESTORING,
+                    websiteProfile = loaded.websiteProfile.takeIf { status == AccountSessionStatus.WEBSITE_ONLY }))
+                updatePhoneCountdownLocked()
+                if (loaded.profile != null) restoreLocked()
+            }
+            startCountdown()
         }
+    }
+
+    private suspend fun loadWithRetry(): AccountDisk {
+        for (backoff in longArrayOf(250, 750)) {
+            try { return runInterruptible(io) { persistence.load() } }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { delay(backoff) }
+        }
+        return runInterruptible(io) { persistence.load() }
     }
 
     private fun state(change: (AccountState) -> AccountState) = synchronized(lock) { mutableState.value = change(mutableState.value) }
@@ -307,7 +332,7 @@ class AccountRepository internal constructor(
         disk = next
         true
     } catch (_: Exception) {
-        mutableState.value = mutableState.value.copy(message = "账号资料保存失败，请检查本机空间后重试")
+        mutableState.value = mutableState.value.copy(message = SAVE_FAILURE)
         false
     }
     private fun cacheChange(g: Long, transform: (AccountCache) -> AccountCache): Boolean = synchronized(lock) {
@@ -321,13 +346,14 @@ class AccountRepository internal constructor(
 
     private fun resetRequestsLocked() {
         loginJob?.cancel(); refreshJob?.cancel(); progressJob?.cancel()
+        networkRetryJob?.cancel()
         progressJob = null; progressWriting = false; progressTaskId++
         favoriteRevision++
         favoriteJobs.values.forEach { it.cancel() }; favoriteJobs.clear()
         activeLogin?.cancel(); activeLogin = null
         gateway.cancelAll()
         episodeComments.cancelAll()
-        mutableState.value = mutableState.value.copy(busy = false, qrBytes = null, qrExpiresAt = 0, qrRemainingSeconds = 0,
+        mutableState.value = mutableState.value.copy(busy = false, waitingForNetwork = false, qrBytes = null, qrExpiresAt = 0, qrRemainingSeconds = 0,
             phoneStep = PhoneStep.IDLE, phoneMasked = "", favoriteBusyIds = emptySet(),
             reservationBusyIds = emptySet(), reservationItemIds = emptyMap(), reservationResult = null)
     }
@@ -340,17 +366,22 @@ class AccountRepository internal constructor(
         resetRequestsLocked()
     }
 
-    private fun beginLogin(): Pair<Long, AccountLogin> = synchronized(lock) {
+    private fun loginBlockedLocked() = mutableState.value.run {
+        localReadFailed || localClearFailed || sessionStatus == AccountSessionStatus.RESTORING
+    }
+
+    private fun beginLogin(): Pair<Long, AccountLogin>? = synchronized(lock) {
+        if (loginBlockedLocked()) return@synchronized null
         generation++
         resetRequestsLocked()
         val login = loginFactory()
         activeLogin = login
-        mutableState.value = mutableState.value.copy(message = null, loginDiagnostic = null, busy = true)
+        mutableState.value = mutableState.value.copy(message = null, loginDiagnostic = null, sessionExpired = false, busy = true)
         generation to login
     }
 
     fun startQrLogin() {
-        val (g, login) = beginLogin()
+        val (g, login) = beginLogin() ?: return
         loginJob = scope.launch(io) {
             try {
                 val qr = runInterruptible(io) { login.qr() }
@@ -380,13 +411,13 @@ class AccountRepository internal constructor(
             state { it.copy(message = error.message ?: "请输入有效手机号") }; return
         }
         val (g, login) = synchronized(lock) {
-            if (mutableState.value.busy || now() < disk.smsRetryAt) {
+            if (loginBlockedLocked() || mutableState.value.busy || now() < disk.smsRetryAt) {
                 updatePhoneCountdownLocked(); return
             }
             // Guard is persisted BEFORE the request, including uncertain delivery and process restarts.
             if (!saveLocked(disk.copy(smsRetryAt = now() + 60_000))) return
             updatePhoneCountdownLocked()
-            beginLogin()
+            beginLogin() ?: return
         }
         startCountdown()
         loginJob = scope.launch(io) {
@@ -439,7 +470,7 @@ class AccountRepository internal constructor(
             clean.split(';').none { part -> part.substringBefore('=').trim() in setOf("sessionid", "sessionid_ss") && part.substringAfter('=', "").trim().isNotBlank() }) {
             state { it.copy(message = "未取得完整的登录态，请重新登录") }; return
         }
-        val (g, _) = beginLogin()
+        val (g, _) = beginLogin() ?: return
         loginJob = scope.launch(io) {
             try { finishLogin(g, AccountCredentials(clean, source = source)) }
             catch (cancelled: CancellationException) { throw cancelled }
@@ -451,7 +482,7 @@ class AccountRepository internal constructor(
         val (g, saved) = synchronized(lock) {
             if (mutableState.value.busy || disk.profile != null) return
             val credentials = disk.websiteCredentials ?: return
-            beginLogin().first to credentials
+            (beginLogin() ?: return).first to credentials
         }
         loginJob = scope.launch(io) {
             try { finishLogin(g, saved) }
@@ -488,7 +519,8 @@ class AccountRepository internal constructor(
         synchronized(lock) {
             if (generation != g) return
             if (!saveLocked(disk.copy(credentials = credentials, profile = profile, websiteCredentials = null, websiteProfile = null))) {
-                mutableState.value = mutableState.value.copy(busy = false); return
+                // The QR has already been consumed. Use the regular failure path to end polling and remove it.
+                throw AccountProtocolException(SAVE_FAILURE)
             }
             ownerGeneration++
             lastUploaded.clear(); lastObserved.clear(); lastProgressUploadAt = 0
@@ -501,45 +533,95 @@ class AccountRepository internal constructor(
         refresh()
     }
 
-    private fun restore() {
-        val g = synchronized(lock) { generation }
-        refreshJob?.cancel()
-        refreshJob = scope.launch(io) {
-            val credentials = synchronized(lock) { disk.credentials } ?: return@launch
-            try {
-                val profile = runInterruptible(io) { gateway.profile(credentials) }
-                synchronized(lock) {
-                    if (generation != g) return@launch
-                    if (!validBusinessAccountId(profile.id) || profile.id != disk.profile?.id) throw AccountProtocolException("账号身份已变化", requiresLogin = true)
-                    if (!saveLocked(disk.copy(profile = profile))) return@launch
-                    mutableState.value = mutableState.value.copy(sessionStatus = AccountSessionStatus.LOGGED_IN, profile = profile,
-                        message = null, loginDiagnostic = null, localClearFailed = false)
+    /** A new default network may arrive while the old profile request is still failing. */
+    internal fun onNetworkAvailable() = synchronized(lock) {
+        networkRevision++
+        if (mutableState.value.waitingForNetwork) scheduleVerificationLocked()
+    }
+
+    private fun scheduleVerificationLocked() {
+        if (networkRetryJob?.isActive == true) return
+        val g = generation
+        networkRetryJob = scope.launch(io) {
+            delay(750) // Coalesce availability and validation events while the TV reconnects.
+            synchronized(lock) {
+                if (generation == g && mutableState.value.waitingForNetwork &&
+                    mutableState.value.sessionStatus == AccountSessionStatus.NEEDS_VERIFICATION) {
+                    restoreLocked()
                 }
-                refreshLists(g, credentials)
-                scheduleProgress(false)
-            } catch (cancelled: CancellationException) { throw cancelled }
-            catch (error: Exception) {
-                if (!current(g)) return@launch
-                if (requiresLogin(error)) invalidate(g)
-                else state { it.copy(sessionStatus = AccountSessionStatus.NEEDS_VERIFICATION, busy = false,
-                    loginDiagnostic = (error as? AccountProtocolException)?.diagnostic,
-                    message = loginFailureMessage(error, "账号验证未完成") + "；已保留本机登录态与片单，可点击重新验证") }
             }
         }
     }
 
-    fun refresh() {
-        if (mutableState.value.sessionStatus == AccountSessionStatus.WEBSITE_ONLY) { retryWebsiteAccount(); return }
-        if (mutableState.value.sessionStatus in setOf(AccountSessionStatus.NEEDS_VERIFICATION, AccountSessionStatus.RESTORING)) { restore(); return }
-        val pair = synchronized(lock) {
-            if (mutableState.value.sessionStatus != AccountSessionStatus.LOGGED_IN) return
-            generation to (disk.credentials ?: return)
+    private fun restoreLocked() {
+        val credentials = disk.credentials ?: run {
+            mutableState.value = mutableState.value.copy(sessionStatus = AccountSessionStatus.NEEDS_VERIFICATION,
+                localReadFailed = true, busy = false, message = "本机账号资料不完整，请重试读取")
+            return
         }
-        refreshJob?.cancel()
+        val g = generation
+        val networkAtStart = networkRevision
+        networkRetryJob?.cancel()
+        mutableState.value = mutableState.value.copy(sessionStatus = AccountSessionStatus.RESTORING,
+            busy = true, waitingForNetwork = false, message = null, loginDiagnostic = null)
         refreshJob = scope.launch(io) {
-            refreshLists(pair.first, pair.second)
-            if (current(pair.first)) scheduleProgress(true)
+            val profile = try {
+                runInterruptible(io) { gateway.profile(credentials) }.also {
+                    if (!validBusinessAccountId(it.id)) throw AccountProtocolException("暂未取得有效的红果账号身份")
+                }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (error: Exception) {
+                synchronized(lock) {
+                    if (generation != g) return@launch
+                    if (requiresLogin(error)) {
+                        invalidate(g)
+                        return@launch
+                    }
+                    val waitingForNetwork = if (error is AccountProtocolException) error.networkFailure else error is IOException
+                    mutableState.value = mutableState.value.copy(sessionStatus = AccountSessionStatus.NEEDS_VERIFICATION,
+                        busy = false, waitingForNetwork = waitingForNetwork, loginDiagnostic = (error as? AccountProtocolException)?.diagnostic,
+                        message = loginFailureMessage(error, "账号验证未完成") +
+                            if (waitingForNetwork) "。已保留登录资料，联网后将自动重试" else "。已保留本机登录态与片单，可点击重新验证")
+                    if (waitingForNetwork && networkRevision != networkAtStart) scheduleVerificationLocked()
+                }
+                return@launch
+            }
+            synchronized(lock) {
+                if (generation != g) return@launch
+                if (profile.id != disk.profile?.id) {
+                    invalidate(g)
+                    return@launch
+                }
+                if (!saveLocked(disk.copy(profile = profile))) {
+                    mutableState.value = mutableState.value.copy(sessionStatus = AccountSessionStatus.NEEDS_VERIFICATION, busy = false)
+                    return@launch
+                }
+                mutableState.value = mutableState.value.copy(sessionStatus = AccountSessionStatus.LOGGED_IN, profile = profile)
+            }
+            refreshLists(g, credentials)
+            if (current(g)) scheduleProgress(false)
         }
+    }
+
+    fun refresh() = synchronized(lock) {
+        val snapshot = mutableState.value
+        when (snapshot.sessionStatus) {
+            AccountSessionStatus.WEBSITE_ONLY -> retryWebsiteAccount()
+            AccountSessionStatus.NEEDS_VERIFICATION -> if (activeLogin == null && !snapshot.busy) {
+                if (snapshot.localReadFailed) readSavedAccountLocked() else restoreLocked()
+            }
+            AccountSessionStatus.LOGGED_IN -> {
+                val credentials = disk.credentials ?: return
+                val g = generation
+                refreshJob?.cancel()
+                refreshJob = scope.launch(io) {
+                    refreshLists(g, credentials)
+                    if (current(g)) scheduleProgress(true)
+                }
+            }
+            AccountSessionStatus.RESTORING, AccountSessionStatus.SIGNED_OUT -> Unit
+        }
+        Unit
     }
 
     private suspend fun refreshLists(g: Long, credentials: AccountCredentials) {
@@ -988,7 +1070,7 @@ class AccountRepository internal constructor(
 
     /** A failed token-free rewrite must never silently leave a restorable signed-in snapshot. */
     private fun clearSessionLocked(next: AccountDisk): SessionClear {
-        if (saveLocked(next)) return SessionClear.SAVED
+        if (!mutableState.value.localReadFailed && saveLocked(next)) return SessionClear.SAVED
         return try {
             persistence.erase()
             // The fallback erased account caches as well; never claim they survived this failure.
@@ -1014,7 +1096,7 @@ class AccountRepository internal constructor(
             localClearFailed = cleared == SessionClear.FAILED,
             message = when (cleared) {
                 SessionClear.SAVED -> "已退出账号，本机游客记录和账号片单保留"
-                SessionClear.ERASED -> "已退出账号。账号资料保存失败，已清除加密登录文件及账号缓存；本机游客记录保留"
+                SessionClear.ERASED -> "已退出账号，已清除加密登录文件及账号缓存。本机游客记录保留"
                 SessionClear.FAILED -> "已停止账号会话，但本机清除保存失败：原登录文件仍可能存在。请检查存储权限或空间后再次清除，重新启动可能恢复旧登录态"
             })
     }
@@ -1029,7 +1111,7 @@ class AccountRepository internal constructor(
         val next = disk.copy(credentials = null, profile = null, accounts = accounts, websiteCredentials = null, websiteProfile = null)
         val cleared = clearSessionLocked(next)
         lastUploaded.clear(); lastObserved.clear()
-        mutableState.value = AccountState(localClearFailed = cleared == SessionClear.FAILED, message = when (cleared) {
+        mutableState.value = AccountState(sessionExpired = true, localClearFailed = cleared == SessionClear.FAILED, message = when (cleared) {
             SessionClear.SAVED -> "红果登录态已失效，已停止同步，请重新登录"
             SessionClear.ERASED -> "红果登录态已失效，已清除加密登录文件及账号缓存；本机游客记录保留，请重新登录"
             SessionClear.FAILED -> "红果登录态已失效，已停止同步，但本机清除保存失败。原登录文件仍可能存在，请检查存储权限或空间后再次清除"
@@ -1079,6 +1161,7 @@ class AccountRepository internal constructor(
     }
 
     internal companion object {
+        private const val SAVE_FAILURE = "账号资料保存失败，请检查本机空间后重试"
         const val SHARK_REJECTED = 101144
         /** A business code in the reply is a definite refusal, not an unknown outcome (issue #7). */
         fun reserveFailure(error: Exception, submitted: Boolean, acknowledged: Boolean = false, action: String = "预约"): String {
