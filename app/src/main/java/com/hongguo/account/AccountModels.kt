@@ -48,6 +48,10 @@ data class AccountState(
     val favoriteBusyIds: Set<String> = emptySet(),
     val reservationBusyIds: Set<String> = emptySet(),
     val reservationResult: ReservationResult? = null,
+    /** Only populated for the combined reservation shelf, never persisted in the account cache. */
+    val localReservationIds: Map<String, String> = emptyMap(),
+    val localReservationAliases: Map<String, String> = emptyMap(),
+    val cloudReservationCards: Map<String, DramaCard> = emptyMap(),
     val pendingProgressCount: Int = 0,
     val lastSyncAt: Long = 0,
     /** Session is stopped in memory, but the private credential file still needs explicit cleanup. */
@@ -56,7 +60,8 @@ data class AccountState(
     val loginDiagnostic: String? = null,
 ) {
     internal fun reservationCard(seriesId: String): DramaCard? = reservations.firstOrNull {
-        it.card.id.removePrefix("reservation:") == seriesId || reservationItemIds[it.card.id] == seriesId
+        it.card.id.removePrefix("reservation:") == seriesId || reservationItemIds[it.card.id] == seriesId ||
+            localReservationIds[it.card.id] == seriesId || localReservationAliases[seriesId] == it.card.id
     }?.card
 }
 

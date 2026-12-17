@@ -1,16 +1,22 @@
 package com.hongguo.android
 
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hongguo.account.AccountState
 import com.hongguo.account.AccountViewModel
@@ -39,35 +45,58 @@ internal fun CancelReservationButton(
     account: AccountState,
     accountModel: AccountViewModel,
     origin: ReservationOrigin = ReservationOrigin.DEFAULT,
+    localReady: Boolean = true,
 ) {
-    val owner = accountModel.ownerKey
-    val busy = card.id.removePrefix("reservation:") in account.reservationBusyIds ||
-        account.reservationItemIds[card.id].orEmpty() in account.reservationBusyIds
-    val enabled = owner != null && !account.busy && !busy
-    var confirming by remember(card.id, owner, origin, enabled) { mutableStateOf(false) }
-    TextButton(
-        onClick = { confirming = true },
-        enabled = enabled,
-        modifier = Modifier.testTag("reservation_cancel_${card.id}"),
-    ) { Text(if (busy) "处理中…" else "取消预约", fontSize = 12.sp) }
-    if (confirming) {
-        CancelReservationDialog(card.title, onDismiss = { confirming = false }) {
-            confirming = false
-            accountModel.cancelReservation(card, expectedOwner = owner, origin = origin)
+    val action = account.reservationAction(card.id, card, accountModel.sessionKey, accountModel.ownerKey, localReady)
+    var confirming by remember(card.id, action, origin) { mutableStateOf(false) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        action.sourceLabel?.let { source ->
+            Surface(shape = RoundedCornerShape(5.dp), color = Cream, modifier = Modifier.weight(1f, fill = false)) {
+                Text(source, color = AccentInk, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+            }
         }
+        TextButton(
+            onClick = { confirming = true },
+            enabled = action.enabled,
+            modifier = Modifier.testTag("reservation_cancel_${card.id}").reservationFocus(),
+        ) { Text(action.label, fontSize = 12.sp) }
+    }
+    if (confirming) {
+        ReservationConfirmation(action, accountModel, card.title, origin = origin) { confirming = false }
     }
 }
 
 @Composable
-internal fun CancelReservationDialog(title: String, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+internal fun CancelReservationDialog(
+    title: String,
+    onDismiss: () -> Unit,
+    onLocal: (() -> Unit)? = null,
+    onConfirm: (() -> Unit)? = null,
+) {
+    val both = onLocal != null && onConfirm != null
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("取消预约？") },
-        text = { Text("将在红果账号中取消《$title》的预约。") },
-        confirmButton = {
-            TextButton(onClick = onConfirm, modifier = Modifier.testTag("reservation_cancel_confirm")) { Text("取消预约") }
+        title = { Text(if (both) "取消哪一份预约？" else "取消预约？") },
+        text = {
+            Text(when {
+                both -> "《$title》在本机和红果账号中都有预约。取消其中一份后，另一份仍会保留。"
+                onLocal != null -> "将从本机的「我的预约」中移除《$title》。"
+                else -> "将在红果账号中取消《$title》的预约。"
+            })
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("保留预约") } },
+        confirmButton = {
+            if (onLocal != null) {
+                TextButton(onClick = onLocal, modifier = Modifier.testTag("reservation_cancel_local_confirm").reservationFocus()) {
+                    Text("取消本机预约")
+                }
+            }
+            if (onConfirm != null) {
+                TextButton(onClick = onConfirm, modifier = Modifier.testTag("reservation_cancel_confirm").reservationFocus()) {
+                    Text(if (both) "取消账号预约" else "取消预约")
+                }
+            }
+        },
+        dismissButton = { ReservationDismissButton("保留预约", onDismiss) },
     )
 }
 

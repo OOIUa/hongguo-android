@@ -9,6 +9,7 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import androidx.core.content.edit
 import com.hongguo.android.MainActivity
+import com.hongguo.android.ReservationReminder
 import com.hongguo.android.ThemePreferences
 
 /** User-selectable UI form factor. Keys are persisted in SharedPreferences; never rename existing keys. */
@@ -98,6 +99,7 @@ internal object TvMode {
         if (resolveRouteForPhoneEntry(read(activity), capabilities(activity)) != ActivityRoute.TV) return false
         activity.startActivity(
             Intent(activity, TvActivity::class.java)
+                .setAction(activity.intent?.action?.takeIf { it == ReservationReminder.ACTION_OPEN })
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NO_ANIMATION),
         )
         activity.finish()

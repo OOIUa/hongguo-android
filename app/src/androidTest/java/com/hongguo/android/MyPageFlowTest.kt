@@ -24,6 +24,17 @@ import org.junit.runner.RunWith
 class MyPageFlowTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
+    @Test fun myReservationsOpensAnIndependentListAndBackReturnsToMine() {
+        compose.onNodeWithTag("nav_mine").performClick()
+        compose.onNodeWithTag("my_reservations").performScrollTo().performClick()
+        compose.onNodeWithTag("my_reservations_screen").assertExists()
+        compose.onNodeWithTag("calendar_upcoming_list").assertExists()
+        compose.onNodeWithTag("reservation_reminders").performScrollTo().assertExists()
+        compose.onNodeWithTag("nav_mine").assertDoesNotExist()
+        compose.onNodeWithTag("my_reservations_back").performClick()
+        compose.onNodeWithTag("my_screen").assertExists()
+    }
+
     @Test fun watchStatsOpensFromMyMenuAndReturnsWithoutChangingHistory() {
         compose.onNodeWithTag("nav_mine").performClick()
         val model = compose.runOnIdle { ViewModelProvider(compose.activity)[HongguoViewModel::class.java] }
@@ -173,7 +184,7 @@ class MyPageShortcutsTest {
         compose.onNodeWithText("还没有观看记录").assertExists()
     }
 
-    @Test fun accountCardAndReservationShortcutOpenTheSelectedAccountSection() {
+    @Test fun reservationShortcutWorksWithAndWithoutAnAccount() {
         val signedIn = mutableStateOf(false)
         val opened = mutableListOf<AccountSection>()
         lateinit var model: HongguoViewModel
@@ -191,7 +202,8 @@ class MyPageShortcutsTest {
         }
         compose.onNodeWithTag("my_account_card").assertExists()
         compose.onNodeWithText("云片单").assertDoesNotExist()
-        compose.onNodeWithText("我的预约").assertDoesNotExist()
+        compose.onNodeWithTag("my_reservations").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(listOf(AccountSection.RESERVATIONS), opened); opened.clear() }
 
         compose.runOnIdle { signedIn.value = true }
         compose.onNodeWithTag("my_reservations").assertTextContains("我的预约").performScrollTo().performClick()

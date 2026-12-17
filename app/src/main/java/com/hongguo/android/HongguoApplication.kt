@@ -11,10 +11,22 @@ import com.hongguo.api.service.AppSource
 import com.hongguo.api.service.PlaybackDevice
 import com.hongguo.api.util.Config
 import java.security.SecureRandom
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 
 class HongguoApplication : Application() {
     /** The media and account requesters share lifecycle, never credentials or device identity. */
     val accountRepository: AccountRepository by lazy { AccountRepository(this) }
+
+    internal val localReservations by lazy {
+        val reminders = ReservationReminder(this)
+        LocalReservationController(
+            CoroutineScope(SupervisorJob() + Dispatchers.IO),
+            LocalReservationFile(noBackupFilesDir.resolve("local_reservations.json")),
+            ReservationLookup(DramaRepository())::check, reminders::post, reminders::cancel,
+        )
+    }
 
     // Phone and TV activities hand off the same device-level viewing session.
     internal val watchStats by lazy { WatchStatsStore(this) }

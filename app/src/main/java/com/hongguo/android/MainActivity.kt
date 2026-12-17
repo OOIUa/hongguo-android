@@ -71,6 +71,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.hongguo.account.AccountSection
 import com.hongguo.account.AccountSessionStatus
 import com.hongguo.account.AccountViewModel
 import com.hongguo.tv.TvMode
@@ -79,10 +80,12 @@ private val GlassRailWidth = 60.dp
 private val GlassRailMargin = 8.dp
 
 class MainActivity : ComponentActivity() {
+    private val pendingOpenReservations = mutableStateOf(false)
     private val pendingOpenDownloads = mutableStateOf(false)
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (intent.action == ReservationReminder.ACTION_OPEN) pendingOpenReservations.value = true
         if (intent.getBooleanExtra(OfflineDownloadService.EXTRA_OPEN_DOWNLOADS, false)) {
             pendingOpenDownloads.value = true
         }
@@ -93,6 +96,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         if (TvMode.redirectFromPhoneIfNeeded(this)) return
         OfflineDownloadManager.get(this)
+        if (savedInstanceState == null && intent?.action == ReservationReminder.ACTION_OPEN) {
+            pendingOpenReservations.value = true
+        }
         if (intent?.getBooleanExtra(OfflineDownloadService.EXTRA_OPEN_DOWNLOADS, false) == true) {
             pendingOpenDownloads.value = true
         }
@@ -101,6 +107,12 @@ class MainActivity : ComponentActivity() {
             val model: HongguoViewModel = viewModel()
             LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
                 model.clearRecommendationPreloads(includeSelected = true)
+            }
+            LaunchedEffect(pendingOpenReservations.value) {
+                if (pendingOpenReservations.value) {
+                    pendingOpenReservations.value = false
+                    model.openReservations()
+                }
             }
             LaunchedEffect(pendingOpenDownloads.value) {
                 if (pendingOpenDownloads.value) {
@@ -132,6 +144,10 @@ class MainActivity : ComponentActivity() {
                 val pageStates = rememberSaveableStateHolder()
                 val accountModel: AccountViewModel = viewModel()
                 val accountState by accountModel.state.collectAsStateWithLifecycle()
+                LifecycleEventEffect(Lifecycle.Event.ON_START) { accountModel.checkLocalReservations() }
+                LaunchedEffect(accountModel) {
+                    accountModel.localMessages.collect { snackbar.showSnackbar(it, duration = SnackbarDuration.Short) }
+                }
                 val updateModel: UpdateViewModel = viewModel()
                 val updateState by updateModel.state.collectAsStateWithLifecycle()
                 val signedIn = accountState.sessionStatus == AccountSessionStatus.LOGGED_IN
@@ -170,7 +186,7 @@ class MainActivity : ComponentActivity() {
                         state.tab == AppTab.ABOUT -> model.closeAbout()
                         state.tab == AppTab.WATCH_STATS -> model.closeWatchStats()
                         state.tab.isLibrary -> model.closeLibrary()
-                        state.tab in setOf(AppTab.PLAY_HISTORY, AppTab.LOCAL_FAVORITES) -> model.closeMyLibrary()
+                        state.tab.isMyLibrary -> model.closeMyLibrary()
                         else -> model.selectTab(AppTab.HOME)
                     }
                 }
@@ -186,7 +202,7 @@ class MainActivity : ComponentActivity() {
                     val showNav = !sharedPlayerShown && !feedCommentsOpen && !showDetailPage && state.tab !in setOf(
                         AppTab.SEARCH, AppTab.RANK, AppTab.NEW_DRAMA_CALENDAR, AppTab.ACCOUNT, AppTab.SETTINGS, AppTab.THEME_STYLE,
                         AppTab.PLAYBACK_SETTINGS, AppTab.ACCOUNT_SETTINGS, AppTab.STORAGE_SETTINGS, AppTab.ABOUT, AppTab.PLAY_HISTORY, AppTab.LOCAL_FAVORITES,
-                        AppTab.DOWNLOADS, AppTab.DOWNLOAD_SETTINGS, AppTab.WATCH_STATS,
+                        AppTab.DOWNLOADS, AppTab.DOWNLOAD_SETTINGS, AppTab.WATCH_STATS, AppTab.RESERVATIONS,
                     )
                     // 液态玻璃: the bar floats as a liquid-glass capsule and the page runs underneath it.
                     val floatingNav = showNav && state.navBarStyle == NavBarStyle.GLASS
@@ -321,10 +337,13 @@ class MainActivity : ComponentActivity() {
                                         AccountSessionStatus.WEBSITE_ONLY -> "官网已登录，手机云账号未接通"
                                         AccountSessionStatus.LOGGED_IN -> if (accountState.syncEnabled) "观看进度同步已开启" else "观看进度同步已关闭"
                                         AccountSessionStatus.NEEDS_VERIFICATION -> "已保存账号，等待重新验证"
-                                        else -> "登录后查看收藏、历史与预约"
+                                        else -> "登录后查看账号收藏、历史与预约"
                                     },
                                     accountSignedIn = signedIn,
-                                    onOpenAccountSection = model::openAccountSection)
+                                    onOpenAccountSection = { section ->
+                                        if (section == AccountSection.RESERVATIONS) model.openReservations()
+                                        else model.openAccountSection(section)
+                                    })
                                 AppTab.ACCOUNT -> AccountScreen(accountModel, onBack = model::closeAccount, accountPageVisit = state.accountPageVisit,
                                     onOpenHistory = model::openPlayHistory,
                                     onOpenLibrary = model::openLibrary,
@@ -359,6 +378,7 @@ class MainActivity : ComponentActivity() {
                                 AppTab.DOWNLOAD_SETTINGS -> DownloadSettingsScreen(model.downloadManager, model::closeDownloadSettings)
                                 AppTab.ABOUT -> AboutSoftwareScreen(updateState, updateModel, model::closeAbout)
                                 AppTab.WATCH_STATS -> WatchStatsScreen(model.watchStats, model::closeWatchStats)
+                                AppTab.RESERVATIONS -> MyReservationsScreen(accountModel, model)
                                 AppTab.PLAY_HISTORY -> PlayHistoryScreen(tabState, model)
                                 AppTab.LOCAL_FAVORITES -> LocalFavoritesScreen(tabState, model)
                             }
@@ -503,7 +523,7 @@ internal fun AnimatedContentTransitionScope<String>.pageTransition(from: String,
         key == "tab_${AppTab.SEARCH.name}" || key == "tab_${AppTab.RANK.name}" ||
             key == "tab_${AppTab.NEW_DRAMA_CALENDAR.name}" || key == "tab_${AppTab.DOWNLOADS.name}" ||
             key == "tab_${AppTab.SETTINGS.name}" || key == "tab_${AppTab.ABOUT.name}" ||
-            key == "tab_${AppTab.WATCH_STATS.name}" ||
+            key == "tab_${AppTab.WATCH_STATS.name}" || key == "tab_${AppTab.RESERVATIONS.name}" ||
             key == "tab_${AppTab.PLAY_HISTORY.name}" || key == "tab_${AppTab.LOCAL_FAVORITES.name}" -> 1
         else -> 0
     }

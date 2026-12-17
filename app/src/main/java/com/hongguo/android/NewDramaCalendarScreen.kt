@@ -32,13 +32,13 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -63,6 +63,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hongguo.account.AccountSessionStatus
 import com.hongguo.account.AccountViewModel
 import kotlinx.coroutines.CancellationException
@@ -538,33 +539,17 @@ private fun CalendarFeaturedLeadCard(
 
 @Composable
 internal fun UpcomingScheduleList(
-    account: com.hongguo.account.AccountState,
     accountModel: AccountViewModel,
     onOpenDrama: (DramaCard) -> Unit,
-    onOpenAccount: () -> Unit,
-    onRefresh: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    if (account.sessionStatus != AccountSessionStatus.LOGGED_IN) {
-        Column(
-            modifier = modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 48.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Icon(AppIcons.CalendarMonth, null, tint = Muted, modifier = Modifier.size(36.dp))
-            Text("登录后查看预约上线排期", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-            Text(
-                "连接红果账号后，将自动同步你在官方和本机预约的待上线新剧及预计上线日期。",
-                color = Muted,
-                fontSize = 13.sp,
-                lineHeight = 20.sp,
-                textAlign = TextAlign.Center,
-            )
-            Button(onClick = onOpenAccount, shape = RoundedCornerShape(12.dp)) {
-                Text("登录红果账号")
-            }
-        }
-        return
+    val account by accountModel.reservationState.collectAsStateWithLifecycle()
+    val local by accountModel.localState.collectAsStateWithLifecycle()
+    val signedIn = account.sessionStatus == AccountSessionStatus.LOGGED_IN && accountModel.ownerKey != null
+    val refreshing = local.refreshing || (signedIn && account.busy)
+    LaunchedEffect(accountModel) { accountModel.checkLocalReservations() }
+    LaunchedEffect(accountModel, signedIn, account.profile?.id) {
+        if (signedIn && !account.busy) accountModel.refresh()
     }
     val upcoming = account.reservations
         .filter { it.card.id !in account.reservationOnlineIds }
@@ -579,14 +564,51 @@ internal fun UpcomingScheduleList(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        account.reservationsError?.let { err ->
-            item { AccountNotice(err, "重试", onRefresh, !account.busy, "calendar_upcoming_error") }
+        item(key = "reservation_settings") {
+            Surface(shape = RoundedCornerShape(16.dp), color = CardSurface, border = BorderStroke(1.dp, Line)) {
+                Column {
+                    Box(Modifier.reservationFocus(RoundedCornerShape(16.dp))) {
+                        ReservationReminderControl(accountModel)
+                    }
+                    HorizontalDivider(color = Line, modifier = Modifier.padding(horizontal = 16.dp))
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        val count = account.localReservationIds.size
+                        Text(
+                            if (signedIn) "共 ${account.reservations.size} 部 · 本机 $count 部" else "本机预约 $count 部",
+                            color = Muted, fontSize = 13.sp, modifier = Modifier.weight(1f),
+                        )
+                        TextButton(
+                            onClick = {
+                                accountModel.refreshLocalReservations()
+                                if (signedIn && !account.busy) accountModel.refresh()
+                            },
+                            enabled = !refreshing,
+                            modifier = Modifier.testTag("calendar_sync_reservations").reservationFocus(),
+                        ) {
+                            Text(if (refreshing) "刷新中…" else "刷新排期", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
         }
-        if (upcoming.isEmpty() && online.isEmpty() && account.reservationsError == null) {
+        local.error?.let { err ->
+            item(key = "reservation_local_error") {
+                AccountNotice(err, "重试", accountModel::refreshLocalReservations, !local.refreshing, "calendar_local_error")
+            }
+        }
+        account.reservationsError?.let { err ->
+            item(key = "reservation_cloud_error") {
+                AccountNotice(err, "重试", accountModel::refresh, signedIn && !account.busy, "calendar_upcoming_error")
+            }
+        }
+        if (upcoming.isEmpty() && online.isEmpty() && account.reservationsError == null && local.error == null) {
             item {
                 EmptyPrompt(
-                    title = if (account.busy) "正在同步预约排期…" else "暂无预约中的新剧",
-                    subtitle = "在剧集详情页的相关待上线作品中预约后，这里会按上线时间自动排期展示。",
+                    title = if (refreshing || !local.ready) "正在读取预约排期…" else "暂无预约中的新剧",
+                    subtitle = "在官方预约榜或剧集详情的「相关作品」中预约新剧，就能在这里查看上线时间。",
                 )
             }
         }
@@ -612,7 +634,8 @@ internal fun UpcomingScheduleList(
                     color = CardSurface,
                     shape = RoundedCornerShape(16.dp),
                     border = BorderStroke(1.dp, Line),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().testTag("reservation_online_${entry.card.id}")
+                        .reservationFocus(RoundedCornerShape(16.dp)),
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(10.dp),
@@ -630,7 +653,7 @@ internal fun UpcomingScheduleList(
                                 Text("全 ${entry.card.episodeCount} 集", color = Muted, fontSize = 11.sp)
                             }
                             Text("已上线 · 点击立即观看", color = StatusOk, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                            CancelReservationButton(entry.card, account, accountModel)
+                            CancelReservationButton(entry.card, account, accountModel, localReady = local.ready)
                         }
                         Surface(shape = CircleShape, color = Orange) {
                             Text(
@@ -681,7 +704,7 @@ internal fun UpcomingScheduleList(
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(entry.card.title, color = Ink, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             Text(label, color = AccentInk, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            CancelReservationButton(entry.card, account, accountModel)
+                            CancelReservationButton(entry.card, account, accountModel, localReady = local.ready)
                         }
                     }
                 }

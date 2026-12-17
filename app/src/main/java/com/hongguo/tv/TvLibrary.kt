@@ -48,7 +48,8 @@ internal fun TvLibrary(
     Box(Modifier.fillMaxSize().focusRequester(entryFocus).focusGroup()) {
         when (state.tab) {
             AppTab.MINE -> MyPage(model, account, updateState, updateModel, onSwitchToPhone)
-            AppTab.ACCOUNT -> TvAccountPage(model, account)
+            AppTab.ACCOUNT -> TvAccountPage(model, account, state.accountPageVisit)
+            AppTab.RESERVATIONS -> ReservationPage(model, account)
             AppTab.SETTINGS -> TvPlaybackSettings(state, model, account, updateState, updateModel, onSwitchToPhone)
             else -> ShelfPage(state, model, account)
         }
@@ -82,17 +83,20 @@ private fun MyPage(
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(23.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Heading("我的")
         Text(if (signed) user.profile?.nickname.orEmpty().ifBlank { "红果用户" } else accountLabel(user.sessionStatus), color = Color.White, fontSize = 20.sp)
-        if (!signed) Text("登录后可同步收藏、观看历史和预约。", color = libraryMuted)
+        if (!signed) Text("预约可保存在本机，登录后还能查看账号片单。", color = libraryMuted)
         Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-            TvButton(if (signed) "账号管理" else "登录红果账号", { model.selectTab(AppTab.ACCOUNT) }, Modifier.testTag("tv_my_login"), selected = true)
+            TvButton(if (signed) "账号管理" else "登录红果账号", {
+                if (signed) model.openAccountSection(AccountSection.FAVORITES) else model.selectTab(AppTab.ACCOUNT)
+            }, Modifier.testTag("tv_my_login"), selected = true)
             TvButton("播放设置", { model.selectTab(AppTab.SETTINGS) }, Modifier.testTag("tv_my_settings"))
+            if (signed) TvButton("账号预约", { model.openAccountSection(AccountSection.RESERVATIONS) }, Modifier.testTag("tv_account_reservations"))
         }
         Text("我的记录", color = Color.White, fontWeight = FontWeight.SemiBold)
         Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
             TvButton("我的收藏", { model.selectTab(AppTab.LOCAL_FAVORITES) })
             TvButton("观看历史", model::openPlayHistory)
             TvButton("观看统计", model::openWatchStats, Modifier.testTag("tv_my_watch_stats"))
-            if (signed) TvButton("我的预约", { account.selectSection(AccountSection.RESERVATIONS); model.selectTab(AppTab.ACCOUNT) })
+            TvButton("我的预约", model::openReservations, Modifier.testTag("tv_my_reservations"))
         }
         Text("应用与更新", color = Color.White, fontWeight = FontWeight.SemiBold)
         Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
@@ -116,14 +120,26 @@ private fun MyPage(
 }
 
 @Composable
-private fun TvAccountPage(model: HongguoViewModel, account: AccountViewModel) {
+private fun ReservationPage(model: HongguoViewModel, account: AccountViewModel) {
+    Column(Modifier.fillMaxSize().testTag("tv_reservations_screen")) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) { Heading("我的预约") }
+            TvButton("返回", model::closeMyLibrary, Modifier.testTag("tv_reservations_back"))
+        }
+        UpcomingScheduleList(account, model::openDrama, Modifier.fillMaxWidth().weight(1f))
+    }
+}
+
+@Composable
+private fun TvAccountPage(model: HongguoViewModel, account: AccountViewModel, accountPageVisit: Long) {
     val user by account.state.collectAsStateWithLifecycle()
     var other by rememberSaveable { mutableStateOf(false) }
     if (other || user.localClearFailed || user.sessionStatus != AccountSessionStatus.SIGNED_OUT) {
         AccountScreen(account, onBack = {
             if (other && user.sessionStatus == AccountSessionStatus.SIGNED_OUT) other = false
             else { other = false; model.closeAccount() }
-        }, onOpenLibrary = model::openLibrary, onOpenHistory = model::openPlayHistory)
+        }, onOpenLibrary = model::openLibrary, onOpenHistory = model::openPlayHistory,
+            accountPageVisit = accountPageVisit)
         return
     }
     DisposableEffect(account) { onDispose { account.cancelLogin() } }

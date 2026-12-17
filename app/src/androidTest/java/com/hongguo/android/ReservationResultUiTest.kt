@@ -61,6 +61,45 @@ class ReservationResultUiTest(private val style: AppThemeStyle) {
         compose.runOnIdle { assertEquals(1, confirmed) }
     }
 
+    @Test fun localCancellationDoesNotOfferAnAccountWrite() {
+        var removed = false
+        compose.setContent {
+            HongguoTheme(style, applyToWindow = false) {
+                CancelReservationDialog("本机作品", onDismiss = {}, onLocal = { removed = true })
+            }
+        }
+        compose.onNodeWithTag("reservation_cancel_confirm").assertDoesNotExist()
+        compose.onNodeWithTag("reservation_cancel_local_confirm").assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals(true, removed) }
+    }
+
+    @Test fun cancellingOneOfTwoReservationsLeavesTheOtherUntouched() {
+        val visible = mutableStateOf(true)
+        val removed = mutableListOf<String>()
+        compose.setContent {
+            HongguoTheme(style, applyToWindow = false) {
+                if (visible.value) CancelReservationDialog(
+                    title = "同一部作品",
+                    onDismiss = { visible.value = false },
+                    onLocal = { removed.add("local"); visible.value = false },
+                    onConfirm = { removed.add("cloud"); visible.value = false },
+                )
+            }
+        }
+        compose.onNodeWithText("保留预约").performClick()
+        compose.runOnIdle {
+            assertEquals(emptyList<String>(), removed)
+            visible.value = true
+        }
+        compose.onNodeWithText("取消本机预约").assertIsDisplayed().performClick()
+        compose.runOnIdle {
+            assertEquals(listOf("local"), removed)
+            visible.value = true
+        }
+        compose.onNodeWithText("取消账号预约").assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals(listOf("local", "cloud"), removed) }
+    }
+
     companion object {
         @JvmStatic @Parameterized.Parameters(name = "{0}")
         fun themes() = AppThemeStyle.entries.toList()

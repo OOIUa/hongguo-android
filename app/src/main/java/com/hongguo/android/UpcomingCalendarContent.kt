@@ -25,7 +25,6 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -153,8 +152,9 @@ internal fun UpcomingCalendarContent(
     var board by remember { mutableStateOf(UpcomingBoardState()) }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
-    val account by accountModel.state.collectAsStateWithLifecycle()
-    val signedIn = account.sessionStatus == AccountSessionStatus.LOGGED_IN
+    val account by accountModel.reservationState.collectAsStateWithLifecycle()
+    val cloudState by accountModel.state.collectAsStateWithLifecycle()
+    val local by accountModel.localState.collectAsStateWithLifecycle()
 
     fun load(page: Int) {
         if (board.loading) return
@@ -177,9 +177,6 @@ internal fun UpcomingCalendarContent(
     LaunchedEffect(showMine) {
         if (!showMine && board.page == 0 && board.error == null) load(1)
     }
-    LaunchedEffect(showMine, signedIn) {
-        if (showMine && signedIn && !account.busy) accountModel.refresh()
-    }
 
     Column(modifier.fillMaxWidth()) {
         Row(
@@ -193,7 +190,7 @@ internal fun UpcomingCalendarContent(
             UpcomingBoardTab("官方预约榜", selected = !showMine, tag = "calendar_official_upcoming") { showMine = false }
             val myCount = account.reservations.size
             UpcomingBoardTab(
-                label = if (signedIn && myCount > 0) "我的预约 ($myCount)" else "我的预约",
+                label = if (myCount > 0) "我的预约 ($myCount)" else "我的预约",
                 selected = showMine,
                 tag = "calendar_my_upcoming",
             ) { showMine = true }
@@ -206,25 +203,14 @@ internal fun UpcomingCalendarContent(
                 ) {
                     Icon(AppIcons.Refresh, "刷新官方预约榜", tint = Muted, modifier = Modifier.size(18.dp))
                 }
-            } else if (signedIn) {
-                TextButton(
-                    onClick = accountModel::refresh,
-                    enabled = !account.busy,
-                    modifier = Modifier.testTag("calendar_sync_reservations"),
-                ) {
-                    Text(if (account.busy) "同步中…" else "同步预约", color = AccentInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                }
             }
         }
         HorizontalDivider(color = Line, thickness = 1.dp)
 
         if (showMine) {
             UpcomingScheduleList(
-                account = account,
                 accountModel = accountModel,
                 onOpenDrama = model::openDrama,
-                onOpenAccount = { model.selectTab(AppTab.ACCOUNT) },
-                onRefresh = accountModel::refresh,
                 modifier = Modifier.weight(1f),
             )
         } else {
@@ -239,7 +225,7 @@ internal fun UpcomingCalendarContent(
                         entry = entry,
                         showConnector = index < board.entries.lastIndex,
                         reservationAction = {
-                            if (signedIn) CalendarReservationAction(entry, account, accountModel)
+                            CalendarReservationAction(entry, account, accountModel, local.ready, cloudState.reservationOnlineIds)
                         },
                     )
                 }
@@ -269,29 +255,35 @@ internal fun UpcomingRankEntry.isLiveActionReservation(): Boolean =
         dramaCalendarId(series.id) != null
 
 @Composable
-private fun CalendarReservationAction(entry: UpcomingRankEntry, account: AccountState, accountModel: AccountViewModel) {
+private fun CalendarReservationAction(
+    entry: UpcomingRankEntry,
+    account: AccountState,
+    accountModel: AccountViewModel,
+    localReady: Boolean,
+    cloudOnlineIds: Set<String>,
+) {
     val series = entry.series
     val liveAction = entry.isLiveActionReservation()
     val card = account.reservationCard(series.id)
     if (card != null) {
-        val itemId = account.reservationItemIds[card.id] ?: card.id.removePrefix("reservation:")
-        val origin = if (liveAction && itemId == series.id && card.id !in account.reservationOnlineIds) {
+        // The device may already know a playable ID while the account still has the original upcoming card.
+        val cloud = account.cloudReservationCards[card.id] ?: card
+        val itemId = account.reservationItemIds[card.id] ?: cloud.id.removePrefix("reservation:")
+        val origin = if (liveAction && itemId == series.id && cloud.id !in cloudOnlineIds) {
             ReservationOrigin.DRAMA_CALENDAR
         } else ReservationOrigin.DEFAULT
-        CancelReservationButton(card, account, accountModel, origin)
+        CancelReservationButton(card, account, accountModel, origin, localReady)
         return
     }
-    if (!liveAction) return
+    if (!liveAction && account.sessionStatus == AccountSessionStatus.LOGGED_IN) return
 
-    val owner = accountModel.ownerKey
-    val busy = series.id in account.reservationBusyIds
-    val enabled = owner != null && !account.busy && !busy
-    var confirming by remember(series.id, owner, enabled) { mutableStateOf(false) }
+    val action = account.reservationAction(series.id, null, accountModel.sessionKey, accountModel.ownerKey, localReady)
+    var confirming by remember(series.id, action) { mutableStateOf(false) }
     TextButton(
         onClick = { confirming = true },
-        enabled = enabled,
+        enabled = action.enabled,
         modifier = Modifier.testTag("calendar_reserve_${series.id}"),
-    ) { Text(if (busy) "处理中…" else "预约", fontSize = 12.sp) }
+    ) { Text(action.label, fontSize = 12.sp) }
 
     if (confirming) {
         val work = RelatedWork(
@@ -299,26 +291,9 @@ private fun CalendarReservationAction(entry: UpcomingRankEntry, account: Account
             season = "",
             upcoming = true,
             releaseText = entry.expectedPublishText,
-            reservationOrigin = ReservationOrigin.DRAMA_CALENDAR,
+            reservationOrigin = if (liveAction) ReservationOrigin.DRAMA_CALENDAR else ReservationOrigin.DEFAULT,
         )
-        AlertDialog(
-            onDismissRequest = { confirming = false },
-            title = { Text("预约这部作品？") },
-            text = {
-                val release = work.releaseText.takeIf { it.isNotBlank() }?.let { "（$it）" }.orEmpty()
-                Text("将在红果账号中预约《${series.title}》$release，上线后可在账号的预约列表查看。")
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        confirming = false
-                        accountModel.reserve(work, expectedOwner = owner)
-                    },
-                    modifier = Modifier.testTag("calendar_reserve_confirm"),
-                ) { Text("预约") }
-            },
-            dismissButton = { TextButton(onClick = { confirming = false }) { Text("取消") } },
-        )
+        ReservationConfirmation(action, accountModel, series.title, work, "calendar_reserve_confirm") { confirming = false }
     }
 }
 

@@ -731,9 +731,12 @@ public final class Client {
         return result;
     }
 
-    /** 从搜索响应取编号为 [seriesId] 的预约卡片：{@code text} 为官方文案，{@code publish_at} 为毫秒时间（0 表示未给）。 */
-    static Map<String, Object> parseUpcomingRelease(Map<String, Object> response, String seriesId) {
+    /** 只读取预约编号完全相同的卡片。可播作品编号可能不同，必须由预约卡自身明确给出。 */
+    public static Map<String, Object> parseUpcomingRelease(Map<String, Object> response, String seriesId) {
         if (response == null) return null;
+        Set<String> linkedSeries = new LinkedHashSet<>();
+        String text = "";
+        long stamp = 0;
         for (Object tab : Json.optArr(response.get("search_tabs"))) {
             Map<String, Object> tabObj = Json.optObj(tab);
             if (tabObj == null) continue;
@@ -743,22 +746,36 @@ public final class Client {
                 for (Object item : Json.optArr(cellObj.get("subscribe_items"))) {
                     Map<String, Object> row = Json.optObj(item);
                     if (row == null) continue;
-                    String id = Json.optStr(row.get("item_id_str"), "");
-                    if (id.isEmpty()) id = Json.optStr(row.get("item_id"), "");
-                    if (!seriesId.equals(id.trim())) continue;
-                    String text = Json.optStr(row.get("sub_info"), "").replaceAll("\\s+", " ").trim();
-                    if (text.length() > 40) text = text.substring(0, 40);
-                    long stamp = Math.max(0, Json.optLong(row.get("schedule_publish_time"), 0));
-                    if (stamp > 0 && stamp <= 9_999_999_999L) stamp *= 1000;
-                    if (text.isEmpty() && stamp == 0) return null;
-                    Map<String, Object> out = Json.obj();
-                    out.put("text", text);
-                    out.put("publish_at", stamp);
-                    return out;
+                    if (!seriesId.equals(reservationId(row, "item_id"))) continue;
+                    for (Map<String, Object> source : Arrays.asList(row, Json.optObj(row.get("subscribe_data")),
+                            Json.optObj(row.get("video_data")))) {
+                        if (source == null) continue;
+                        String linked = reservationId(source, "series_id");
+                        if (!linked.isEmpty()) linkedSeries.add(linked);
+                    }
+                    if (text.isEmpty() && stamp == 0) {
+                        text = Json.optStr(row.get("sub_info"), "").replaceAll("\\s+", " ").trim();
+                        if (text.length() > 40) text = text.substring(0, 40);
+                        stamp = Math.max(0, Json.optLong(row.get("schedule_publish_time"), 0));
+                        if (stamp > 0 && stamp <= 9_999_999_999L) stamp *= 1000;
+                    }
                 }
             }
         }
-        return null;
+        if (text.isEmpty() && stamp == 0 && linkedSeries.isEmpty()) return null;
+        Map<String, Object> out = Json.obj();
+        out.put("text", text);
+        out.put("publish_at", stamp);
+        if (linkedSeries.size() == 1) out.put("series_id", linkedSeries.iterator().next());
+        if (linkedSeries.size() > 1) out.put("series_conflict", true);
+        return out;
+    }
+
+    private static String reservationId(Map<String, Object> row, String key) {
+        String exact = String.valueOf(row.get(key + "_str")).trim();
+        if (exact.matches("[1-9][0-9]{0,29}")) return exact;
+        String raw = String.valueOf(row.get(key)).trim();
+        return raw.matches("[1-9][0-9]{0,29}") ? raw : "";
     }
 
     public static Map<String, Object> getEpisodes(String seriesId) throws Exception {

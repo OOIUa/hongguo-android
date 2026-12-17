@@ -1,8 +1,9 @@
 package com.hongguo.tv
 
-import android.app.Activity
+import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -34,7 +35,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.hongguo.account.AccountSessionStatus
 import com.hongguo.account.AccountViewModel
@@ -42,11 +46,28 @@ import com.hongguo.android.*
 import com.hongguo.android.R
 
 class TvActivity : ComponentActivity() {
+    private var pendingOpenReservations by mutableStateOf(false)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.action == ReservationReminder.ACTION_OPEN) pendingOpenReservations = true
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (TvMode.redirectFromTvIfNeeded(this)) return
+        if (savedInstanceState == null && intent?.action == ReservationReminder.ACTION_OPEN) {
+            pendingOpenReservations = true
+        }
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE
         setContent {
+            val model: HongguoViewModel = viewModel()
+            LaunchedEffect(pendingOpenReservations) {
+                if (pendingOpenReservations) {
+                    pendingOpenReservations = false
+                    model.openReservations()
+                }
+            }
             HongguoTheme(AppThemeStyle.IMMERSIVE, dark = true, applyToWindow = false) {
                 Box(
                     Modifier
@@ -55,7 +76,7 @@ class TvActivity : ComponentActivity() {
                         .displayCutoutPadding()
                         .semantics { testTagsAsResourceId = true },
                 ) {
-                    TelevisionApp(this@TvActivity)
+                    TelevisionApp(this@TvActivity, model)
                 }
             }
         }
@@ -77,8 +98,7 @@ private val sections = listOf(
 )
 
 @Composable
-private fun TelevisionApp(activity: Activity) {
-    val model: HongguoViewModel = viewModel()
+private fun TelevisionApp(activity: ComponentActivity, model: HongguoViewModel) {
     val account: AccountViewModel = viewModel()
     val updateModel: UpdateViewModel = viewModel()
     val state by model.state.collectAsStateWithLifecycle()
@@ -86,6 +106,12 @@ private fun TelevisionApp(activity: Activity) {
     val updateState by updateModel.state.collectAsStateWithLifecycle()
     val signedIn = accountState.sessionStatus == AccountSessionStatus.LOGGED_IN
     LaunchedEffect(signedIn) { model.onAccountSession(signedIn) }
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { account.checkLocalReservations() }
+    LaunchedEffect(account, activity) {
+        activity.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            account.localMessages.collect { Toast.makeText(activity, it, Toast.LENGTH_SHORT).show() }
+        }
+    }
     val watching = state.selectedCard != null || state.playerOpen
     BackHandler(enabled = watching || state.tab != AppTab.HOME) {
         when {
@@ -99,7 +125,7 @@ private fun TelevisionApp(activity: Activity) {
                 AppTab.THEME_STYLE -> model.closeThemeStyle()
                 AppTab.WATCH_STATS -> model.closeWatchStats()
                 AppTab.FAVORITES, AppTab.HISTORY -> model.closeLibrary()
-                AppTab.PLAY_HISTORY, AppTab.LOCAL_FAVORITES -> model.closeMyLibrary()
+                AppTab.PLAY_HISTORY, AppTab.LOCAL_FAVORITES, AppTab.RESERVATIONS -> model.closeMyLibrary()
                 else -> model.selectTab(AppTab.HOME)
             }
         }
@@ -116,7 +142,7 @@ private fun TelevisionApp(activity: Activity) {
             AppTab.RANK -> AppTab.CATEGORY
             AppTab.FAVORITES -> AppTab.HISTORY
             AppTab.ACCOUNT, AppTab.SETTINGS, AppTab.THEME_STYLE,
-            AppTab.PLAY_HISTORY, AppTab.LOCAL_FAVORITES -> AppTab.MINE
+            AppTab.PLAY_HISTORY, AppTab.LOCAL_FAVORITES, AppTab.RESERVATIONS -> AppTab.MINE
             else -> tab
         }
         val entry = remember(tab) { FocusRequester() }

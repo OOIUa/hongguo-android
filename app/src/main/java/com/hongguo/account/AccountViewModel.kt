@@ -2,6 +2,14 @@ package com.hongguo.account
 
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.hongguo.android.LocalReservation
+import com.hongguo.android.LocalReservationController
+import com.hongguo.android.toCard
+import com.hongguo.android.withDeviceReservations
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import com.hongguo.account.protocol.RelatedWork
 import com.hongguo.account.protocol.ReservationOrigin
 import com.hongguo.android.DramaCard
@@ -9,11 +17,37 @@ import com.hongguo.android.HongguoApplication
 import com.hongguo.android.LibraryEntry
 
 /** UI recreation does not create a new login session or resend a verification code. */
-class AccountViewModel(application: Application) : AndroidViewModel(application) {
+class AccountViewModel internal constructor(
+    application: Application,
+    private val local: LocalReservationController,
+) : AndroidViewModel(application) {
+    constructor(application: Application) : this(application, (application as HongguoApplication).localReservations)
+
     private val repository = (application as HongguoApplication).accountRepository
     val state = repository.state
     val ownerKey: String? get() = repository.ownerKey
     val sessionKey: String get() = repository.sessionKey
+    internal val localState = local.state
+    internal val localMessages = local.messages
+    internal val reservationState = combine(state, localState) { account, device ->
+        account.withDeviceReservations(device.entries)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, state.value.withDeviceReservations(localState.value.entries))
+
+    internal fun reserveLocal(work: RelatedWork, expectedSession: String) {
+        if (!work.upcoming) return
+        local.reserve(LocalReservation(work.series.id, work.toCard(), work.releaseText)) {
+            expectedSession == sessionKey && ownerKey == null
+        }
+    }
+
+    internal fun cancelLocalReservation(id: String, expectedSession: String) {
+        local.cancel(id) { expectedSession == sessionKey }
+    }
+
+    internal fun checkLocalReservations() { local.refresh() }
+    internal fun refreshLocalReservations() { local.refresh(manual = true) }
+    internal fun setReservationReminders(enabled: Boolean) { local.setReminders(enabled) }
+
     fun startQrLogin() = repository.startQrLogin()
     fun cancelLogin() = repository.cancelLogin()
     fun sendSms(phone: String) = repository.sendSms(phone)

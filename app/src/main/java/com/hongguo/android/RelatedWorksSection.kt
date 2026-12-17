@@ -19,11 +19,9 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -34,13 +32,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.hongguo.account.AccountSessionStatus
 import com.hongguo.account.AccountViewModel
 import com.hongguo.account.protocol.RelatedWork
 
@@ -55,11 +54,11 @@ internal fun RelatedWorksSection(
     horizontalPadding: Int = 0,
 ) {
     if (state.related.isEmpty()) return
-    val account by accountModel.state.collectAsStateWithLifecycle()
+    val account by accountModel.reservationState.collectAsStateWithLifecycle()
+    val local by accountModel.localState.collectAsStateWithLifecycle()
     val owner = accountModel.ownerKey
-    var confirmation by remember(state.selectedCard?.id, owner) { mutableStateOf<RelatedWork?>(null) }
-    var cancellation by remember(state.selectedCard?.id, owner) { mutableStateOf<DramaCard?>(null) }
-    val signedIn = account.sessionStatus == AccountSessionStatus.LOGGED_IN
+    val session = accountModel.sessionKey
+    val keyboard = LocalInputModeManager.current.inputMode == InputMode.Keyboard
     val posterScrim = remember {
         Brush.verticalGradient(
             0f to Color.Transparent,
@@ -83,19 +82,23 @@ internal fun RelatedWorksSection(
         ) {
             items(state.related, key = { it.series.id }) { work ->
                 val reservedCard = account.reservationCard(work.series.id)
-                val reserved = reservedCard != null
-                val busy = (reservedCard?.id?.removePrefix("reservation:") ?: work.series.id) in account.reservationBusyIds
-                val onReserve = {
-                    if (!signedIn) model.selectTab(AppTab.ACCOUNT)
-                    else if (reservedCard != null) cancellation = reservedCard
-                    else confirmation = work
+                val action = account.reservationAction(work.series.id, reservedCard, session, owner, local.ready)
+                val reserved = action.reserved
+                var confirming by remember(state.selectedCard?.id, work.series.id, action) { mutableStateOf(false) }
+                val onReserve = { confirming = true }
+                if (work.upcoming && confirming) {
+                    ReservationConfirmation(action, accountModel, work.series.title, work, "related_reserve_confirm") {
+                        confirming = false
+                    }
                 }
-                val cardClickable = if (work.upcoming) !busy && !reserved else true
+                // A D-pad should land only once per upcoming work, on its reservation button.
+                val cardClickable = !work.upcoming || (!keyboard && action.enabled && !reserved)
 
                 Column(
                     modifier = Modifier
                         .width(104.dp)
                         .clip(RoundedCornerShape(12.dp))
+                        .then(if (work.upcoming) Modifier else Modifier.reservationFocus(RoundedCornerShape(12.dp)))
                         .clickable(enabled = cardClickable) {
                             if (work.upcoming) onReserve() else model.openDrama(work.toCard())
                         }
@@ -140,14 +143,14 @@ internal fun RelatedWorksSection(
                             )
                             val pillColor = when {
                                 reserved -> Color(0xCC1B1D24)
-                                busy -> Orange.copy(alpha = 0.78f)
+                                !action.enabled -> Orange.copy(alpha = 0.78f)
                                 else -> Orange
                             }
                             val pillContentColor = if (reserved) Color.White.copy(alpha = 0.88f) else OnOrange
                             val pillBorder = if (reserved) BorderStroke(0.75.dp, Color.White.copy(alpha = 0.18f)) else null
                             Surface(
                                 onClick = onReserve,
-                                enabled = !busy,
+                                enabled = action.enabled,
                                 shape = CircleShape,
                                 color = pillColor,
                                 border = pillBorder,
@@ -156,14 +159,15 @@ internal fun RelatedWorksSection(
                                     .fillMaxWidth()
                                     .padding(6.dp)
                                     .height(28.dp)
-                                    .testTag("related_reserve_${work.series.id}"),
+                                    .testTag("related_reserve_${work.series.id}")
+                                    .reservationFocus(),
                             ) {
                                 Row(
                                     modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp),
                                     horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterHorizontally),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    if (!busy) {
+                                    if (!action.busy) {
                                         Icon(
                                             imageVector = if (reserved) AppIcons.Check else AppIcons.Bookmark,
                                             contentDescription = null,
@@ -172,12 +176,7 @@ internal fun RelatedWorksSection(
                                         )
                                     }
                                     Text(
-                                        text = when {
-                                            busy -> "处理中…"
-                                            reserved -> "取消预约"
-                                            signedIn -> "预约"
-                                            else -> "登录预约"
-                                        },
+                                        text = action.label,
                                         color = pillContentColor,
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold,
@@ -199,7 +198,7 @@ internal fun RelatedWorksSection(
                     )
                     if (work.upcoming) {
                         Text(
-                            text = work.releaseText.ifEmpty { "待上线" },
+                            text = action.sourceLabel?.let { "$it · " }.orEmpty() + work.releaseText.ifEmpty { "待上线" },
                             color = AccentInk,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Medium,
@@ -219,33 +218,5 @@ internal fun RelatedWorksSection(
                 }
             }
         }
-    }
-
-    cancellation?.let { card ->
-        CancelReservationDialog(card.title, onDismiss = { cancellation = null }) {
-            cancellation = null
-            accountModel.cancelReservation(card, expectedOwner = owner)
-        }
-    }
-
-    confirmation?.let { work ->
-        AlertDialog(
-            onDismissRequest = { confirmation = null },
-            title = { Text("预约这部作品？") },
-            text = {
-                Text(
-                    "将在红果账号中预约《${work.series.title}》" +
-                        work.releaseText.takeIf { it.isNotEmpty() }?.let { "（$it）" }.orEmpty() +
-                        "，上线后可在账号的预约列表查看。",
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = { confirmation = null; accountModel.reserve(work, expectedOwner = owner) },
-                    modifier = Modifier.testTag("related_reserve_confirm"),
-                ) { Text("预约") }
-            },
-            dismissButton = { TextButton(onClick = { confirmation = null }) { Text("取消") } },
-        )
     }
 }

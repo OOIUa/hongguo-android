@@ -94,7 +94,7 @@ internal fun MyScreen(
     updateModel: UpdateViewModel,
     onOpenAccountSection: (AccountSection) -> Unit,
     accountName: String? = null,
-    accountStatus: String = "登录后查看收藏、历史与预约",
+    accountStatus: String = "登录后查看账号收藏、历史与预约",
     accountAvatar: String? = null,
     accountSignedIn: Boolean = false,
 ) {
@@ -288,11 +288,9 @@ private fun RefinedAccountCard(
                 }
             }
 
-            if (signedIn) {
-                HorizontalDivider(color = Line, modifier = Modifier.padding(horizontal = 16.dp))
-                AccountShortcut("我的预约", Modifier.fillMaxWidth().padding(horizontal = 4.dp).testTag("my_reservations")) {
-                    onOpenAccountSection(AccountSection.RESERVATIONS)
-                }
+            HorizontalDivider(color = Line, modifier = Modifier.padding(horizontal = 16.dp))
+            AccountShortcut("我的预约", Modifier.fillMaxWidth().padding(horizontal = 4.dp).testTag("my_reservations")) {
+                onOpenAccountSection(AccountSection.RESERVATIONS)
             }
         }
     }

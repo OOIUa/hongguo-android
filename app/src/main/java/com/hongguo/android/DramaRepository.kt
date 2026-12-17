@@ -196,6 +196,18 @@ class DramaRepository {
         detail(card, Client.getEpisodes(card.id))
     }
 
+    /** A successful catalogue can omit unreleased series. Transport failures must reach reminder checks. */
+    internal suspend fun freshDetailsBatch(cards: List<DramaCard>): Map<String, DramaDetail> =
+        runInterruptible(Dispatchers.IO) {
+            val response = Client.refreshEpisodesBatch(cards.map { it.id })
+            buildMap {
+                for (card in cards) {
+                    val result = response[card.id] ?: continue
+                    put(card.id, detail(card, result))
+                }
+            }
+        }
+
     /** Refresh only the supplied series. Callers keep their local snapshot for missing IDs. */
     suspend fun refreshedDetails(cards: List<DramaCard>): Map<String, DramaDetail> {
         val validId = Regex("[0-9]{1,30}")
@@ -204,13 +216,7 @@ class DramaRepository {
         for (batch in requests.chunked(Client.EPISODE_BATCH_SIZE)) {
             currentCoroutineContext().ensureActive()
             try {
-                runInterruptible(Dispatchers.IO) {
-                    val response = Client.refreshEpisodesBatch(batch.map { it.id })
-                    for (card in batch) {
-                        val result = response[card.id] ?: continue
-                        updated[card.id] = detail(card, result)
-                    }
-                }
+                updated.putAll(freshDetailsBatch(batch))
             } catch (error: Safeguards.ApiError) {
                 if (error !is Safeguards.UpstreamResponseError) break
             } catch (_: IOException) {

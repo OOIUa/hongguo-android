@@ -21,6 +21,15 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.hongguo.account.AccountViewModel
+
+@Composable
+internal fun MyReservationsScreen(accountModel: AccountViewModel, model: HongguoViewModel) {
+    Column(Modifier.fillMaxSize().testTag("my_reservations_screen")) {
+        LocalPageHeader("我的预约", "my_reservations_back", model::closeMyLibrary)
+        UpcomingScheduleList(accountModel, model::openDrama, Modifier.fillMaxWidth().weight(1f))
+    }
+}
 
 @Composable
 internal fun PlayHistoryScreen(state: HongguoUiState, model: HongguoViewModel) {
@@ -54,8 +63,8 @@ internal fun LocalFavoritesScreen(state: HongguoUiState, model: HongguoViewModel
 }
 
 @Composable
-private fun LocalPageHeader(title: String, backTag: String, onBack: () -> Unit, hasEntries: Boolean, managing: Boolean,
-                            onManage: () -> Unit, onClear: () -> Unit, kind: String, showClear: Boolean = true,
+private fun LocalPageHeader(title: String, backTag: String, onBack: () -> Unit, hasEntries: Boolean = false, managing: Boolean = false,
+                            onManage: () -> Unit = {}, onClear: () -> Unit = {}, kind: String = "", showClear: Boolean = true,
                             onRefresh: (() -> Unit)? = null) {
     Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 12.dp, top = 2.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = onBack, modifier = Modifier.testTag(backTag)) {
