@@ -374,8 +374,14 @@ internal class OfflineDownloadManager internal constructor(
                     removePending(record)
                     removedIds.add(id)
                     record.directoryUri?.let(releasedFolders::add)
-                } catch (_: Exception) {
-                    val message = "删除失败，请检查目录权限后重试。"
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    val message = when (error) {
+                        is DownloadStorageException -> error.message ?: "无法删除已保存的下载文件。"
+                        is SecurityException -> "删除失败，请检查目录权限后重试。"
+                        else -> "无法删除下载文件，请稍后重试。"
+                    }
                     deleteError = message
                     failedMessages[id] = message
                 }
@@ -396,6 +402,8 @@ internal class OfflineDownloadManager internal constructor(
                 mutableErrorNotice.value = deleteError
             } else if (skippedPlaying) {
                 mutableErrorNotice.value = "已删除其余所选剧集，正在播放的剧集已跳过。"
+            } else if (removedIds.isNotEmpty()) {
+                clearErrorNotice()
             }
             startAvailable()
             refreshSummaryAndService()

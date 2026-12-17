@@ -118,7 +118,10 @@ internal class SharedDownloadStorage(context: Context) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) throw DownloadStorageException("下载路径无效。")
             val uri = Uri.parse(path)
             val id = uri.lastPathSegment?.toLongOrNull()?.takeIf { it > 0 }
-            if (id == null || uri != ContentUris.withAppendedId(downloads(), id)) {
+                ?: throw DownloadStorageException("下载路径无效。")
+            // MediaProvider can return a Files URI for downloads in a directory with .nomedia.
+            val files = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            if (uri != ContentUris.withAppendedId(downloads(), id) && uri != ContentUris.withAppendedId(files, id)) {
                 throw DownloadStorageException("下载路径无效。")
             }
             val found = queryIncludingPending(uri).use { cursor ->

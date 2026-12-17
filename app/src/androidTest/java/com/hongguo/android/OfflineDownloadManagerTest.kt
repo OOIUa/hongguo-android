@@ -1,11 +1,16 @@
 package com.hongguo.android
 
 import android.content.ContentResolver
+import android.content.ContentUris
 import android.net.Uri
+import android.os.Build
+import android.provider.MediaStore
+import androidx.test.filters.SdkSuppress
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import java.nio.file.Files
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
@@ -66,10 +71,12 @@ class OfflineDownloadManagerTest {
 
             assertTrue(manager.setPlaybackInUse(restoredFirst.id))
             manager.delete(restoredFirst.id)
+            withTimeout(8_000) { manager.errorNotice.first { it != null } }
             assertNotNull(manager.verifiedVideo(restoredFirst))
             manager.setPlaybackInUse(null)
             manager.delete(restoredFirst.id)
             withTimeout(8_000) { manager.downloads.first { rows -> rows.none { it.id == restoredFirst.id } } }
+            withTimeout(8_000) { manager.errorNotice.first { it == null } }
             assertFalse(File(requireNotNull(restoredFirst.path)).exists())
 
             File(requireNotNull(restored.path)).writeText("")
@@ -147,6 +154,69 @@ class OfflineDownloadManagerTest {
                 manager.close()
                 root.deleteRecursively()
             }
+        }
+        Unit
+    }
+
+    @SdkSuppress(minSdkVersion = Build.VERSION_CODES.Q)
+    @Test fun sharedDownloadWithMediaStoreFilesUriSurvivesRestartAndDeletesOnlyItsOwnFile() = runBlocking {
+        val root = newRoot()
+        fun open() = OfflineDownloadManager(
+            context, root, enableForegroundService = false, isCellularOnlyNetwork = { false },
+        ) { _, _, _, target, _ -> writeDownloadFixtureMp4(target) }
+        var manager = open()
+        val resolver = context.contentResolver
+        var created: Uri? = null
+        fun exists(uri: Uri) = resolver.query(uri, arrayOf("_id"), null, null, null)!!.use { it.moveToFirst() }
+        try {
+            val series = detail.copy(title = "下载测试-" + UUID.randomUUID().toString().take(8))
+            assertEquals(1, manager.enqueue(series, listOf(first), ""))
+            val completed = await(manager, first, DownloadState.COMPLETED)
+            val original = Uri.parse(requireNotNull(completed.path))
+            created = original
+            manager.close()
+            val files = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            val alias = ContentUris.withAppendedId(files, ContentUris.parseId(original))
+            assertTrue(exists(alias))
+            val storage = SharedDownloadStorage(context)
+            fun rejected(record: OfflineDownload, uri: Uri) {
+                val failure = runCatching { storage.remove(record, uri.toString()) }.exceptionOrNull()
+                assertTrue(failure is DownloadStorageException)
+                assertTrue(exists(original))
+            }
+            rejected(completed.copy(subDirectory = "另一个目录"), alias)
+            rejected(completed, alias.buildUpon().appendQueryParameter("x", "1").build())
+            rejected(completed, alias.buildUpon().authority("other").build())
+            rejected(completed, ContentUris.withAppendedId(MediaStore.Files.getContentUri("external"), ContentUris.parseId(original)))
+
+            // The provider may return this exact Files URI at insert time, e.g. for a hidden folder.
+            val index = File(root, "index.json")
+            val json = JSONObject(index.readText())
+            val entry = json.getJSONArray("downloads").getJSONObject(0).put("path", alias.toString())
+            entry.put("fileName", "别的剧集.mp4")
+            index.writeText(json.toString())
+            manager = open()
+            val mismatch = await(manager, first, DownloadState.COMPLETED)
+            manager.deleteMany(listOf(mismatch.id))
+            val notice = withTimeout(8_000) { manager.errorNotice.first { it != null } }
+            assertEquals("下载文件不属于此记录。", notice)
+            assertEquals(notice, manager.downloads.value.single().error)
+            assertTrue(exists(original))
+            manager.close()
+
+            entry.put("fileName", completed.fileName)
+            index.writeText(json.toString())
+            manager = open()
+            val restored = await(manager, first, DownloadState.COMPLETED)
+            assertEquals(alias.toString(), restored.path)
+            manager.delete(restored.id)
+            withTimeout(8_000) { manager.downloads.first { it.isEmpty() } }
+            assertFalse(exists(original))
+            assertFalse(exists(alias))
+        } finally {
+            manager.close()
+            created?.let { if (exists(it)) resolver.delete(it, null, null) }
+            root.deleteRecursively()
         }
         Unit
     }
