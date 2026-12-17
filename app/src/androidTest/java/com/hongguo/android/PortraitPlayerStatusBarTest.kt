@@ -6,15 +6,20 @@ import androidx.activity.compose.setContent
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -22,6 +27,44 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class PortraitPlayerStatusBarTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+
+    @Test fun portraitTitleAndTimerLeaveNavigationAndEpisodePickerAvailable() {
+        val episodes = (1..77).map { Episode("$it", it, "第 $it 集") }
+        val detail = DramaDetail("header", "迟来的月光也皎洁", "", "", episodes)
+        var state by mutableStateOf(HongguoUiState(detail = detail, playerOpen = true, episodePosition = 11))
+        compose.activityRule.scenario.onActivity { activity ->
+            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            val model = ViewModelProvider(activity)[HongguoViewModel::class.java]
+            activity.setContent {
+                HongguoTheme(applyToWindow = false) { EpisodePlayerScreen(state, model) }
+            }
+        }
+        awaitOrientation(Configuration.ORIENTATION_PORTRAIT)
+        fun bounds(tag: String) = compose.onNodeWithTag("player_$tag").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val back = bounds("back")
+        val more = bounds("more")
+        val title = bounds("drama_title")
+        assertEquals((back.center.x + more.center.x) / 2, title.center.x, 1f)
+        assertEquals(back.center.y, title.center.y, 1f)
+        compose.onNodeWithTag("player_drama_title").assertTextContains(detail.title).assertHasClickAction()
+        compose.onNodeWithTag("player_episode_label", useUnmergedTree = true).assertTextContains("12 / 77")
+        val picker = bounds("episode_picker")
+        assertTrue(picker.right <= bounds("danmaku").left)
+        assertTrue(picker.bottom <= bounds("seek").top)
+        compose.onNodeWithTag("player_cast").assertDoesNotExist()
+        compose.onNodeWithTag("player_sleep_timer_badge").assertDoesNotExist()
+
+        compose.runOnIdle {
+            state = state.copy(backgroundPlayback = true, sleepTimer = SleepTimerUiState(SleepTimerMode.EndOfEpisode))
+        }
+        assertEquals(back.left, bounds("back").left, 1f)
+        assertEquals(more.left, bounds("more").left, 1f)
+        val timer = bounds("sleep_timer_badge")
+        assertTrue(bounds("drama_title").right <= timer.left && timer.right <= more.left)
+        compose.onNodeWithTag("player_background_badge").assertDoesNotExist()
+        compose.onNodeWithTag("player_sleep_timer_badge").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("player_sleep_timer_custom").performScrollTo().assertIsDisplayed()
+    }
 
     @Test fun hidesOnlyStatusBarOnEntryAndAfterClosingMore() {
         val detail = DramaDetail("status-bar-fixture", "状态栏测试", "", "", listOf(Episode("1", 1, "第一集")))

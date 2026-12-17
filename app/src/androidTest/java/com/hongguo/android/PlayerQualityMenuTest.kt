@@ -36,15 +36,9 @@ class PlayerQualityMenuTest {
             }
         }
 
-        openQuickMenu()
-        compose.onNodeWithTag("player_quality_auto").assertIsSelected()
-        for (option in listOf("auto", "1080p", "720p", "480p")) {
-            compose.onNodeWithTag("player_quality_$option").performScrollTo().assertIsDisplayed()
-        }
-        compose.onNodeWithTag("player_quality_scrim").performTouchInput { click(Offset(width * .1f, height * .25f)) }
-        compose.onNodeWithTag("player_quality_list").assertDoesNotExist()
-
+        compose.onNodeWithTag("player_quality").assertDoesNotExist()
         compose.onNodeWithTag("player_more").assertIsDisplayed().performTouchInput { click() }
+        compose.onNodeWithTag("player_more_quality_auto").assertIsSelected()
         for (option in listOf("auto", "480p", "720p", "1080p")) {
             compose.onNodeWithTag("player_more_quality_$option").performScrollTo().assertIsDisplayed()
         }
@@ -54,8 +48,19 @@ class PlayerQualityMenuTest {
         // Supply the state an unavailable stream would produce. The menu stays usable with no decoder.
         val error = "本集没有 1080p 片源"
         compose.runOnIdle { screen.value = screen.value.copy(playbackQuality = "1080p", playbackError = error) }
+        compose.onNodeWithTag("player_more").performTouchInput { click() }
+        compose.onNodeWithTag("player_more_quality_1080p").performScrollTo().assertIsSelected()
+        compose.onNodeWithTag("player_more_quality_auto").assertIsDisplayed().performTouchInput { click() }
+        compose.onNodeWithContentDescription("关闭").performScrollTo().performTouchInput { click() }
+
         rotate(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE, Configuration.ORIENTATION_LANDSCAPE)
         compose.onNodeWithTag("media_status").assertTextContains(error).assertIsDisplayed()
+        openQuickMenu()
+        for (option in listOf("auto", "1080p", "720p", "480p")) {
+            compose.onNodeWithTag("player_quality_$option").performScrollTo().assertIsDisplayed()
+        }
+        compose.onNodeWithTag("player_quality_scrim").performTouchInput { click(Offset(width * .1f, height * .25f)) }
+        compose.onNodeWithTag("player_quality_list").assertDoesNotExist()
         openQuickMenu()
         compose.onNodeWithTag("player_quality_1080p").assertIsSelected()
         compose.onNodeWithTag("player_quality_auto").performScrollTo().assertIsDisplayed().performTouchInput { click() }

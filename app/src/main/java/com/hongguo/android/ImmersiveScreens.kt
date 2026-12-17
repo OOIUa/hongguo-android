@@ -122,7 +122,7 @@ import kotlin.math.roundToInt
  * ------------------------------------------------------------------------------------------- */
 
 private val Gold = Color(0xFFFFC56B)
-private val CoralGlow = Color(0xFFFF805F)
+internal val CoralGlow = Color(0xFFFF805F)
 private val WarmPeach = Color(0xFFFFD0B8)
 private val FeedTextShadow = Shadow(color = Color.Black.copy(alpha = 0.65f), offset = Offset(0f, 2f), blurRadius = 8f)
 

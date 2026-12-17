@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package com.hongguo.android
 
+import android.content.res.Configuration
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -78,6 +79,17 @@ class CastPlaybackTest {
         override suspend fun stop(device: DlnaDevice) { stopped = true }
     }
 
+    private fun offlineCastButton() = compose.onNodeWithTag("player_cast").apply {
+        if (compose.activity.resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT) {
+            assertDoesNotExist()
+            compose.onNodeWithTag("player_danmaku").assertDoesNotExist()
+            compose.onNodeWithTag("player_more").performClick()
+            compose.onNodeWithTag("player_more_danmaku_settings").assertDoesNotExist()
+            compose.onNodeWithTag("player_more_quality_auto").assertDoesNotExist()
+        }
+        assertIsDisplayed()
+    }
+
     @Test fun castDownloadedEpisodeAdvanceAndResumeOnPhone() {
         val tv = Television()
         val app = compose.activity.application
@@ -113,7 +125,8 @@ class CastPlaybackTest {
                 }
             }
             compose.waitUntil(12_000) { model.state.value.firstFrameRendered }
-            compose.onNodeWithTag("player_cast").assertIsDisplayed().performClick()
+            offlineCastButton().performClick()
+            compose.onNodeWithTag("player_more_sheet").assertDoesNotExist()
             compose.onNodeWithTag("cast_device_0").performClick()
             compose.waitUntil(8_000) { model.cast.state.value.playing }
             val first = requireNotNull(tv.track.uri)
@@ -141,7 +154,7 @@ class CastPlaybackTest {
             assertTrue(tv.stopped)
             assertFalse(tv.readsVideo(second))
             assertTrue(model.state.value.resumePositionMs in 8_000L..12_000L)
-            compose.onNodeWithTag("player_cast").assertIsDisplayed()
+            offlineCastButton()
         } finally {
             compose.runOnIdle {
                 model.closePlayer()

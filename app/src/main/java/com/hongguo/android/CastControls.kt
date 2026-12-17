@@ -66,7 +66,7 @@ import androidx.compose.ui.window.Dialog
 import com.hongguo.android.cast.DlnaDevice
 import kotlin.math.roundToLong
 
-private val CastIcon by lazy {
+internal val CastIcon by lazy {
     ImageVector.Builder("Cast", 24.dp, 24.dp, 24f, 24f).apply {
         path(stroke = SolidColor(Color.White), strokeLineWidth = 1.8f, strokeLineCap = StrokeCap.Round) {
             moveTo(2f, 7f)

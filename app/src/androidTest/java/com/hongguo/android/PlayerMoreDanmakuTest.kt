@@ -19,6 +19,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -47,7 +48,10 @@ class PlayerMoreDanmakuTest {
                 compose.activityRule.scenario.onActivity { it.requestedOrientation = requested }
                 compose.waitUntil(8_000) { compose.activity.resources.configuration.orientation == expected }
                 compose.waitForIdle()
-                val controls = listOf("danmaku", "danmaku_settings", "quality", "speed").map {
+                val portrait = expected == Configuration.ORIENTATION_PORTRAIT
+                val tags = if (portrait) listOf("episode_picker", "danmaku", "speed")
+                    else listOf("danmaku", "danmaku_settings", "quality", "speed")
+                val controls = tags.map {
                     compose.onNodeWithTag("player_$it").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
                 }
                 for (button in controls.drop(1)) assertEquals(controls.first().center.y, button.center.y, 1f)
@@ -55,23 +59,37 @@ class PlayerMoreDanmakuTest {
                 compose.onNodeWithContentDescription("开启弹幕").performTouchInput { click() }
                 compose.onNodeWithContentDescription("关闭弹幕").assertIsDisplayed()
                 compose.onNodeWithTag("player_speed").performTouchInput { click() }
-                compose.onNodeWithTag("player_speed_list").assertIsDisplayed()
-                compose.onNodeWithTag("player_quality").performTouchInput { click() }
-                compose.onNodeWithTag("player_speed_list").assertDoesNotExist()
-                compose.onNodeWithTag("player_quality_list").assertIsDisplayed()
-                compose.onNodeWithTag("player_danmaku_settings").performTouchInput { click() }
-                compose.onNodeWithTag("player_quality_list").assertDoesNotExist()
-                compose.onNodeWithTag("player_favorite_options").assertDoesNotExist()
-                compose.onNodeWithTag("player_drama_title").assertDoesNotExist()
+                val speedList = compose.onNodeWithTag("player_speed_list").assertIsDisplayed()
+                if (portrait) {
+                    assertTrue("Speed popup must leave both capsules available",
+                        speedList.fetchSemanticsNode().boundsInRoot.bottom <= controls.last().top)
+                    compose.onNodeWithTag("player_speed").performTouchInput { click() }
+                    speedList.assertDoesNotExist()
+                    compose.onNodeWithTag("player_danmaku_settings").assertDoesNotExist()
+                    compose.onNodeWithTag("player_more").performTouchInput { click() }
+                    compose.onNodeWithTag("player_more_danmaku_settings").assertIsDisplayed().performTouchInput { click() }
+                } else {
+                    compose.onNodeWithTag("player_quality").performTouchInput { click() }
+                    speedList.assertDoesNotExist()
+                    compose.onNodeWithTag("player_quality_list").assertIsDisplayed()
+                    compose.onNodeWithTag("player_danmaku_settings").performTouchInput { click() }
+                    compose.onNodeWithTag("player_quality_list").assertDoesNotExist()
+                    compose.onNodeWithTag("player_favorite_options").assertDoesNotExist()
+                    compose.onNodeWithTag("player_drama_title").assertDoesNotExist()
+                }
                 for (choice in listOf("屏幕占比_4", "字体大小_3", "不透明度_2", "移动速度_1", "文字效果_2", "弹幕密度_0")) {
                     compose.onNodeWithTag("player_danmaku_choice_$choice").performScrollTo()
                         .assertIsDisplayed().performTouchInput { click() }.assertIsSelected()
                 }
                 compose.onNodeWithTag("player_danmaku_switch").performScrollTo().assertIsOn().performTouchInput { click() }
                 compose.onNodeWithTag("player_danmaku_switch").assertIsOff()
-                compose.onNodeWithTag("player_danmaku_tab_block").performTouchInput { click() }
+                compose.onNodeWithTag("player_danmaku_tab_block").performScrollTo().performTouchInput { click() }
                 compose.onNodeWithTag("player_danmaku_block_input").performScrollTo().assertIsDisplayed()
-                compose.onNodeWithTag("player_danmaku_side_scrim").performTouchInput { click(Offset(width * .05f, height * .05f)) }
+                if (portrait) {
+                    compose.onNodeWithText("完成").performScrollTo().performTouchInput { click() }
+                } else {
+                    compose.onNodeWithTag("player_danmaku_side_scrim").performTouchInput { click(Offset(width * .05f, height * .05f)) }
+                }
                 compose.onNodeWithTag("player_danmaku_panel").assertDoesNotExist()
                 compose.onNodeWithContentDescription("开启弹幕").assertIsDisplayed()
             }
