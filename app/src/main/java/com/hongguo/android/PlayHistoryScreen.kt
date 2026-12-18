@@ -21,6 +21,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.hongguo.account.AccountState
 import com.hongguo.account.AccountViewModel
 
 @Composable
@@ -45,7 +46,7 @@ internal fun PlayHistoryScreen(state: HongguoUiState, model: HongguoViewModel) {
 
 /** 我的收藏 opened from 我的: unified favorites list across device and signed-in account. */
 @Composable
-internal fun LocalFavoritesScreen(state: HongguoUiState, model: HongguoViewModel) {
+internal fun LocalFavoritesScreen(state: HongguoUiState, model: HongguoViewModel, account: AccountState) {
     var managing by rememberSaveable(state.historyOwnerId) { mutableStateOf(false) }
     var confirmClear by rememberSaveable(state.historyOwnerId) { mutableStateOf(false) }
     val entries = state.chaseFavorites.map { it.entry }
@@ -57,7 +58,8 @@ internal fun LocalFavoritesScreen(state: HongguoUiState, model: HongguoViewModel
         LocalPageHeader("我的收藏", "local_favorites_back", model::closeMyLibrary, entries.isNotEmpty(), managing,
             { managing = !managing }, { confirmClear = true }, "favorites", showClear = canClear,
             onRefresh = if (state.historyOwnerId != null) model::reloadLibrary else null)
-        LocalLibraryList(entries, false, managing, model, Modifier.fillMaxWidth().weight(1f), state.libraryError ?: state.chaseFavoritesError)
+        LocalLibraryList(entries, false, managing, model, Modifier.fillMaxWidth().weight(1f),
+            state.libraryError ?: state.chaseFavoritesError, account)
     }
     if (confirmClear) LocalClearDialog(false, model) { confirmClear = false }
 }

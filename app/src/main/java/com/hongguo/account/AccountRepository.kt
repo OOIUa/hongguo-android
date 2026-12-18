@@ -322,10 +322,14 @@ class AccountRepository internal constructor(
     private fun cacheLocked() = disk.profile?.id?.let { disk.accounts[it] } ?: AccountCache()
     private fun showCacheLocked(state: AccountState = mutableState.value) {
         val c = cacheLocked()
-        mutableState.value = state.copy(profile = disk.profile, history = c.history, favorites = c.favorites, likes = c.likes,
+        // Keep the actual shelf and the write guard intact. A local choice only affects this account's display.
+        val visible = if (c.hiddenFavoriteIds.isEmpty()) c.favorites else c.favorites.filterNot { it.card.id in c.hiddenFavoriteIds }
+        mutableState.value = state.copy(profile = disk.profile, history = c.history, favorites = visible, likes = c.likes,
             reservations = c.reservations, reservationOnlineIds = c.reservationOnlineIds,
             reservationReleaseTexts = c.reservationReleaseTexts, syncEnabled = c.syncEnabled,
-            favoriteUncertainIds = c.favoriteAttempts.keys, pendingProgressCount = c.pending.size, lastSyncAt = c.lastSyncAt)
+            hiddenFavoriteIds = c.hiddenFavoriteIds, favoriteUncertainIds = c.favoriteAttempts.keys - c.hiddenFavoriteIds,
+            favoriteRemovalIssue = state.favoriteRemovalIssue?.takeIf { issue -> visible.any { it.card.id == issue.seriesId } },
+            pendingProgressCount = c.pending.size, lastSyncAt = c.lastSyncAt)
     }
     private fun saveLocked(next: AccountDisk): Boolean = try {
         persistence.save(next)
@@ -354,7 +358,7 @@ class AccountRepository internal constructor(
         gateway.cancelAll()
         episodeComments.cancelAll()
         mutableState.value = mutableState.value.copy(busy = false, waitingForNetwork = false, qrBytes = null, qrExpiresAt = 0, qrRemainingSeconds = 0,
-            phoneStep = PhoneStep.IDLE, phoneMasked = "", favoriteBusyIds = emptySet(),
+            phoneStep = PhoneStep.IDLE, phoneMasked = "", favoriteBusyIds = emptySet(), favoriteRemovalIssue = null,
             reservationBusyIds = emptySet(), reservationItemIds = emptyMap(), reservationResult = null)
     }
 
@@ -722,16 +726,49 @@ class AccountRepository internal constructor(
         state { it.copy(message = if (enabled) "已开启：只上报此后实际播放的进度，本机游客记录不会上传" else "已关闭播放进度上报，未发送的进度已移除") }
     }
 
+    internal fun verifyFavoriteAccount() {
+        state { it.copy(message = "正在验证账号，请在验证完成后重试。") }
+        refresh()
+    }
+
+    private fun reportFavoriteFailure(g: Long, id: String, removing: Boolean, message: String) = synchronized(lock) {
+        if (generation != g) return@synchronized
+        val current = mutableState.value
+        val entry = if (removing) current.favorites.firstOrNull { it.card.id == id } else null
+        mutableState.value = if (entry == null) current.copy(message = message)
+        else current.copy(message = null, favoriteRemovalIssue = FavoriteRemovalIssue(id, entry.card.title, message))
+    }
+
+    fun dismissFavoriteRemoval(issue: FavoriteRemovalIssue) = state {
+        if (it.favoriteRemovalIssue === issue) it.copy(favoriteRemovalIssue = null) else it
+    }
+
+    fun hideFavoriteLocally(issue: FavoriteRemovalIssue) {
+        scope.launch(io) {
+            synchronized(lock) {
+                val current = mutableState.value
+                if (current.favoriteRemovalIssue !== issue || ownerKey == null || current.favoriteBusyIds.isNotEmpty()) return@launch
+                if (cacheChange(generation) { it.copy(hiddenFavoriteIds = it.hiddenFavoriteIds + issue.seriesId) }) {
+                    state { it.copy(message = "已从本机移除《${issue.title}》") }
+                } else {
+                    reportFavoriteFailure(generation, issue.seriesId, true, "本机保存失败，请检查存储空间后重试。")
+                }
+            }
+        }
+    }
+
     fun setFavorite(card: DramaCard, add: Boolean, expectedOwner: String? = ownerKey) {
         val g: Long
         val credentials: AccountCredentials
         synchronized(lock) {
             if (expectedOwner == null || expectedOwner != ownerKey) { state { it.copy(message = "账号已变化，请重新确认收藏操作") }; return }
-            if (!validContentId(card.id) || mutableState.value.favoriteBusyIds.isNotEmpty()) return
-            if (card.id in cacheLocked().favoriteAttempts) { state { it.copy(message = "此收藏操作结果待核对，请先读取云端状态") }; return }
+            val current = mutableState.value
+            if (!validContentId(card.id) || current.favoriteBusyIds.isNotEmpty()) return
+            if (!add && card.id in current.hiddenFavoriteIds) return
+            if (card.id in current.favoriteUncertainIds) { state { it.copy(message = "此收藏操作结果待核对，请先读取云端状态") }; return }
             g = generation; credentials = disk.credentials ?: return
             favoriteRevision++
-            mutableState.value = mutableState.value.copy(favoriteBusyIds = mutableState.value.favoriteBusyIds + card.id)
+            mutableState.value = current.copy(favoriteBusyIds = setOf(card.id), favoriteRemovalIssue = null)
         }
         favoriteJobs[card.id] = scope.launch(io) {
             var submitted = false
@@ -739,7 +776,15 @@ class AccountRepository internal constructor(
             try {
                 val before = runInterruptible(io) { gateway.favoriteShelf(credentials) }.map(::favoriteEntry)
                 if (!current(g)) return@launch
-                if (!cacheChange(g) { it.copy(favorites = normalizeFavorites(before, it.favorites, card)) }) return@launch
+                // An explicit re-add first reconciles the old removal. If the server still has it, no write is needed.
+                if (!cacheChange(g) { cache ->
+                    val restoring = add && card.id in cache.hiddenFavoriteIds
+                    val shelf = cache.copy(favorites = normalizeFavorites(before, cache.favorites, card,
+                        restoredAt = if (restoring) now() else null))
+                    if (restoring) shelf.copy(
+                        hiddenFavoriteIds = cache.hiddenFavoriteIds - card.id, favoriteAttempts = cache.favoriteAttempts - card.id,
+                    ) else shelf
+                }) return@launch
                 if (before.any { it.card.id == card.id } == add) {
                     state { it.copy(message = if (add) "已收藏" else "已取消收藏") }; return@launch
                 }
@@ -759,11 +804,12 @@ class AccountRepository internal constructor(
                     if (!current(g)) return@launch
                 }
                 if (after.any { it.card.id == card.id } == add) {
-                    cacheChange(g) { it.copy(favorites = normalizeFavorites(after, it.favorites, card), favoriteAttempts = it.favoriteAttempts - card.id) }
+                    if (!cacheChange(g) { it.copy(favorites = normalizeFavorites(after, it.favorites, card), favoriteAttempts = it.favoriteAttempts - card.id) }) return@launch
                     state { it.copy(message = if (add) "已收藏" else "已取消收藏") }
                 } else {
-                    cacheChange(g) { it.copy(favorites = normalizeFavorites(after, it.favorites, card)) }
-                    state { it.copy(message = "云端未确认本次收藏变化，请点击「核对」刷新状态；不会自动重试") }
+                    if (!cacheChange(g) { it.copy(favorites = normalizeFavorites(after, it.favorites, card)) }) return@launch
+                    reportFavoriteFailure(g, card.id, !add, if (add) "云端未确认本次收藏变化，请点击「核对」刷新状态。不会自动重试。"
+                        else "已提交取消请求，云端仍显示已收藏。")
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (error: Exception) {
@@ -772,15 +818,18 @@ class AccountRepository internal constructor(
                         invalidate(g)
                     } else if (submitted && !acknowledged && error is AccountProtocolException && error.businessRefusal) {
                         // A non-zero business code on the write itself means the server rejected it cleanly; never stick in 核对.
-                        cacheChange(g) { it.copy(favoriteAttempts = it.favoriteAttempts - card.id) }
+                        if (!cacheChange(g) { it.copy(favoriteAttempts = it.favoriteAttempts - card.id) }) return@launch
                         val code = error.errorCode
-                        state { it.copy(message = when (code) {
-                            SHARK_REJECTED -> "红果风控拒绝了本次收藏（错误码 $code），未写入账号；可稍后重试"
-                            null -> "红果拒绝了本次收藏，未写入账号"
-                            else -> "红果拒绝了本次收藏（错误码 $code），未写入账号"
-                        }) }
+                        val action = if (add) "收藏" else "取消收藏"
+                        val reason = if (code == SHARK_REJECTED) "红果风控" else "红果"
+                        reportFavoriteFailure(g, card.id, !add, "${reason}拒绝了本次${action}请求" +
+                            (code?.let { "（错误码 $it）" } ?: "") + "，账号收藏未变。")
                     } else {
-                        state { it.copy(message = if (submitted) "收藏请求结果不确定，请点击「核对」确认云端状态；不会自动重试" else "无法读取云端收藏，本次未提交修改") }
+                        reportFavoriteFailure(g, card.id, !add, when {
+                            !submitted -> "无法读取云端收藏，本次未提交修改。"
+                            !add -> "暂时无法确认云端是否已取消收藏。"
+                            else -> "收藏请求结果不确定，请点击「核对」确认云端状态；不会自动重试"
+                        })
                     }
                 }
             } finally {
@@ -929,11 +978,15 @@ class AccountRepository internal constructor(
     }
 
     /** Read only. Clearing the guard permits a new explicit user action, never an automatic replay. */
-    fun resolveFavorite(seriesId: String) {
+    fun resolveFavorite(seriesId: String, issue: FavoriteRemovalIssue? = null) {
+        val removing: Boolean
         val pair = synchronized(lock) {
-            if (ownerKey == null || mutableState.value.favoriteBusyIds.isNotEmpty()) return
+            val current = mutableState.value
+            if (ownerKey == null || current.favoriteBusyIds.isNotEmpty() || seriesId in current.hiddenFavoriteIds) return
+            if (issue != null && (issue !== current.favoriteRemovalIssue || issue.seriesId != seriesId)) return
+            removing = issue != null || cacheLocked().favoriteAttempts[seriesId]?.add == false
             favoriteRevision++
-            mutableState.value = mutableState.value.copy(favoriteBusyIds = mutableState.value.favoriteBusyIds + seriesId)
+            mutableState.value = current.copy(favoriteBusyIds = setOf(seriesId), favoriteRemovalIssue = null)
             generation to (disk.credentials ?: return)
         }
         favoriteJobs[seriesId] = scope.launch(io) {
@@ -941,13 +994,21 @@ class AccountRepository internal constructor(
                 val rows = runInterruptible(io) { gateway.favoriteShelf(pair.second) }.map(::favoriteEntry)
                 if (!current(pair.first)) return@launch
                 val added = rows.any { it.card.id == seriesId }
-                cacheChange(pair.first) { it.copy(favorites = normalizeFavorites(rows, it.favorites), favoriteAttempts = it.favoriteAttempts - seriesId) }
-                state { it.copy(message = if (added) "已核对：云端当前已收藏" else "已核对：云端当前未收藏，可重新点击收藏") }
+                if (!cacheChange(pair.first) { it.copy(favorites = normalizeFavorites(rows, it.favorites), favoriteAttempts = it.favoriteAttempts - seriesId) }) return@launch
+                if (removing && added) {
+                    reportFavoriteFailure(pair.first, seriesId, true, "已核对，云端仍收藏着这部剧。")
+                } else {
+                    state { it.copy(message = when {
+                        removing -> "已核对，云端已取消收藏"
+                        added -> "已核对，云端当前已收藏"
+                        else -> "已核对，云端当前未收藏，可重新点击收藏"
+                    }) }
+                }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (error: Exception) {
                 if (current(pair.first)) {
                     if (requiresLogin(error)) invalidate(pair.first)
-                    else state { it.copy(message = "云端收藏仍未能核对，已保留待确认状态") }
+                    else reportFavoriteFailure(pair.first, seriesId, removing, "暂时无法核对云端收藏，请稍后再试。")
                 }
             } finally {
                 synchronized(lock) {
@@ -1198,12 +1259,19 @@ class AccountRepository internal constructor(
             Series(entry.card.id, entry.card.title, entry.card.cover, entry.card.summary, "全 ${entry.card.episodeCount} 集"),
             entry.episodeId, entry.episodeIndex - 1, entry.positionMs, pending.durationMs, entry.updatedAt, entry.card.episodeCount) }
         private fun normalizeHistory(rows: List<LibraryEntry>) = LibraryCodec.normalize(LibrarySnapshot(history = rows)).history
-        private fun normalizeFavorites(rows: List<LibraryEntry>, cached: List<LibraryEntry>, selected: DramaCard? = null): List<LibraryEntry> {
+        private fun normalizeFavorites(
+            rows: List<LibraryEntry>, cached: List<LibraryEntry>, selected: DramaCard? = null, restoredAt: Long? = null,
+        ): List<LibraryEntry> {
             val byId = cached.associateBy { it.card.id }
             val selectedEntry = selected?.let { LibraryEntry(it) }
             val favorites = rows.map { row ->
-                val fromCache = byId[row.card.id]?.let { row.backfillCard(it) } ?: row
-                if (selectedEntry?.card?.id == row.card.id) fromCache.backfillCard(selectedEntry) else fromCache
+                val previous = byId[row.card.id]
+                val fromCache = previous?.let { row.backfillCard(it) } ?: row
+                val isSelected = selectedEntry?.card?.id == row.card.id
+                val entry = if (isSelected) fromCache.backfillCard(selectedEntry) else fromCache
+                // A local re-add can still have an old server timestamp, outside the 200 most recent entries.
+                val stamp = maxOf(entry.updatedAt, previous?.updatedAt ?: 0L, if (isSelected) restoredAt ?: 0L else 0L)
+                if (stamp > entry.updatedAt) entry.copy(updatedAt = stamp) else entry
             }
             return LibraryCodec.normalize(LibrarySnapshot(favorites = favorites)).favorites
         }

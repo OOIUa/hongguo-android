@@ -206,6 +206,7 @@ internal object AccountDiskCodec {
         "smsRetryAt" to value.smsRetryAt,
         "accounts" to value.accounts.mapValues { (_, cache) -> mapOf(
             "library" to library(cache),
+            "hiddenFavoriteIds" to cache.hiddenFavoriteIds.filter(::validContentId),
             "reservations" to Json.parse(LibraryCodec.encode(LibrarySnapshot(history = cache.reservations))),
             "online" to cache.reservationOnlineIds.toList(),
             "releaseTexts" to cache.reservationReleaseTexts,
@@ -238,6 +239,7 @@ internal object AccountDiskCodec {
             val likes = cache["likes"]?.let { LibraryCodec.decode(Json.stringify(it)).history }.orEmpty()
             AccountCache(
                 history = library.history, favorites = library.favorites, likes = likes, reservations = reservations,
+                hiddenFavoriteIds = list(cache["hiddenFavoriteIds"]).filterIsInstance<String>().filter(::validContentId).toSet(),
                 reservationOnlineIds = list(cache["online"]).filterIsInstance<String>().filter(::validContentId).toSet(),
                 // Absent in data saved by versions before 0.7.25.
                 reservationReleaseTexts = map(cache["releaseTexts"]).entries.mapNotNull { (id, text) ->

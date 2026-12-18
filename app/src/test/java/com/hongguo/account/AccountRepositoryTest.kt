@@ -1067,7 +1067,129 @@ class AccountRepositoryTest {
         repo.setFavorite(card, true, repo.ownerKey); advanceTimeBy(700); runCurrent()
         assertTrue(repo.state.value.favorites.isEmpty())
         assertTrue(card.id in repo.state.value.favoriteUncertainIds)
+        assertNull(repo.state.value.favoriteRemovalIssue)
         assertEquals(1, api.setFavoriteCalls)
+    }
+
+    private fun TestScope.attemptRemoval(store: MemoryStore, api: Gateway): AccountRepository {
+        api.favoritesValue = listOf(CloudFavorite(series, 1700000000000))
+        val repo = repository(store, api); runCurrent()
+        repo.setFavorite(card, false); advanceTimeBy(700); runCurrent()
+        assertEquals(1, api.setFavoriteCalls)
+        return repo
+    }
+
+    @Test fun confirmedRemovalNeedsNoLocalFallback() = runTest {
+        val repo = attemptRemoval(signedStore(), Gateway())
+        assertTrue(repo.state.value.favorites.isEmpty())
+        assertNull(repo.state.value.favoriteRemovalIssue)
+    }
+
+    @Test fun hiddenRemovalSurvivesRefreshAndRestartUntilExplicitlyFavoritedAgain() = runTest {
+        for (stillOnShelf in listOf(true, false)) {
+            val store = signedStore(); val api = Gateway().apply { applyFavorite = false }
+            val repo = attemptRemoval(store, api)
+            val issue = requireNotNull(repo.state.value.favoriteRemovalIssue)
+            assertEquals(card.id, issue.seriesId)
+            assertEquals(card.title, issue.title)
+            assertEquals(card.id, repo.state.value.favorites.single().card.id)
+            assertTrue(card.id in repo.state.value.favoriteUncertainIds)
+            repo.hideFavoriteLocally(issue); runCurrent()
+            assertNull(repo.state.value.favoriteRemovalIssue)
+            assertEquals(setOf(card.id), store.value.accounts.getValue(uid).hiddenFavoriteIds)
+            repo.refresh(); runCurrent()
+            assertTrue(repo.state.value.favorites.isEmpty())
+            val restored = repository(store, api); runCurrent()
+            assertTrue(restored.state.value.favorites.isEmpty())
+            assertFalse(card.id in restored.state.value.favoriteUncertainIds)
+            assertEquals(1, api.setFavoriteCalls)
+
+            // The earlier removal may have propagated since the last refresh.
+            if (!stillOnShelf) api.favoritesValue = emptyList()
+            api.applyFavorite = true
+            restored.setFavorite(card, true); runCurrent()
+            assertEquals(if (stillOnShelf) 1 else 2, api.setFavoriteCalls)
+            assertEquals(card.id, restored.state.value.favorites.single().card.id)
+            assertTrue(store.value.accounts.getValue(uid).hiddenFavoriteIds.isEmpty())
+        }
+    }
+
+    @Test fun pendingRemovalCheckOffersLocalHideWhenStillPresentOrUnreadableWithoutReplayingWrite() = runTest {
+        for (offline in listOf(false, true)) {
+            val api = Gateway().apply { applyFavorite = false }
+            val repo = attemptRemoval(signedStore(), api)
+            val first = requireNotNull(repo.state.value.favoriteRemovalIssue)
+            repo.dismissFavoriteRemoval(first)
+            assertNull(repo.state.value.favoriteRemovalIssue)
+            if (offline) api.favoritesError = IOException("offline")
+            repo.resolveFavorite(card.id); runCurrent()
+            val current = requireNotNull(repo.state.value.favoriteRemovalIssue)
+            repo.hideFavoriteLocally(first); runCurrent()
+            assertEquals(card.id, repo.state.value.favorites.single().card.id)
+            repo.hideFavoriteLocally(current); runCurrent()
+            assertTrue(repo.state.value.favorites.isEmpty())
+            assertEquals(1, api.setFavoriteCalls)
+        }
+    }
+
+    @Test fun recheckingAnEventuallyRemovedFavoriteClosesThePromptWithoutAnotherWrite() = runTest {
+        val api = Gateway().apply { applyFavorite = false }
+        val repo = attemptRemoval(signedStore(), api)
+        val issue = requireNotNull(repo.state.value.favoriteRemovalIssue)
+        api.favoritesValue = emptyList()
+        repo.resolveFavorite(card.id, issue); runCurrent()
+        assertNull(repo.state.value.favoriteRemovalIssue)
+        assertTrue(repo.state.value.favorites.isEmpty())
+        assertTrue(repo.state.value.favoriteUncertainIds.isEmpty())
+        assertTrue(repo.state.value.hiddenFavoriteIds.isEmpty())
+        assertEquals(1, api.setFavoriteCalls)
+    }
+
+    @Test fun restoringAnOlderCloudFavoriteKeepsItWithinTheLocalShelfLimit() = runTest {
+        val api = Gateway().apply { applyFavorite = false }
+        val repo = attemptRemoval(signedStore(), api)
+        repo.hideFavoriteLocally(requireNotNull(repo.state.value.favoriteRemovalIssue)); runCurrent()
+        api.favoritesValue = (1..com.hongguo.android.LibraryCodec.MAX_ENTRIES).map {
+            CloudFavorite(Series(it.toString(), "剧集 $it"), 1700000000000L + it)
+        } + api.favoritesValue
+        repo.refresh(); runCurrent()
+        repo.setFavorite(card, true); runCurrent()
+        repo.refresh(); runCurrent()
+        assertEquals(card.id, repo.state.value.favorites.first().card.id)
+        assertEquals(1, api.setFavoriteCalls)
+    }
+
+    @Test fun refusedRemovalCanBeHiddenButDiskFailureKeepsFavoriteVisible() = runTest {
+        val store = signedStore()
+        val api = Gateway().apply { writeError = AccountProtocolException("拒绝", errorCode = 101144, businessRefusal = true) }
+        val repo = attemptRemoval(store, api)
+        val issue = requireNotNull(repo.state.value.favoriteRemovalIssue)
+        assertFalse(card.id in repo.state.value.favoriteUncertainIds)
+        store.failSave = true
+        repo.hideFavoriteLocally(issue); runCurrent()
+        assertTrue(store.value.accounts.getValue(uid).hiddenFavoriteIds.isEmpty())
+        assertEquals(card.id, repo.state.value.favorites.single().card.id)
+        assertEquals(1, api.setFavoriteCalls)
+    }
+
+    @Test fun switchingAccountsInvalidatesLocalRemovalPromptForTheSameSeries() = runTest {
+        val api = Gateway().apply { applyFavorite = false }
+        val repo = attemptRemoval(signedStore(), api)
+        val first = requireNotNull(repo.state.value.favoriteRemovalIssue)
+        api.profileValue = CloudProfile("7000000000000000002", "另一账号")
+        repo.completeWebLogin("sessionid=other-fixture"); runCurrent()
+        assertEquals(api.profileValue.id, repo.state.value.profile?.id)
+        assertNull(repo.state.value.favoriteRemovalIssue)
+        repo.setFavorite(card, false); advanceTimeBy(700); runCurrent()
+        val second = requireNotNull(repo.state.value.favoriteRemovalIssue)
+        repo.hideFavoriteLocally(first); runCurrent()
+        assertEquals(card.id, repo.state.value.favorites.single().card.id)
+        repo.hideFavoriteLocally(second); runCurrent()
+        assertTrue(repo.state.value.favorites.isEmpty())
+        api.profileValue = CloudProfile(uid, "测试账号")
+        repo.completeWebLogin("sessionid=original-fixture"); runCurrent()
+        assertEquals(card.id, repo.state.value.favorites.single().card.id)
+        assertEquals(2, api.setFavoriteCalls)
     }
 
     @Test fun favoriteBusinessRefusalClearsUncertainGuardAndReportsCode() = runTest {

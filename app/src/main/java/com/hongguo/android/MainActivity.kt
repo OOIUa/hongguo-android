@@ -165,8 +165,8 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(accountState.message, accountMessageInline, state.playerOpen) {
                     val msg = accountState.message ?: return@LaunchedEffect
                     if (!state.playerOpen && !accountMessageInline) {
-                        accountModel.consumeMessage()
                         snackbar.showSnackbar(msg, duration = SnackbarDuration.Short)
+                        accountModel.consumeMessage()
                     }
                 }
                 BackHandler(enabled = state.playerOpen || state.selectedCard != null || state.tab != AppTab.HOME) {
@@ -386,7 +386,7 @@ class MainActivity : ComponentActivity() {
                                 AppTab.WATCH_STATS -> WatchStatsScreen(model.watchStats, model::closeWatchStats)
                                 AppTab.RESERVATIONS -> MyReservationsScreen(accountModel, model)
                                 AppTab.PLAY_HISTORY -> PlayHistoryScreen(tabState, model)
-                                AppTab.LOCAL_FAVORITES -> LocalFavoritesScreen(tabState, model)
+                                AppTab.LOCAL_FAVORITES -> LocalFavoritesScreen(tabState, model, accountState)
                             }
                             }
                         }
@@ -490,6 +490,8 @@ class MainActivity : ComponentActivity() {
                 // A startup update prompt waits until the theme picker has been answered, so two dialogs never stack.
                 UpdateDialogs(updateState, updateModel, this@MainActivity, deferred = state.themeOnboardingPending)
                 ReservationResultDialog(accountState.reservationResult, accountModel::consumeReservationResult)
+                FavoriteRemovalDialog(accountState.favoriteRemovalIssue, accountModel::hideFavoriteLocally,
+                    accountModel::recheckFavoriteRemoval, accountModel::dismissFavoriteRemoval)
                 }
             }
         }

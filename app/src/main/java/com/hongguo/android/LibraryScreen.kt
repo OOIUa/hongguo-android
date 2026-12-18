@@ -26,6 +26,7 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -53,6 +54,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -426,6 +429,7 @@ private fun CinemaChasePage(
                             progressEntry = progress.copy(card = card),
                             following = follow,
                             history = history,
+                            account = account,
                             managing = managing,
                             itemTag = "${itemPrefix}_item_$index",
                             removeTag = "${itemPrefix}_remove_$index",
@@ -456,6 +460,7 @@ private fun CinemaPosterTile(
     progressEntry: LibraryEntry,
     following: FollowingEntry?,
     history: Boolean,
+    account: AccountState,
     managing: Boolean,
     itemTag: String,
     removeTag: String,
@@ -527,8 +532,8 @@ private fun CinemaPosterTile(
                 )
             }
             if (managing) {
-                RemoveBadge(
-                    description = if (history) "从本设备移除《${card.title}》的观看记录" else "取消收藏《${card.title}》",
+                LibraryRemoveBadge(
+                    card, history, account,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .testTag(removeTag),
@@ -597,6 +602,27 @@ internal fun libraryPositionLabel(positionMs: Long): String {
     return String.format(Locale.ROOT, "%02d:%02d", seconds / 60, seconds % 60)
 }
 
+@Composable
+internal fun LibraryRemoveBadge(
+    card: DramaCard, history: Boolean, account: AccountState?, modifier: Modifier, onClick: () -> Unit,
+) {
+    val busy = !history && account?.favoriteBusyIds?.contains(card.id) == true
+    val uncertain = !history && account?.favoriteUncertainIds?.contains(card.id) == true
+    if (!busy && !uncertain) {
+        RemoveBadge(if (history) "从本设备移除《${card.title}》的观看记录" else "取消收藏《${card.title}》", modifier, onClick)
+        return
+    }
+    Box(modifier.size(48.dp).clickable(enabled = !busy, role = Role.Button, onClick = onClick).semantics {
+        contentDescription = if (busy) "正在同步《${card.title}》的收藏状态" else "核对《${card.title}》的收藏状态"
+    },
+        contentAlignment = Alignment.Center) {
+        Surface(shape = RoundedCornerShape(16.dp), color = Color.Black.copy(alpha = .72f)) {
+            if (busy) CircularProgressIndicator(Modifier.padding(8.dp).size(16.dp), color = Color.White, strokeWidth = 2.dp)
+            else Text("核对", color = Color.White, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp))
+        }
+    }
+}
+
 /** The unified history and local favorites pages share this three-column grid. */
 @Composable
 internal fun LocalLibraryList(
@@ -606,6 +632,7 @@ internal fun LocalLibraryList(
     model: HongguoViewModel,
     modifier: Modifier,
     error: String? = null,
+    account: AccountState? = null,
 ) {
     val kind = if (history) "history" else "favorites"
     val itemPrefix = if (history) "history" else "favorite"
@@ -637,8 +664,8 @@ internal fun LocalLibraryList(
                         showProgress = history,
                         onOpen = { model.openLibrary(entry) },
                         badge = {
-                            if (managing) RemoveBadge(
-                                if (history) "从本设备移除《${entry.card.title}》的观看记录" else "取消收藏${entry.card.title}",
+                            if (managing) LibraryRemoveBadge(
+                                entry.card, history, account,
                                 Modifier.align(Alignment.TopEnd).testTag("${itemPrefix}_remove_$index"),
                             ) {
                                 if (history) model.removeHistory(entry.card.id) else model.removeFavorite(entry.card)

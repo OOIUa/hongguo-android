@@ -34,13 +34,28 @@ class AccountDiskCodecTest {
         val entry = LibraryEntry(DramaCard("7300000000000000001", "甲", "", 80, ""),
             "7400000000000000001", 4, 9999, 1700000000000)
         val source = AccountDisk(AccountCredentials("sessionid=opaque-fixture"), CloudProfile(uid, "测试"),
-            mapOf(uid to AccountCache(history = listOf(entry)), other to AccountCache()))
+            mapOf(uid to AccountCache(history = listOf(entry), hiddenFavoriteIds = setOf(entry.card.id)), other to AccountCache()))
         val decoded = AccountDiskCodec.decode(AccountDiskCodec.encode(source))
         assertEquals(source, decoded)
         assertEquals(uid, decoded.profile?.id)
         assertEquals(setOf(uid, other), decoded.accounts.keys)
         assertEquals(entry, decoded.accounts.getValue(uid).history.single())
+        assertEquals(setOf(entry.card.id), decoded.accounts.getValue(uid).hiddenFavoriteIds)
+        assertTrue(decoded.accounts.getValue(other).hiddenFavoriteIds.isEmpty())
         assertTrue(decoded.accounts.getValue(other).history.isEmpty())
+    }
+
+    @Test fun hiddenFavoritesDefaultToEmptyForOldCachesAndAcceptOnlyValidContentIdStrings() {
+        val uid = "AbC_business-Id"
+        val id = "7300000000000000001"
+        val longId = "9".repeat(30)
+        fun decode(cache: Map<String, Any>) = AccountDiskCodec.decode(Json.stringify(mapOf(
+            "version" to 1, "accounts" to mapOf(uid to cache),
+        ))).accounts.getValue(uid)
+        val legacy = mapOf("syncEnabled" to true)
+        assertEquals(AccountCache(syncEnabled = true), decode(legacy))
+        val ids = listOf(id, id, longId, uid, "0", "000", "9".repeat(31), "-1", "1.2", "reservation:123", 123)
+        assertEquals(setOf(id, longId), decode(legacy + ("hiddenFavoriteIds" to ids)).hiddenFavoriteIds)
     }
 
     @Test fun opaqueAccountKeysDoNotRelaxNumericContentKeys() {

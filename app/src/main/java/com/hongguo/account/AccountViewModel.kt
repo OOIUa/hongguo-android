@@ -95,6 +95,9 @@ class AccountViewModel internal constructor(
     fun setSyncEnabled(enabled: Boolean) = repository.setSyncEnabled(enabled)
     fun setFavorite(card: DramaCard, add: Boolean, expectedOwner: String? = ownerKey) = repository.setFavorite(card, add, expectedOwner)
     fun resolveFavorite(seriesId: String) = repository.resolveFavorite(seriesId)
+    fun recheckFavoriteRemoval(issue: FavoriteRemovalIssue) = repository.resolveFavorite(issue.seriesId, issue)
+    fun hideFavoriteLocally(issue: FavoriteRemovalIssue) = repository.hideFavoriteLocally(issue)
+    fun dismissFavoriteRemoval(issue: FavoriteRemovalIssue) = repository.dismissFavoriteRemoval(issue)
     fun reserve(work: RelatedWork, expectedOwner: String? = ownerKey) = repository.reserve(work, expectedOwner)
     fun cancelReservation(card: DramaCard, expectedOwner: String? = ownerKey, origin: ReservationOrigin = ReservationOrigin.DEFAULT) =
         repository.cancelReservation(card, expectedOwner, origin)

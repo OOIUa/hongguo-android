@@ -2,7 +2,9 @@ package com.hongguo.android
 
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
@@ -20,8 +22,44 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hongguo.account.AccountState
 import com.hongguo.account.AccountViewModel
+import com.hongguo.account.FavoriteRemovalIssue
 import com.hongguo.account.ReservationResult
 import com.hongguo.account.protocol.ReservationOrigin
+
+@Composable
+internal fun FavoriteRemovalDialog(
+    issue: FavoriteRemovalIssue?,
+    onHide: (FavoriteRemovalIssue) -> Unit,
+    onRecheck: (FavoriteRemovalIssue) -> Unit,
+    onDismiss: (FavoriteRemovalIssue) -> Unit,
+) {
+    if (issue == null) return
+    AlertDialog(
+        modifier = Modifier.testTag("favorite_removal_dialog"),
+        onDismissRequest = { onDismiss(issue) },
+        title = { Text("收藏仍在列表中") },
+        text = {
+            Text(
+                "《${issue.title}》\n${issue.message}\n\n你可以只在本机为当前账号隐藏此剧，不影响云端收藏。重新收藏即可恢复。",
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                fontSize = 14.sp, lineHeight = 21.sp,
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = { onHide(issue) }, modifier = Modifier.testTag("favorite_removal_hide")) {
+                Text("仅从本机移除")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = { onDismiss(issue) }, modifier = Modifier.testTag("favorite_removal_dismiss")) {
+                Text("取消")
+            }
+            TextButton(onClick = { onRecheck(issue) }, modifier = Modifier.testTag("favorite_removal_recheck")) {
+                Text("核对云端")
+            }
+        },
+    )
+}
 
 /** Owned by the app shell so scrolling or leaving a detail page cannot hide the result. */
 @Composable

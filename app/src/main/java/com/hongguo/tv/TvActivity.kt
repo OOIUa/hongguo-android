@@ -229,6 +229,8 @@ private fun TelevisionApp(activity: ComponentActivity, model: HongguoViewModel) 
     }
     TvUpdateDialog(updateState, updateModel, activity)
     ReservationResultDialog(accountState.reservationResult, account::consumeReservationResult)
+    FavoriteRemovalDialog(accountState.favoriteRemovalIssue, account::hideFavoriteLocally,
+        account::recheckFavoriteRemoval, account::dismissFavoriteRemoval)
 }
 
 @Composable

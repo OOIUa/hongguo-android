@@ -334,7 +334,7 @@ class HongguoViewModel internal constructor(application: Application, castTransp
     private var lastRenderedRequest: Long? = null
     private data class AccountLibrary(
         val owner: String?, val history: List<LibraryEntry>, val favorites: List<LibraryEntry>,
-        val historyError: String?, val favoritesError: String?,
+        val historyError: String?, val favoritesError: String?, val hiddenFavoriteIds: Set<String>,
     )
     private var lastLibraryRefreshOwner: String? = null
     private var lastLibraryRefreshAt = 0L
@@ -503,15 +503,18 @@ class HongguoViewModel internal constructor(application: Application, castTransp
                 }
                 val personal = owner?.let { withContext(Dispatchers.IO) { library.forHistoryOwner(it) }.state } ?: flowOf(null)
                 val accountLibrary = accounts.state.map {
-                    AccountLibrary(it.profile?.id, it.history, it.favorites, it.historyError, it.favoritesError)
+                    AccountLibrary(it.profile?.id, it.history, it.favorites, it.historyError, it.favoritesError, it.hiddenFavoriteIds)
                 }.distinctUntilChanged()
                 combine(library.state, personal, accountLibrary) { device, scoped, account ->
                     Triple(device, scoped, account)
                 }.collectLatest { (device, scoped, account) ->
                     if (account.owner == owner && accounts.state.value.profile?.id == owner) {
+                        // An overlapping guest copy must not bring back a hidden title for this account.
+                        val localFavorites = if (account.hiddenFavoriteIds.isEmpty()) device.favorites
+                            else device.favorites.filterNot { it.card.id in account.hiddenFavoriteIds }
                         val (history, chaseFavorites) = withContext(Dispatchers.Default) {
                             LibraryCodec.mergedHistory(device, scoped, account.history) to
-                                LibraryCodec.mergedFavorites(device.favorites, if (owner == null) emptyList() else account.favorites)
+                                LibraryCodec.mergedFavorites(localFavorites, if (owner == null) emptyList() else account.favorites)
                         }
                         if (accounts.state.value.profile?.id == owner) {
                             mutableState.update {
@@ -521,7 +524,7 @@ class HongguoViewModel internal constructor(application: Application, castTransp
                                         (entry.episodeId == closing.episodeId && entry.positionMs == closing.positionMs &&
                                             entry.completed == closing.completed))
                                 }
-                                it.copy(favorites = device.favorites, chaseFavorites = chaseFavorites,
+                                it.copy(favorites = localFavorites, chaseFavorites = chaseFavorites,
                                     chaseFavoritesError = account.favoritesError.takeIf { owner != null }, history = history,
                                     historyOwnerId = owner, historyError = account.historyError,
                                     immersiveResume = closing?.takeUnless { synced },
@@ -876,17 +879,17 @@ class HongguoViewModel internal constructor(application: Application, castTransp
         val acc = accounts.state.value
         val owner = accounts.ownerKey
         val signedIn = acc.sessionStatus == AccountSessionStatus.LOGGED_IN && acc.profile != null && owner != null
+        if (target.id in acc.hiddenFavoriteIds) {
+            if (signedIn) accounts.setFavorite(target, add = true, expectedOwner = owner)
+            else accounts.verifyFavoriteAccount()
+            return
+        }
         if (target.id in acc.favoriteUncertainIds) {
-            if (signedIn) {
-                accounts.resolveFavorite(target.id)
-            } else {
-                accounts.refresh()
-            }
+            if (signedIn) accounts.resolveFavorite(target.id) else accounts.verifyFavoriteAccount()
             return
         }
         val onDevice = state.value.favorites.any { it.card.id == target.id }
-        val inAccount = state.value.historyOwnerId != null &&
-            (acc.favorites.any { it.card.id == target.id } || target.id in acc.favoriteUncertainIds)
+        val inAccount = state.value.historyOwnerId != null && acc.favorites.any { it.card.id == target.id }
         if (onDevice || inAccount) {
             removeFavorite(target)
         } else if (signedIn) {
@@ -899,16 +902,21 @@ class HongguoViewModel internal constructor(application: Application, castTransp
     /** Removes a favorite from both device and signed-in account so no ghost copy remains. */
     fun removeFavorite(card: DramaCard) {
         val acc = accounts.state.value
+        if (state.value.historyOwnerId != acc.profile?.id || card.id in acc.hiddenFavoriteIds) return
         val owner = accounts.ownerKey
         val signedIn = acc.sessionStatus == AccountSessionStatus.LOGGED_IN && acc.profile != null && owner != null
-        val onDevice = state.value.favorites.any { it.card.id == card.id }
-        val inAccount = state.value.historyOwnerId != null &&
-            (acc.favorites.any { it.card.id == card.id } || card.id in acc.favoriteUncertainIds)
-        if (onDevice) library.removeFavorite(card.id)
-        if (inAccount && signedIn) {
-            if (card.id in acc.favoriteUncertainIds) accounts.resolveFavorite(card.id)
-            else accounts.setFavorite(card, add = false, expectedOwner = owner)
+        val uncertain = card.id in acc.favoriteUncertainIds
+        val inAccount = acc.favorites.any { it.card.id == card.id }
+        if ((inAccount || uncertain) && !signedIn) {
+            accounts.verifyFavoriteAccount()
+            return
         }
+        if (uncertain) {
+            accounts.resolveFavorite(card.id)
+            return
+        }
+        if (state.value.favorites.any { it.card.id == card.id }) library.removeFavorite(card.id)
+        if (inAccount) accounts.setFavorite(card, add = false, expectedOwner = owner)
     }
     fun removeHistory(id: String) {
         val view = state.value
