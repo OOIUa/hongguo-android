@@ -10,6 +10,8 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -25,6 +27,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -33,6 +36,9 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
@@ -181,8 +187,22 @@ internal fun animatedTabSize(selected: Boolean, on: TextUnit, off: TextUnit): Te
     return size.sp
 }
 
+/** Measure at full size and scale about the centre so the other home tabs stay in place. */
+@Composable
+internal fun HomeFeedLabel(
+    feed: HomeFeed, selected: Boolean, color: Color, selectedSize: TextUnit, selectedWeight: FontWeight,
+    style: TextStyle = LocalTextStyle.current,
+) {
+    val idleScale = with(LocalDensity.current) { 15.sp.toPx() / selectedSize.toPx() }
+    val scale by animateFloatAsState(if (selected) 1f else idleScale,
+        spring(dampingRatio = .8f, stiffness = Spring.StiffnessMediumLow), label = "home_tab_scale")
+    Text(feed.channelLabel, Modifier.graphicsLayer { scaleX = scale; scaleY = scale },
+        color = color, fontSize = selectedSize, fontWeight = if (selected) selectedWeight else FontWeight.Medium,
+        style = style, maxLines = 1)
+}
+
 /** Left-to-right order shared by the home tabs and horizontal swipes. */
-internal val HomeFeedOrder = listOf(HomeFeed.LATEST, HomeFeed.LIVE_ACTION, HomeFeed.COMIC, HomeFeed.GUESS)
+internal val HomeFeedOrder = listOf(HomeFeed.LIVE_ACTION, HomeFeed.COMIC, HomeFeed.GUESS)
 
 @Composable
 internal fun Modifier.revealSelectedHomeFeed(selected: Boolean): Modifier {

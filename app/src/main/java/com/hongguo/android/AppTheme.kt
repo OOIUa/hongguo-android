@@ -44,7 +44,7 @@ import androidx.core.graphics.drawable.toDrawable
 enum class AppThemeStyle(val key: String, val label: String, val summary: String) {
     WARM("warm", "暖白精修", "温暖留白的经典布局：推荐位、继续观看横滑和三列封面，适合日常找剧。"),
     IMMERSIVE("immersive", "沉浸暗场", "竖屏沉浸布局：首页上下滑动刷剧，发现看榜单，片单页接着看。"),
-    CARDS("cards", "内容卡片", "切换推荐、新剧和漫剧频道，用双列卡片浏览剧集。");
+    CARDS("cards", "内容卡片", "切换真人剧、漫剧和推荐频道，用双列卡片浏览剧集。");
 
     companion object {
         fun fromKey(key: String?): AppThemeStyle = entries.firstOrNull { it.key == key } ?: IMMERSIVE

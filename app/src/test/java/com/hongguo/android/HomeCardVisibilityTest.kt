@@ -14,7 +14,7 @@ class HomeCardVisibilityTest {
         for (feed in listOf(HomeFeed.GUESS, HomeFeed.LIVE_ACTION, HomeFeed.COMIC)) {
             assertTrue(state.copy(homeFeed = feed).canReportHomeCards())
         }
-        assertFalse(state.copy(homeFeed = HomeFeed.LATEST).canReportHomeCards())
+        assertFalse(state.copy(homeFeed = HomeFeed.RECOMMEND).canReportHomeCards())
         assertFalse(state.copy(home = FeedState()).canReportHomeCards())
         assertFalse(state.copy(tab = AppTab.SEARCH).canReportHomeCards())
         assertFalse(state.copy(selectedCard = home.items.first()).canReportHomeCards())

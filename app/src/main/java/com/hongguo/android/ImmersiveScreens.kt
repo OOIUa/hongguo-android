@@ -397,12 +397,6 @@ internal fun ImmersiveHome(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     HomeFeedOrder.forEach { feed ->
-                        val label = when (feed) {
-                            HomeFeed.LATEST -> "最新"
-                            HomeFeed.LIVE_ACTION -> "真人剧"
-                            HomeFeed.COMIC -> "漫剧"
-                            else -> "推荐"
-                        }
                         val selected = state.homeFeed == feed
                         val color by animatedTabColor(selected, Color.White, Color.White.copy(alpha = 0.60f))
                         Box(
@@ -415,14 +409,8 @@ internal fun ImmersiveHome(
                                 .testTag("immersive_feed_${feed.name.lowercase()}"),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Text(
-                                text = label,
-                                color = color,
-                                fontSize = animatedTabSize(selected, 17.sp, 15.sp),
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                style = TextStyle(shadow = FeedTextShadow),
-                                maxLines = 1,
-                            )
+                            HomeFeedLabel(feed, selected, color, 17.sp, FontWeight.Bold,
+                                style = TextStyle(shadow = FeedTextShadow))
                         }
                     }
                 }

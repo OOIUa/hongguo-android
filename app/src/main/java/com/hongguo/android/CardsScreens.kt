@@ -188,20 +188,13 @@ private fun CardsHomeChannels(state: HongguoUiState, model: HongguoViewModel) {
         .slidingIndicator(tabs, state.homeFeed, Orange, width = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.Bottom) {
         HomeFeedOrder.forEach { feed ->
-            val label = when (feed) {
-                HomeFeed.LATEST -> "新剧"
-                HomeFeed.LIVE_ACTION -> "真人剧"
-                HomeFeed.COMIC -> "漫剧"
-                else -> "推荐"
-            }
             val selected = state.homeFeed == feed
             val color by animatedTabColor(selected, Ink, Muted)
             Column(Modifier.tabAnchor(tabs, feed).revealSelectedHomeFeed(selected)
                 .quietSelectable(selected) { model.selectHomeFeed(feed) }
                 .heightIn(min = 48.dp).testTag("cards_feed_${feed.name.lowercase()}"),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.Bottom)) {
-                Text(label, color = color, fontSize = animatedTabSize(selected, 19.sp, 15.sp),
-                    fontWeight = if (selected) FontWeight.Black else FontWeight.Medium, maxLines = 1)
+                HomeFeedLabel(feed, selected, color, 19.sp, FontWeight.Black)
                 Spacer(Modifier.height(3.dp))
             }
         }
@@ -231,7 +224,6 @@ private fun CardsHomeRanking(
     Surface(color = CardSurface, shape = RoundedCornerShape(14.dp), modifier = Modifier.testTag("cards_ranking")) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
             Text(when (state.homeFeed) {
-                HomeFeed.LATEST -> "新剧榜"
                 HomeFeed.LIVE_ACTION -> "真人剧"
                 HomeFeed.COMIC -> "漫剧"
                 else -> "为你推荐"

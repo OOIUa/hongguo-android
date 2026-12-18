@@ -16,14 +16,13 @@ import kotlinx.coroutines.flow.collectLatest
 
 internal val HomeFeed.channelLabel: String
     get() = when (this) {
-        HomeFeed.LATEST -> "最新短剧"
         HomeFeed.LIVE_ACTION -> "真人剧"
         HomeFeed.COMIC -> "漫剧"
         else -> "推荐"
     }
 
 internal val HomeFeed.loadingLabel: String
-    get() = if (this == HomeFeed.LATEST) "正在加载最新短剧…" else "正在查找新${channelLabel}…"
+    get() = "正在查找新${channelLabel}…"
 
 internal fun HongguoUiState.canReportHomeCards(): Boolean =
     tab == AppTab.HOME && selectedCard == null && !playerOpen && !themeOnboardingPending &&

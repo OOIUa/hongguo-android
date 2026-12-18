@@ -38,10 +38,10 @@ class DiscoveryFlowTest {
             assertTrue(model.state.value.home.nextOffset > previous.nextOffset || !model.state.value.home.hasMore)
             assertEquals(model.state.value.home.items.size, model.state.value.home.items.distinctBy { it.id }.size)
         }
-        compose.onNodeWithTag("home_feed_latest").performClick()
+        compose.onNodeWithTag("home_feed_live_action").performClick()
         compose.waitUntil(120_000) { model.state.value.home.loaded && !model.state.value.home.loading }
         assertNull(model.state.value.home.error)
-        assertTrue("Latest short dramas must be real data", model.state.value.home.items.isNotEmpty())
+        assertTrue("Live action dramas must be real data", model.state.value.home.items.isNotEmpty())
         compose.onNodeWithTag("home_feed_comic").performClick()
         compose.waitUntil(120_000) { model.state.value.home.loaded && !model.state.value.home.loading }
         assertNull(model.state.value.home.error)
@@ -111,7 +111,7 @@ class HomeChannelsTest {
         lateinit var model: HongguoViewModel
         compose.runOnIdle { model = ViewModelProvider(compose.activity)[HongguoViewModel::class.java] }
         compose.setContent {
-            HongguoTheme(style = theme.value, applyToWindow = false) {
+            PortraitChannelTestContent(theme.value) {
                 when (theme.value) {
                     AppThemeStyle.WARM -> HomeScreen(state.value, model)
                     AppThemeStyle.IMMERSIVE -> ImmersiveHome(state.value, model)
@@ -124,13 +124,20 @@ class HomeChannelsTest {
                 theme.value = style
                 state.value = state.value.copy(homeFeed = HomeFeed.GUESS)
             }
-            compose.onNodeWithTag("${prefix}_feed_latest").assertExists()
-            compose.onNodeWithTag("${prefix}_feed_comic").assertExists()
-            compose.onNodeWithTag("${prefix}_feed_guess").assertIsSelected()
+            compose.onNodeWithTag("${prefix}_feed_latest").assertDoesNotExist()
             compose.onNodeWithTag("${prefix}_feed_recommend").assertDoesNotExist()
-            compose.onNodeWithTag("${prefix}_feed_live_action").assertIsDisplayed().assertTextEquals("真人剧")
-            compose.runOnIdle { state.value = state.value.copy(homeFeed = HomeFeed.LIVE_ACTION) }
-            compose.onNodeWithTag("${prefix}_feed_live_action").assertIsSelected()
+            fun tab(feed: HomeFeed) = compose.onNodeWithTag("${prefix}_feed_${feed.name.lowercase()}")
+            tab(HomeFeed.GUESS).assertIsSelected().assertTextEquals("推荐")
+            tab(HomeFeed.COMIC).assertTextEquals("漫剧")
+            tab(HomeFeed.LIVE_ACTION).assertTextEquals("真人剧")
+            val centres = HomeFeedOrder.associateWith { tab(it).assertIsDisplayed().fetchSemanticsNode().boundsInRoot.center.x }
+            for (feed in HomeFeedOrder) {
+                compose.runOnIdle { state.value = state.value.copy(homeFeed = feed) }
+                tab(feed).assertIsSelected()
+                centres.forEach { (channel, x) ->
+                    assertEquals("$style $channel moved on selecting $feed", x, tab(channel).fetchSemanticsNode().boundsInRoot.center.x, 1f)
+                }
+            }
         }
     }
 }

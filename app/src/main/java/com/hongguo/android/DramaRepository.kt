@@ -118,10 +118,6 @@ class DramaRepository {
                     DiscoveryMapper.page(page.items, page.hasMore, page.nextSkip, start, seen)
                 }
                 HomeFeed.GUESS -> throw IllegalStateException("猜你喜欢由账号推荐流分页加载")
-                HomeFeed.LATEST -> {
-                    val page = Client.latestPage("short_play", false, DiscoveryMapper.PAGE_SIZE, start == 0, seen, start)
-                    DiscoveryMapper.page(page.items, page.hasMore, page.nextSkip, start, seen)
-                }
                 HomeFeed.COMIC -> {
                     val page = Client.rankPage("recommend", DiscoveryMapper.PAGE_SIZE, start, historyIds)
                     // HomeChannelPager filters against the preceding single-column cards. A whole

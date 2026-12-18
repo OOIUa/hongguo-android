@@ -146,7 +146,7 @@ class HomeChannelPagerTest {
         }
         val first = pager()
         assertFalse(first.supports(HomeFeed.GUESS))
-        assertFalse(first.supports(HomeFeed.LATEST))
+        assertFalse(first.supports(HomeFeed.RECOMMEND))
         assertEquals(listOf("1", "2"), first.refresh(live))
         assertEquals(listOf("2", "3"), first.refresh(comic))
         assertEquals(listOf("1", "2"), first.refresh(live, "account:a"))
