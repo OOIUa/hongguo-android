@@ -1874,7 +1874,7 @@ internal fun PlayerTopBar(
             if (onCast != null) CastButton(onCast)
             if (onPictureInPicture != null) IconButton(onClick = onPictureInPicture,
                 modifier = Modifier.testTag("player_pip").semantics { contentDescription = "小窗播放" }) {
-                Icon(AppIcons.PictureInPicture, null, tint = Color.White, modifier = Modifier.size(23.dp))
+                Icon(AppIcons.PictureInPicture, null, tint = Color.White, modifier = Modifier.size(24.dp))
             }
             if (onFavorites != null) IconButton(onClick = onFavorites,
                 modifier = Modifier.testTag("player_favorite_options").semantics { contentDescription = if (favorite) "取消收藏" else "收藏" }) {

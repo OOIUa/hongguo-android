@@ -94,7 +94,8 @@ internal val CastIcon by lazy {
 @Composable
 internal fun CastButton(onClick: () -> Unit) {
     IconButton(onClick, Modifier.testTag("player_cast").semantics { contentDescription = "电视投屏" }) {
-        Icon(CastIcon, null, Modifier.size(24.dp), tint = Color.White)
+        // Cast has less inset than PictureInPicture. Both should draw a 20 × 16 dp screen.
+        Icon(CastIcon, null, Modifier.size(22.dp), tint = Color.White)
     }
 }
 

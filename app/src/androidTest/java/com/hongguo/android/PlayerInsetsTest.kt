@@ -16,10 +16,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -43,6 +48,52 @@ class PlayerInsetsTest {
     @Test fun landscapeTopControlsStaySafeWhenStatusBarsHideAndReappear() = assertStableSystemInsets(
         ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE, Configuration.ORIENTATION_LANDSCAPE,
     )
+
+    @Test fun landscapeCastAndPipMatchVisuallyAndHandleSeparateTaps() {
+        compose.activityRule.scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
+        compose.waitUntil(10_000) { compose.activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE }
+        val actions = mutableListOf<String>()
+        compose.setContent {
+            MaterialTheme {
+                Box(Modifier.fillMaxSize().background(Color.Black)) {
+                    PlayerTopBar(3, 86, {}, {}, title = "横屏播放", onCast = { actions.add("cast") },
+                        onPictureInPicture = { actions.add("pip") }, onMore = {})
+                }
+            }
+        }
+        val cast = bounds("player_cast")
+        val pip = bounds("player_pip")
+        assertEquals(cast.size, pip.size)
+        assertEquals(cast.center.y, pip.center.y, 1f)
+        assertTrue(cast.right <= pip.left && pip.right <= bounds("player_episode_picker").left)
+
+        // Compare the painted pixels, since equal button sizes can still hide different icon insets.
+        fun iconBounds(tag: String): Rect {
+            val pixels = compose.onNodeWithTag(tag).captureToImage().toPixelMap()
+            var left = pixels.width
+            var top = pixels.height
+            var right = 0
+            var bottom = 0
+            for (y in 0 until pixels.height) for (x in 0 until pixels.width) {
+                if (pixels[x, y].green <= .5f) continue
+                left = minOf(left, x)
+                top = minOf(top, y)
+                right = maxOf(right, x + 1)
+                bottom = maxOf(bottom, y + 1)
+            }
+            assertTrue("$tag must draw an icon", left < right && top < bottom)
+            return Rect(left.toFloat(), top.toFloat(), right.toFloat(), bottom.toFloat())
+        }
+        val castIcon = iconBounds("player_cast")
+        val pipIcon = iconBounds("player_pip")
+        val tolerance = with(compose.density) { 1.dp.toPx() }
+        assertEquals(castIcon.width, pipIcon.width, tolerance)
+        assertEquals(castIcon.height, pipIcon.height, tolerance)
+        assertEquals(castIcon.center.y, pipIcon.center.y, tolerance)
+        compose.onNodeWithTag("player_cast").performTouchInput { click() }
+        compose.onNodeWithTag("player_pip").performTouchInput { click() }
+        compose.runOnIdle { assertEquals(listOf("cast", "pip"), actions) }
+    }
 
     @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
     private fun assertStableSystemInsets(requestedOrientation: Int, expectedOrientation: Int) {
