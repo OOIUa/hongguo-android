@@ -58,8 +58,7 @@ class EpisodeSwitchFrameTest {
             assertTrue("The fixture must paint a non-black frame: $before", before > 40)
 
             val portrait = compose.activity.resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
-            // In portrait the label is a child of the clickable episode picker.
-            val label = compose.onNodeWithTag("player_episode_label", useUnmergedTree = true)
+            val label = compose.onNodeWithTag("player_episode_label")
             fun startSwitch(position: Int) {
                 compose.runOnIdle {
                     val old = state.value
@@ -87,7 +86,7 @@ class EpisodeSwitchFrameTest {
             compose.onNodeWithTag("episode_placeholder_64").assertIsDisplayed()
             compose.runOnIdle { state.value = state.value.copy(firstFrameRendered = true) }
             compose.onNodeWithTag("episode_placeholder_64").assertDoesNotExist()
-            if (portrait) label.assertTextEquals("64 / 64")
+            if (portrait) label.assertTextEquals("第 64 集")
             else compose.onNodeWithText("第 64 集 / 共 64 集").assertIsDisplayed()
             compose.runOnIdle {
                 assertSame(player, compose.activity.window.decorView.allViews.filterIsInstance<PlayerView>().single().player)

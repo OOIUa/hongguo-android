@@ -3,17 +3,28 @@ package com.hongguo.android
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.requiredWidth
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.ViewModelProvider
@@ -27,6 +38,30 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class PortraitPlayerStatusBarTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+
+    @Test fun narrowPickerKeepsThreeDigitUpdateVisibleWithLargeText() {
+        val detail = DramaDetail("narrow", "连载剧", "", "", listOf(Episode("123", 123, "第 123 集")),
+            serializing = true)
+        compose.activityRule.scenario.onActivity { activity ->
+            activity.setContent {
+                HongguoTheme(applyToWindow = false) {
+                    CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 1.3f)) {
+                        Box(Modifier.requiredWidth(320.dp)) {
+                            PortraitPlayerBottomBar(
+                                detail = detail, offline = false, danmakuEnabled = true,
+                                speedLabel = "1.25×", showSpeed = false, onTitle = {}, onEpisodes = {},
+                                onToggleDanmaku = {}, onSpeed = {}, seekBar = {},
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        val layout = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText("更新至123集", substring = true, useUnmergedTree = true).assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layout) }
+        assertTrue("The full update count must fit", !layout.single().isLineEllipsized(0))
+    }
 
     @Test fun portraitTitleAndTimerLeaveNavigationAndEpisodePickerAvailable() {
         val episodes = (1..77).map { Episode("$it", it, "第 $it 集") }
@@ -43,14 +78,21 @@ class PortraitPlayerStatusBarTest {
         fun bounds(tag: String) = compose.onNodeWithTag("player_$tag").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val back = bounds("back")
         val more = bounds("more")
+        val episode = bounds("episode_label")
+        assertTrue(episode.left >= back.right && episode.right < more.left)
+        assertEquals(back.center.y, episode.center.y, 1f)
+        compose.onNodeWithTag("player_episode_label").assertTextContains("第 12 集")
         val title = bounds("drama_title")
-        assertEquals((back.center.x + more.center.x) / 2, title.center.x, 1f)
-        assertEquals(back.center.y, title.center.y, 1f)
         compose.onNodeWithTag("player_drama_title").assertTextContains(detail.title).assertHasClickAction()
-        compose.onNodeWithTag("player_episode_label", useUnmergedTree = true).assertTextContains("12 / 77")
+        val seek = bounds("seek")
         val picker = bounds("episode_picker")
+        assertEquals(picker.left, title.left, 1f)
+        assertTrue(title.bottom <= seek.top && seek.bottom <= picker.top)
+        assertTrue(title.right <= bounds("episode_comments").left)
+        compose.onNodeWithTag("player_episode_picker").assertHasClickAction()
+        compose.onNodeWithContentDescription("选集，共 77 集").assertIsDisplayed()
         assertTrue(picker.right <= bounds("danmaku").left)
-        assertTrue(picker.bottom <= bounds("seek").top)
+        assertTrue(bounds("danmaku").right <= bounds("speed").left)
         compose.onNodeWithTag("player_cast").assertDoesNotExist()
         compose.onNodeWithTag("player_sleep_timer_badge").assertDoesNotExist()
 
@@ -60,7 +102,7 @@ class PortraitPlayerStatusBarTest {
         assertEquals(back.left, bounds("back").left, 1f)
         assertEquals(more.left, bounds("more").left, 1f)
         val timer = bounds("sleep_timer_badge")
-        assertTrue(bounds("drama_title").right <= timer.left && timer.right <= more.left)
+        assertTrue(bounds("episode_label").right <= timer.left && timer.right <= more.left)
         compose.onNodeWithTag("player_background_badge").assertDoesNotExist()
         compose.onNodeWithTag("player_sleep_timer_badge").assertIsDisplayed().performClick()
         compose.onNodeWithTag("player_sleep_timer_custom").performScrollTo().assertIsDisplayed()

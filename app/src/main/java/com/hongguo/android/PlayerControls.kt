@@ -138,7 +138,7 @@ internal fun RoundedPlayIcon(
     }
 }
 
-/** Keep a visible scrub handle below the two floating controls, enlarging it during a drag. */
+/** A quiet white track under the title, with a larger handle and accent while dragging. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ThinPortraitSeekBar(
@@ -157,10 +157,10 @@ internal fun ThinPortraitSeekBar(
         onValueChangeFinished = onValueChangeFinished,
         enabled = enabled,
         interactionSource = interactions,
-        modifier = modifier.fillMaxWidth().height(24.dp),
+        modifier = modifier.fillMaxWidth().height(28.dp),
         thumb = { Box(Modifier.size(12.dp)) },
         track = { slider ->
-            val trackHeight = if (dragging) 4.dp else 3.dp
+            val trackHeight = if (dragging) 4.dp else 2.dp
             Canvas(Modifier.fillMaxWidth().height(trackHeight)) {
                 val corners = CornerRadius(size.height / 2f)
                 drawRoundRect(Color.White.copy(alpha = .24f), cornerRadius = corners)
@@ -170,12 +170,12 @@ internal fun ThinPortraitSeekBar(
                     cornerRadius = corners,
                 )
                 drawRoundRect(
-                    if (enabled) CoralGlow else Color.White.copy(alpha = .35f),
+                    if (dragging) CoralGlow else Color.White.copy(alpha = if (enabled) .94f else .35f),
                     size = Size(size.width * slider.value.coerceIn(0f, 1f), size.height),
                     cornerRadius = corners,
                 )
                 if (enabled) {
-                    drawCircle(Color.White, (if (dragging) 6.dp else 4.dp).toPx(),
+                    drawCircle(Color.White, (if (dragging) 6.dp else 3.dp).toPx(),
                         center = Offset(size.width * slider.value.coerceIn(0f, 1f), center.y))
                 }
             }

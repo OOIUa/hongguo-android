@@ -42,6 +42,19 @@ class PortraitEpisodeSwipeTest {
     private val surface get() = compose.onNodeWithTag("player_toggle")
     private val fullScreen get() = compose.onNodeWithTag("player_full_screen")
 
+    @Test fun portraitTitleOpensDetailsAndBackReturnsToTheSameEpisode() = withPlayer { model, _ ->
+        val video = requireNotNull(model.state.value.video)
+        compose.onNodeWithTag("player_drama_title").performTouchInput { click() }
+        compose.waitUntil(8_000) { !model.state.value.playerOpen && compose.onNodeWithTag("detail_back").isDisplayed() }
+        assertTrue(model.state.value.detailReturnsToPlayer)
+        compose.onNodeWithTag("detail_back").performClick()
+        compose.waitUntil(8_000) { model.state.value.playerOpen && surface.isDisplayed() }
+        assertEquals(video.requestId, model.state.value.video?.requestId)
+        compose.onNodeWithTag("player_episode_label").assertTextEquals("第 1 集")
+        compose.onNodeWithTag("player_episode_picker").performTouchInput { click() }
+        compose.onNodeWithTag("player_episode_list").assertIsDisplayed()
+    }
+
     @Test fun landscapeInfoOpensFullDetailsAndBackResumesTheSameEpisode() = withPlayer { model, player ->
         val video = requireNotNull(model.state.value.video)
         fullScreen.performTouchInput { click(center) }

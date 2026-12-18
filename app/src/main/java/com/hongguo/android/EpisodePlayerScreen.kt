@@ -1094,11 +1094,10 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                     onMore = { moreSubview = PlayerMoreSubview.MAIN; showMore = true })
             } else {
                 PortraitPlayerTopBar(
-                    title = detail.title,
+                    episodeIndex = visibleEpisode.index.takeUnless { switching },
                     sleepBadge = state.sleepTimer.badgeText,
                     backgroundPlayback = state.backgroundPlayback,
                     onBack = onPlayerBack,
-                    onTitle = { model.showDetailFromPlayer() },
                     onSleepBadge = { moreSubview = PlayerMoreSubview.TIMER; showMore = true },
                     onMore = { moreSubview = PlayerMoreSubview.MAIN; showMore = true },
                 )
@@ -1256,16 +1255,14 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
         } else {
             PortraitPlayerBottomBar(
                 detail = detail,
-                episodeIndex = visibleEpisode.index.takeUnless { switching },
                 offline = state.offlinePlayback,
                 danmakuEnabled = state.danmaku.enabled,
                 speedLabel = speedLabel,
                 showSpeed = showSpeed,
+                onTitle = { model.showDetailFromPlayer() },
                 onEpisodes = { popup = null; showEpisodes = true },
                 onToggleDanmaku = { model.setDanmakuEnabled(!state.danmaku.enabled) },
                 onSpeed = { popup = if (showSpeed) null else PlayerPopup.SPEED },
-                // The speed panel and its dismiss layer both end above the buttons.
-                onControlsPositioned = { row -> controlsAnchor = row.copy(bottom = row.top) },
             ) {
                 ThinPortraitSeekBar(
                     value = fraction,
@@ -1273,7 +1270,8 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                     onValueChange = onSeekChanged,
                     onValueChangeFinished = onSeekFinished,
                     enabled = seekEnabled,
-                    modifier = Modifier.testTag("player_seek").semantics { contentDescription = "播放进度" },
+                    modifier = Modifier.padding(horizontal = 10.dp).testTag("player_seek").then(seekAnchor)
+                        .semantics { contentDescription = "播放进度" },
                 )
             }
         }

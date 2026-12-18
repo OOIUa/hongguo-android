@@ -61,10 +61,13 @@ class PlayerMoreDanmakuTest {
                 compose.onNodeWithTag("player_speed").performTouchInput { click() }
                 val speedList = compose.onNodeWithTag("player_speed_list").assertIsDisplayed()
                 if (portrait) {
-                    assertTrue("Speed popup must leave both capsules available",
-                        speedList.fetchSemanticsNode().boundsInRoot.bottom <= controls.last().top)
+                    val seek = compose.onNodeWithTag("player_seek").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+                    assertTrue("Speed popup must leave the seek bar and bottom actions available",
+                        speedList.fetchSemanticsNode().boundsInRoot.bottom <= seek.top && seek.bottom <= controls.last().top)
+                    compose.onNodeWithTag("player_drama_title").assertDoesNotExist()
                     compose.onNodeWithTag("player_speed").performTouchInput { click() }
                     speedList.assertDoesNotExist()
+                    compose.onNodeWithTag("player_drama_title").assertIsDisplayed()
                     compose.onNodeWithTag("player_danmaku_settings").assertDoesNotExist()
                     compose.onNodeWithTag("player_more").performTouchInput { click() }
                     compose.onNodeWithTag("player_more_danmaku_settings").assertIsDisplayed().performTouchInput { click() }

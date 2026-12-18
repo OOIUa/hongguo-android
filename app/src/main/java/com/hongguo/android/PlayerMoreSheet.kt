@@ -48,6 +48,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.util.Locale
@@ -285,7 +286,8 @@ private fun MoreMainView(
             MoreActionRow {
                 if (onCast != null) MoreActionTile(
                     icon = CastIcon,
-                    label = "投屏",
+                    iconSize = 14.dp,
+                    label = "电视投屏",
                     active = false,
                     tag = "player_cast",
                     modifier = Modifier.weight(1f).semantics { contentDescription = "电视投屏" },
@@ -435,6 +437,7 @@ private fun MoreActionTile(
     active: Boolean,
     tag: String,
     modifier: Modifier = Modifier,
+    iconSize: Dp = 16.dp,
     enabled: Boolean = true,
     showDot: Boolean = false,
     onClick: () -> Unit,
@@ -458,7 +461,7 @@ private fun MoreActionTile(
         contentAlignment = Alignment.Center,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(16.dp))
+            Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(iconSize))
             Text(label, color = fg, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (showDot) {
