@@ -65,7 +65,7 @@ class SeasonChooserTest {
                     seasons = { SeasonSelector(detail, state, account) { played = it } }) { episode = it }
             }
         }
-        compose.onNodeWithTag("season_count").assertTextContains("已知 10 季")
+        compose.onNodeWithText("已知 10 季").assertDoesNotExist()
         compose.onNodeWithTag("season_8").assertIsDisplayed().assertIsSelected().assertHasNoClickAction()
         compose.onNodeWithTag("season_9").assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals(season(9), played); assertEquals(-1, episode) }

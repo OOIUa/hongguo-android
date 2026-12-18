@@ -72,24 +72,18 @@ internal fun SeasonRow(
     key(seriesId) {
         val current = choices.indexOfFirst { it.work == null }
         val scroll = rememberLazyListState(initialFirstVisibleItemIndex = (current - 1).coerceAtLeast(0))
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            LazyRow(Modifier.weight(1f).testTag("season_selector"), state = scroll,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(choices, key = { it.number }) { choice ->
-                    val work = choice.work
-                    if (work != null && work.upcoming) {
-                        UpcomingSeason(choice.number, work, accountModel, dark)
-                    } else {
-                        SeasonButton(choice.number, dark, current = work == null) {
-                            if (work != null) onPlay(work)
-                        }
+        LazyRow(Modifier.fillMaxWidth().testTag("season_selector"), state = scroll,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(choices, key = { it.number }) { choice ->
+                val work = choice.work
+                if (work != null && work.upcoming) {
+                    UpcomingSeason(choice.number, work, accountModel, dark)
+                } else {
+                    SeasonButton(choice.number, dark, current = work == null) {
+                        if (work != null) onPlay(work)
                     }
                 }
             }
-            // Leave the first season aligned with the first episode for D-pad Up navigation.
-            Text("已知 ${choices.size} 季", color = if (dark) Color.White.copy(alpha = .75f) else Muted,
-                fontSize = 12.sp, maxLines = 1, modifier = Modifier.testTag("season_count"))
         }
     }
 }

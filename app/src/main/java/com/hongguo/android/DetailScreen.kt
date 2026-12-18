@@ -41,6 +41,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -61,16 +62,26 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.ParagraphStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -136,11 +147,49 @@ internal fun DetailScreen(state: HongguoUiState, model: HongguoViewModel, accoun
     CinemaDetailScreen(state = state, model = model, accountModel = accountModel, rootTag = "detail_screen")
 }
 
-/**
- * 柔焦铺底与居中完整海报详情页（全 3 套主题 × 深浅 6 色板统一适配）。
- * 底层使用柔焦海报铺满通顶（状态栏全程透明），前景居中完整展示无裁切海报并支持点击看原图；
- * 剧名、标签与操作按钮全部置于海报下方，零遮挡画面主体。
- */
+/** Keep the subtitle together only when the two parts fit on separate lines. */
+@Composable
+internal fun DetailTitle(title: String) {
+    val style = with(LocalDensity.current) {
+        LocalTextStyle.current.copy(
+            color = Color.White, fontSize = 19.sp, lineHeight = 25.sp, fontWeight = FontWeight.Black,
+            shadow = Shadow(Color.Black.copy(alpha = .30f), Offset(0f, 1.dp.toPx()), 3.dp.toPx()),
+            lineBreak = LineBreak.Heading,
+        )
+    }
+    BoxWithConstraints {
+        val split = title.indexOf('：') + 1
+        val text = if (split in 2 until title.length && '\n' !in title) {
+            val measurer = rememberTextMeasurer()
+            fun fits(part: String) = measurer.measure(part, style, softWrap = false).size.width <= constraints.maxWidth
+            if (!fits(title) && fits(title.take(split)) && fits(title.drop(split))) {
+                // A paragraph boundary keeps the original title intact for accessibility.
+                buildAnnotatedString {
+                    append(title)
+                    addStyle(ParagraphStyle(), 0, split)
+                }
+            } else AnnotatedString(title)
+        } else AnnotatedString(title)
+        Text(text, style = style, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** Start the fade below the progress line, even for a two-line title or larger system fonts. */
+private fun detailBackdrop(canvas: Color, fadeStart: Float): Brush {
+    // Keep the coral progress label legible even over an all-white cover.
+    val shade = Color.Black.copy(alpha = .67f)
+    val fade = 1f - fadeStart
+    return Brush.verticalGradient(
+        0f to Color.Black.copy(alpha = .48f),
+        fadeStart * .58f to shade,
+        fadeStart to shade,
+        fadeStart + fade * .45f to lerp(shade, canvas, .35f),
+        fadeStart + fade * .83f to lerp(shade, canvas, .91f),
+        1f to canvas,
+    )
+}
+
+/** All phone themes share the full-height poster and the title over its blurred backdrop. */
 @Composable
 internal fun CinemaDetailScreen(
     state: HongguoUiState,
@@ -194,7 +243,10 @@ private fun CinemaDetailContent(
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val posterTop = statusTop + 52.dp
     val posterHeight = posterWidth / posterRatio
-    val backdropHeight = posterTop + posterHeight + 24.dp
+    val density = LocalDensity.current
+    var titleBlockHeight by remember(card.id) { mutableStateOf(76.dp) }
+    val backdropHeight = posterTop + maxOf(posterHeight, titleBlockHeight + 60.dp) + 24.dp
+    val fadeStart = (posterTop + titleBlockHeight + 5.dp) / backdropHeight
     val episodeLabel = detail?.episodes?.getOrNull(state.episodePosition)?.index
         ?: detail?.episodes?.firstOrNull()?.index
 
@@ -245,7 +297,6 @@ private fun CinemaDetailContent(
                 contentPadding = PaddingValues(bottom = 36.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                // 1. C1 Hero: Full-bleed blurred ambient backdrop + Centered uncut 3:4 framed poster
                 item(key = "hero") {
                     Box(modifier = Modifier.fillMaxWidth()) {
                         // Ambient blurred backdrop running edge-to-edge under the transparent status bar
@@ -286,18 +337,7 @@ private fun CinemaDetailContent(
                                         .background(Brush.verticalGradient(listOf(Color(0xFF4A251D), Canvas))),
                                 )
                             }
-                            // Soft ambient vignette & seamless bottom melt into current theme Canvas
-                            Box(
-                                Modifier
-                                    .fillMaxSize()
-                                    .background(
-                                        Brush.verticalGradient(
-                                            0.0f to Color.Black.copy(alpha = 0.36f),
-                                            0.48f to Color.Black.copy(alpha = 0.16f),
-                                            1.0f to Canvas,
-                                        ),
-                                    ),
-                            )
+                            Box(Modifier.fillMaxSize().background(detailBackdrop(Canvas, fadeStart)))
                         }
 
                         // Foreground A1 Hero: Left uncut vertical poster + Right title, single-line meta & 2+1 stats bento
@@ -367,18 +407,13 @@ private fun CinemaDetailContent(
                                 verticalArrangement = Arrangement.SpaceBetween,
                             ) {
                                 Column(
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier.fillMaxWidth().onSizeChanged {
+                                        titleBlockHeight = with(density) { it.height.toDp() }
+                                    },
                                     verticalArrangement = Arrangement.spacedBy(5.dp),
                                 ) {
-                                    Text(
-                                        text = title,
-                                        color = Ink,
-                                        fontSize = 19.sp,
-                                        lineHeight = 25.sp,
-                                        fontWeight = FontWeight.Black,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
+                                    DetailTitle(title)
+                                    val captionColor = Color.White.copy(alpha = .85f)
                                     Row(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                                         verticalAlignment = Alignment.CenterVertically,
@@ -390,15 +425,15 @@ private fun CinemaDetailContent(
                                                 state.loadingDetail -> "正在读取剧集"
                                                 else -> "短剧详情"
                                             },
-                                            color = Muted,
+                                            color = captionColor,
                                             fontSize = 12.sp,
                                             maxLines = 1,
                                         )
                                         if (episodeLabel != null) {
-                                            Text("·", color = Muted, fontSize = 12.sp)
+                                            Text("·", color = captionColor, fontSize = 12.sp)
                                             Text(
                                                 text = "看至第 $episodeLabel 集",
-                                                color = AccentInk,
+                                                color = Color(0xFFFFBDA9),
                                                 fontSize = 12.sp,
                                                 fontWeight = FontWeight.SemiBold,
                                                 maxLines = 1,
