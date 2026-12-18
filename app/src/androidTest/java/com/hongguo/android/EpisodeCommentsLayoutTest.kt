@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.test.assertIsDisplayed
@@ -71,7 +72,7 @@ class EpisodeCommentsLayoutTest {
         val positionBeforeOpen = compose.runOnIdle { player.currentPosition }
 
         // Synthetic IDs fail validation before the comment client can dispatch a network request.
-        compose.onNodeWithTag("player_episode_comments").performClick()
+        compose.onNodeWithTag("player_episode_comments").performTouchInput { click() }
         compose.onNodeWithTag("episodeComments.drawer").assertIsDisplayed()
         val smallerStage = bounds("player_video_stage")
         assertTrue("Comments must reduce the stage height", smallerStage.height < originalStage.height)
@@ -117,7 +118,17 @@ class EpisodeCommentsLayoutTest {
         compose.runOnIdle { player.pause() }
         compose.waitForIdle()
 
-        compose.onNodeWithTag("player_episode_comments").performClick()
+        val volume = compose.onNodeWithTag("player_volume")
+        for (tag in listOf("player_favorite_options", "player_episode_comments")) {
+            assertFalse("$tag must clear the volume button", bounds(tag).overlaps(bounds("player_volume")))
+            assertFalse("$tag must clear the seek bar", bounds(tag).overlaps(bounds("player_seek")))
+        }
+        volume.performTouchInput { click() }
+        compose.onNodeWithTag("player_volume_slider").assertIsDisplayed()
+        compose.onNodeWithTag("player_favorite_options").assertDoesNotExist()
+        compose.onNodeWithTag("player_episode_comments").assertDoesNotExist()
+        volume.performTouchInput { click() }
+        compose.onNodeWithTag("player_episode_comments").assertIsDisplayed().performTouchInput { click() }
         compose.onNodeWithTag("episodeComments.drawer").assertIsDisplayed()
         compose.waitForIdle()
         val stage = bounds("player_video_stage")
@@ -145,14 +156,16 @@ class EpisodeCommentsLayoutTest {
         assertSame(player, attachedPlayer())
     }
 
-    @Test fun immersiveActionsPutCommentsBetweenFavoritesAndEpisodeSelection() {
+    @Test fun homeAndPlayerUseTheSameFavoriteAndCommentButtonSizes() {
         val model = portraitModel()
         val card = DramaCard("offline-preview", "评论布局回归", "", 2, "")
         val state = HongguoUiState(home = FeedState(items = listOf(card), hasMore = false, loaded = true))
+        val detail = DramaDetail(card.id, card.title, "", "", listOf(Episode("offline-episode", 1, "第一集")))
+        val playing = mutableStateOf(false)
         compose.setContent {
-            // Keep the preview inactive: only the action placement is under test here.
-            CompositionLocalProvider(LocalPageActive provides false) {
-                HongguoTheme(style = AppThemeStyle.IMMERSIVE, applyToWindow = false) { ImmersiveHome(state, model) }
+            HongguoTheme(style = AppThemeStyle.IMMERSIVE, applyToWindow = false) {
+                if (playing.value) EpisodePlayerScreen(state.copy(detail = detail, playerOpen = true), model)
+                else CompositionLocalProvider(LocalPageActive provides false) { ImmersiveHome(state, model) }
             }
         }
         val favorite = bounds("immersive_favorite_0")
@@ -161,6 +174,13 @@ class EpisodeCommentsLayoutTest {
         assertTrue(favorite.bottom < comment.top && comment.bottom < episodes.top)
         assertEquals(favorite.center.x, comment.center.x, 2f)
         assertEquals(comment.center.x, episodes.center.x, 2f)
+
+        compose.runOnIdle { playing.value = true }
+        val playerFavorite = bounds("player_favorite_options")
+        val playerComment = bounds("player_episode_comments")
+        assertEquals(favorite.size, playerFavorite.size)
+        assertEquals(comment.size, playerComment.size)
+        assertEquals(comment.top - favorite.bottom, playerComment.top - playerFavorite.bottom, 1f)
     }
 
     @Test fun immersivePreviewTapClosesCommentsWithoutChangingPlayback() {

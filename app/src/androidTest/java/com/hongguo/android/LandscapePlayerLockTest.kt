@@ -8,13 +8,13 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.AccessibilityManager
 import androidx.compose.ui.platform.LocalAccessibilityManager
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeUp
@@ -233,8 +233,13 @@ class LandscapePlayerLockTest {
                 if (reason == Player.DISCONTINUITY_REASON_SEEK) commands += "seek=${new.positionMs}"
             }
         }) }
-        compose.onNodeWithTag("player_touch_lock").performClick()
+        val lock = compose.onNodeWithTag("player_touch_lock").assertIsDisplayed().assertContentDescriptionEquals("锁屏")
+        val lockBounds = lock.fetchSemanticsNode().boundsInRoot
+        val brightness = compose.onNodeWithTag("player_brightness").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue("Lock must clear brightness", brightness.bottom <= lockBounds.top)
+        lock.performTouchInput { click() }
         assertOnlyUnlockIsOffered()
+        assertEquals(lockBounds, unlock.fetchSemanticsNode().boundsInRoot)
         compose.mainClock.advanceTimeBy(4_500)
         unlock.assertIsDisplayed()
         surface.performTouchInput {
@@ -257,7 +262,7 @@ class LandscapePlayerLockTest {
         compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
         assertOnlyUnlockIsOffered()
         assertEquals(Configuration.ORIENTATION_LANDSCAPE, compose.activity.resources.configuration.orientation)
-        unlock.performClick()
+        unlock.performTouchInput { click() }
         surface.assertDoesNotExist()
         compose.onNodeWithTag("player_top_bar").assertIsDisplayed()
         compose.onNodeWithTag("player_toggle").performTouchInput { doubleClick(center) }
@@ -266,7 +271,7 @@ class LandscapePlayerLockTest {
 
     @Test fun rotatingToPortraitClearsLockAndKeepsPortraitGestures() {
         rotate(landscape = true)
-        compose.onNodeWithTag("player_touch_lock").performClick()
+        compose.onNodeWithTag("player_touch_lock").performTouchInput { click() }
         unlock.assertIsDisplayed()
         rotate(landscape = false)
         surface.assertDoesNotExist()
@@ -289,8 +294,9 @@ class LandscapePlayerLockTest {
     }
 
     private fun assertOnlyUnlockIsOffered() {
-        unlock.assertIsDisplayed()
-        for (tag in listOf("player_top_bar", "player_seek", "player_speed", "player_next", "player_touch_lock")) {
+        unlock.assertIsDisplayed().assertContentDescriptionEquals("解锁")
+        for (tag in listOf("player_top_bar", "player_seek", "player_speed", "player_next", "player_touch_lock",
+            "player_brightness", "player_volume", "player_favorite_options", "player_episode_comments")) {
             compose.onNodeWithTag(tag).assertDoesNotExist()
         }
     }

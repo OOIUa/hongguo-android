@@ -38,8 +38,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -69,6 +71,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -407,11 +410,59 @@ internal enum class PlayerLevelControl(val label: String, val tag: String) {
 private const val LevelButtonHoldExpandDelayMillis = 180L
 private val LevelButtonDragSpanDp = 140.dp
 private val LevelControlsContainerHeightDp = 172.dp
-private val LevelCollapsedCapsuleDp = 38.dp
+private val LevelButtonTop = 6.dp
+private val SideButtonSize = 48.dp
+private val SideButtonDiameter = 38.dp
+private val SideIconSize = 21.dp
+private val SideButtonInset = 12.dp
 private val LevelExpandedCapsuleWidthDp = 46.dp
 private val LevelExpandedCapsuleHeightDp = 164.dp
 
 private enum class LevelButtonPhase1 { TAP, DRAGGING, CANCELLED }
+
+/** A circle at rest, stretching into a pill as the brightness or volume slider opens. */
+private fun Modifier.sideControlBackground(expansion: Float = 0f, adjusting: Boolean = false): Modifier {
+    val backgroundAlpha = 0.56f + (0.78f - 0.56f) * expansion
+    val borderAlpha = 0.10f + ((if (adjusting) 0.28f else 0.16f) - 0.10f) * expansion
+    return clip(CircleShape)
+        .background(Color.Black.copy(alpha = backgroundAlpha))
+        .border(1.dp, Color.White.copy(alpha = borderAlpha), CircleShape)
+}
+
+@Composable
+internal fun PlayerLockButton(locked: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    IconButton(
+        onClick = onClick,
+        modifier = modifier
+            .windowInsetsPadding(WindowInsets.displayCutout.union(WindowInsets.navigationBars).only(WindowInsetsSides.Horizontal))
+            .padding(start = SideButtonInset)
+            .size(width = SideButtonSize, height = 54.dp)
+            .testTag(if (locked) "player_touch_unlock" else "player_touch_lock"),
+    ) {
+        Box(Modifier.size(SideButtonDiameter).sideControlBackground(), contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = if (locked) AppIcons.Lock else AppIcons.LockOpen,
+                contentDescription = if (locked) "解锁" else "锁屏",
+                modifier = Modifier.size(SideIconSize),
+                tint = Color.White,
+            )
+        }
+    }
+}
+
+/** Keep the bottom-end rail below the volume target, or beside it on short screens. */
+internal fun Modifier.avoidVolumeButton(): Modifier = layout { measurable, constraints ->
+    val rail = measurable.measure(constraints)
+    val volumeBottom = (constraints.maxHeight - LevelControlsContainerHeightDp.roundToPx()) / 2 +
+        LevelButtonTop.roundToPx() + SideButtonSize.roundToPx()
+    val overlap = constraints.maxHeight - rail.height < volumeBottom
+    // When moved inwards the rail also needs to clear the seek bar.
+    val end = if (overlap) (SideButtonSize + 8.dp).roundToPx() else 0
+    val bottom = if (overlap) 20.dp.roundToPx() else 0
+    layout(minOf(rail.width + end, constraints.maxWidth), minOf(rail.height + bottom, constraints.maxHeight)) {
+        rail.placeRelative(0, 0)
+    }
+}
 
 @Composable
 internal fun PlayerLevelControls(
@@ -430,7 +481,7 @@ internal fun PlayerLevelControls(
             .fillMaxWidth()
             .height(LevelControlsContainerHeightDp)
             .windowInsetsPadding(WindowInsets.displayCutout.union(WindowInsets.navigationBars).only(WindowInsetsSides.Horizontal))
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = SideButtonInset),
     ) {
         PlayerLevelSideControl(
             control = PlayerLevelControl.BRIGHTNESS,
@@ -540,13 +591,10 @@ private fun PlayerLevelSideControl(
         label = "${control.tag}_icon_tint",
     )
 
-    val capsuleWidth = lerp(LevelCollapsedCapsuleDp, LevelExpandedCapsuleWidthDp, clampedExpand)
-    val capsuleHeight = lerp(LevelCollapsedCapsuleDp, LevelExpandedCapsuleHeightDp, clampedExpand)
+    val capsuleWidth = lerp(SideButtonDiameter, LevelExpandedCapsuleWidthDp, clampedExpand)
+    val capsuleHeight = lerp(SideButtonDiameter, LevelExpandedCapsuleHeightDp, clampedExpand)
     val capsuleTopPadding = lerp(11.dp, 4.dp, clampedExpand)
-    val iconSlotHeight = lerp(LevelCollapsedCapsuleDp, 50.dp, clampedExpand)
-    val capsuleShape = RoundedCornerShape(capsuleWidth / 2f)
-    val backgroundAlpha = 0.56f + (0.78f - 0.56f) * clampedExpand
-    val borderAlpha = 0.10f + ((if (activelyAdjusting) 0.28f else 0.16f) - 0.10f) * clampedExpand
+    val iconSlotHeight = lerp(SideButtonDiameter, 50.dp, clampedExpand)
     val trackAlpha = ((clampedExpand - 0.12f) / 0.88f).coerceIn(0f, 1f)
     val badgeProgress = ((clampedExpand - 0.16f) / 0.84f).coerceIn(0f, 1f)
     val showExpandedChildren = expanded || clampedExpand > 0.02f
@@ -600,7 +648,7 @@ private fun PlayerLevelSideControl(
         Box(
             modifier = Modifier
                 .align(if (isStart) Alignment.TopStart else Alignment.TopEnd)
-                .width(48.dp)
+                .width(SideButtonSize)
                 .height(LevelControlsContainerHeightDp),
         ) {
             // Morphing visual capsule: blooms smoothly downward from the circular button into a vertical pill slider.
@@ -615,9 +663,7 @@ private fun PlayerLevelSideControl(
                         translationY = overdragVisualPx
                         transformOrigin = TransformOrigin(0.5f, 0.16f)
                     }
-                    .clip(capsuleShape)
-                    .background(Color.Black.copy(alpha = backgroundAlpha))
-                    .border(1.dp, Color.White.copy(alpha = borderAlpha), capsuleShape),
+                    .sideControlBackground(clampedExpand, activelyAdjusting),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Box(
@@ -629,7 +675,7 @@ private fun PlayerLevelSideControl(
                         contentDescription = null,
                         tint = iconTint,
                         modifier = Modifier
-                            .size(21.dp)
+                            .size(SideIconSize)
                             .graphicsLayer {
                                 val iconScale = if (activelyAdjusting) 1.06f else 1f
                                 scaleX = iconScale
@@ -744,8 +790,8 @@ private fun PlayerLevelSideControl(
             Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .padding(top = 6.dp)
-                    .size(48.dp)
+                    .padding(top = LevelButtonTop)
+                    .size(SideButtonSize)
                     .testTag(control.tag)
                     .semantics {
                         role = Role.Button

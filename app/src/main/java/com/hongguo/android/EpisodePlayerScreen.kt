@@ -1104,8 +1104,9 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
             }
         }
 
-        AnimatedVisibility(!chromeHidden && popup == null, Modifier.align(Alignment.BottomEnd), enter = fadeIn(tween(180)), exit = fadeOut(tween(180))) {
-            val initialFavorite = remember(detail.id) { anyFavorite }
+        val initialFavorite = remember(detail.id) { anyFavorite }
+        AnimatedVisibility(!chromeHidden && popup == null && levelControl != PlayerLevelControl.VOLUME,
+            Modifier.align(Alignment.BottomEnd), enter = fadeIn(tween(180)), exit = fadeOut(tween(180))) {
             val favoriteDelta = when {
                 anyFavorite && !initialFavorite -> 1L
                 !anyFavorite && initialFavorite -> -1L
@@ -1113,23 +1114,26 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
             }
             val displayFavorites = if (detail.favorites > 0L) (detail.favorites + favoriteDelta).coerceAtLeast(0L) else 0L
             val currentEpisodeCommentCount = detail.episodes.getOrNull(selected)?.commentCount ?: 0L
+            val height = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
             Column(Modifier.windowInsetsPadding(WindowInsets.displayCutout.union(WindowInsets.navigationBars)
                 .only(WindowInsetsSides.End + WindowInsetsSides.Bottom))
-                .padding(end = 12.dp, bottom = if (landscape) 84.dp else 118.dp),
+                .then(if (landscape) Modifier.avoidVolumeButton() else Modifier)
+                .padding(end = if (landscape) 12.dp else 10.dp, bottom = if (landscape) 84.dp else 118.dp),
+                verticalArrangement = Arrangement.spacedBy(videoRailSpacing(height)),
                 horizontalAlignment = Alignment.CenterHorizontally) {
-                PlayerRailAction(
-                    text = formatRailCount(displayFavorites, if (anyFavorite) "已收藏" else "收藏"),
+                VideoRailAction(
+                    label = formatRailCount(displayFavorites, if (anyFavorite) "已收藏" else "收藏"),
                     icon = if (anyFavorite) AppIcons.StarFilled else AppIcons.Star,
-                    tint = if (anyFavorite) Orange else Color.White,
-                    label = if (anyFavorite) "取消收藏" else "收藏",
+                    highlighted = anyFavorite,
+                    contentDescription = if (anyFavorite) "取消收藏" else "收藏",
                     tag = "player_favorite_options",
                     enabled = !favoriteBusy && active,
                     onClick = { model.toggleFavorite(card) },
                 )
-                if (!state.offlinePlayback) PlayerRailAction(
-                    text = formatRailCount(currentEpisodeCommentCount, "评论"),
+                if (!state.offlinePlayback) VideoRailAction(
+                    label = formatRailCount(currentEpisodeCommentCount, "评论"),
                     icon = AppIcons.Comment,
-                    label = "本集评论",
+                    contentDescription = "本集评论",
                     tag = "player_episode_comments",
                     enabled = active && !sheetOpen && !pager.isScrollInProgress && visibleIndex == selected,
                     onClick = { showComments = true },
@@ -1660,17 +1664,6 @@ private fun EpisodePlayerLayout(
     }
 }
 
-@Composable
-private fun PlayerRailAction(text: String, icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, tag: String,
-                             enabled: Boolean, onClick: () -> Unit, tint: Color = Color.White) {
-    Column(Modifier.widthIn(min = 48.dp).heightIn(min = 50.dp).clip(RoundedCornerShape(12.dp)).testTag(tag)
-        .clickable(enabled = enabled, role = Role.Button, onClick = onClick).semantics { contentDescription = label },
-        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(24.dp))
-        Text(text, fontSize = 11.sp, color = Color.White, maxLines = 1)
-    }
-}
-
 /** Landscape player overview with a link to the full drama details. */
 @Composable
 private fun DramaInfo(detail: DramaDetail, selected: Int, modifier: Modifier = Modifier, onViewDetail: () -> Unit) {
@@ -1963,27 +1956,6 @@ private fun LockedPlayerOverlay(timeout: Long, onUnlock: () -> Unit) {
         ))
         if (showUnlock) {
             PlayerLockButton(locked = true, modifier = Modifier.align(Alignment.CenterStart), onClick = onUnlock)
-        }
-    }
-}
-
-@Composable
-private fun PlayerLockButton(locked: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    val label = if (locked) "解锁" else "锁屏"
-    Surface(
-        onClick = onClick,
-        modifier = modifier
-            .windowInsetsPadding(WindowInsets.displayCutout.union(WindowInsets.navigationBars).only(WindowInsetsSides.Horizontal))
-            .padding(start = 12.dp)
-            .testTag(if (locked) "player_touch_unlock" else "player_touch_lock"),
-        color = Color.Black.copy(alpha = .54f),
-        contentColor = Color.White,
-        shape = RoundedCornerShape(14.dp),
-    ) {
-        Column(Modifier.size(width = 48.dp, height = 54.dp), horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center) {
-            Icon(if (locked) AppIcons.Lock else AppIcons.LockOpen, null, Modifier.size(21.dp))
-            Text(label, fontSize = 12.sp)
         }
     }
 }

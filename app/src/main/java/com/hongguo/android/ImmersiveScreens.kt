@@ -503,6 +503,7 @@ private fun ImmersiveFeedPage(card: DramaCard, page: Int, favorite: Boolean, wat
     BoxWithConstraints(modifier.then(viewport).clipToBounds()
         .background(if (sharedPicture) Color.Transparent else Color.Black).testTag("immersive_page_$page")) {
         val roomy = maxHeight >= 520.dp
+        val railSpacing = videoRailSpacing(maxHeight)
         val topScrim = if (wide) minOf(108.dp, maxHeight * .28f) else 108.dp
         val bottomScrim = if (wide) minOf(220.dp, maxHeight * .46f) else if (roomy) 236.dp else 196.dp
         // A prepared player may still have no visible frame. Reveal the shared surface only for this card.
@@ -581,7 +582,7 @@ private fun ImmersiveFeedPage(card: DramaCard, page: Int, favorite: Boolean, wat
                     FeedTitle(card, page, roomy) { model.openDrama(card) }
                     FeedPlayButton(card, page, preview, watched, roomy, model, Modifier.fillMaxWidth().padding(top = 2.dp))
                 }
-                FeedActionRail(card, page, favorite, preview, model, spacing = if (roomy) 14.dp else 8.dp, onOpenComments = onOpenComments)
+                FeedActionRail(card, page, favorite, preview, model, spacing = railSpacing, onOpenComments = onOpenComments)
             }
         }
     }
@@ -695,21 +696,21 @@ private fun FeedActionRail(card: DramaCard, page: Int, favorite: Boolean, previe
     val favoriteCount = if (baseFavorites > 0L) (baseFavorites + favoriteDelta).coerceAtLeast(0L) else 0L
     val commentCount = preview?.episode?.commentCount?.takeIf { it > 0L } ?: card.commentCount
     Column(verticalArrangement = Arrangement.spacedBy(spacing), horizontalAlignment = Alignment.CenterHorizontally) {
-        RailAction(
+        VideoRailAction(
             icon = if (favorite) AppIcons.StarFilled else AppIcons.Star,
             label = formatRailCount(favoriteCount, if (favorite) "已收藏" else "收藏"),
             contentDescription = if (favorite) "取消收藏" else "收藏",
-            tint = if (favorite) Gold else Color.White,
+            highlighted = favorite,
             tag = "immersive_favorite_$page",
         ) { model.toggleFavorite(card) }
-        RailAction(
+        VideoRailAction(
             icon = AppIcons.Comment,
             label = formatRailCount(commentCount, "评论"),
             contentDescription = "评论",
             tag = "immersive_comments_$page",
             onClick = onOpenComments,
         )
-        RailAction(
+        VideoRailAction(
             icon = AppIcons.Grid,
             label = "选集",
             contentDescription = "选集",
@@ -814,27 +815,31 @@ private fun feedResume(card: DramaCard, preview: FeedPreviewUi?, saved: LibraryE
         completed = preview.ended)
 }
 
+internal fun videoRailSpacing(height: Dp): Dp = if (height >= 520.dp) 14.dp else 8.dp
+
+/** Shared by home previews and the episode player. */
 @Composable
-private fun RailAction(
+internal fun VideoRailAction(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
     contentDescription: String = label,
-    tint: Color = Color.White,
     tag: String,
+    highlighted: Boolean = false,
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
     Column(
         Modifier
             .widthIn(min = 48.dp)
             .clip(RoundedCornerShape(12.dp))
-            .clickable(role = Role.Button, onClickLabel = contentDescription, onClick = onClick)
+            .clickable(enabled = enabled, role = Role.Button, onClickLabel = contentDescription, onClick = onClick)
             .semantics { this.contentDescription = contentDescription }
             .testTag(tag)
             .padding(horizontal = 6.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
-        Icon(icon, null, tint = tint, modifier = Modifier.size(30.dp))
+        Icon(icon, null, tint = if (highlighted) Gold else Color.White, modifier = Modifier.size(30.dp))
         Text(
             label,
             color = Color.White,
