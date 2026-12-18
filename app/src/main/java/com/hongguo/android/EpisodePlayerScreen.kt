@@ -889,7 +889,8 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                     handoff = if (sharedSurface) surfaceHandoff else null,
                     detailId = detail.id,
                     backdropRequestId = activeVideo?.requestId?.takeIf {
-                        active && !landscape && !inPip && !resizingForComments && frameReady && !failed
+                        state.portraitVideoBackdrop && active && !landscape && !inPip &&
+                            !resizingForComments && frameReady && !failed
                     },
                 )
                 Box(Modifier.fillMaxSize().graphicsLayer { alpha = pictureCover.value }.background(Color.Black))

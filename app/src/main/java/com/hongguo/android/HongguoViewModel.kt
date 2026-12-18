@@ -177,6 +177,7 @@ data class HongguoUiState(
     val autoPictureInPicture: Boolean = false,
     val backgroundPlayback: Boolean = false,
     val portraitHideStatusBar: Boolean = false,
+    val portraitVideoBackdrop: Boolean = false,
     val sleepTimer: SleepTimerUiState = SleepTimerUiState(),
     val sleepTimerPauseToken: Int = 0,
     val playerNotice: String? = null,
@@ -234,6 +235,7 @@ class HongguoViewModel internal constructor(application: Application, castTransp
         autoPictureInPicture = preferences.getBoolean("auto_picture_in_picture", false),
         backgroundPlayback = preferences.getBoolean("background_playback", false),
         portraitHideStatusBar = preferences.getBoolean("portrait_hide_status_bar", false),
+        portraitVideoBackdrop = preferences.getBoolean("portrait_video_backdrop", false),
         sleepTimer = SleepTimerUiState(
             finishCurrentEpisodeAfterCountdown = preferences.getBoolean("sleep_timer_finish_episode", true),
         ),
@@ -1049,6 +1051,11 @@ class HongguoViewModel internal constructor(application: Application, castTransp
     fun setPortraitHideStatusBar(enabled: Boolean) {
         preferences.edit { putBoolean("portrait_hide_status_bar", enabled) }
         mutableState.update { it.copy(portraitHideStatusBar = enabled) }
+    }
+
+    fun setPortraitVideoBackdrop(enabled: Boolean) {
+        preferences.edit { putBoolean("portrait_video_backdrop", enabled) }
+        mutableState.update { it.copy(portraitVideoBackdrop = enabled) }
     }
 
     fun reportPlayerPlaying(playing: Boolean) {

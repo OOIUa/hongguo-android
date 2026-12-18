@@ -1113,6 +1113,17 @@ internal fun PlaybackSettingsScreen(state: HongguoUiState, model: HongguoViewMod
                     tag = "settings_portrait_hide_status_bar",
                     onChange = model::setPortraitHideStatusBar,
                 )
+                HorizontalDivider(
+                    color = Line.copy(alpha = 0.55f),
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+                SettingSwitch(
+                    title = "竖屏视频模糊背景",
+                    subtitle = "按原始比例播放时，用模糊画面填充上下留白，关闭后显示纯黑背景",
+                    checked = state.portraitVideoBackdrop,
+                    tag = "settings_portrait_video_backdrop",
+                    onChange = model::setPortraitVideoBackdrop,
+                )
             }
         }
         Surface(
