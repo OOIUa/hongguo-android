@@ -18,7 +18,7 @@
 
 当前正式版为 **v0.9.3**（versionCode 64），支持 Android **8.0 / API 26** 及以上（手机、平板与 Android TV / 电视盒子通用单包）。
 
-体验新版可下载 [v0.9.4-beta.1](https://github.com/OOIUa/hongguo-android/releases/tag/v0.9.4-beta.1)（versionCode 65）。手机版也可在「我的 → 关于软件」开启「参与 Beta 版本更新」。下表提供正式版下载。
+体验新版可下载 [v0.9.4-beta.2](https://github.com/OOIUa/hongguo-android/releases/tag/v0.9.4-beta.2)（versionCode 66）。手机版也可在「我的 → 关于软件」开启「参与 Beta 版本更新」。下表提供正式版下载。
 
 | 下载方式 | 链接 |
 | --- | --- |
