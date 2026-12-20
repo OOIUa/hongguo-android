@@ -127,7 +127,7 @@ internal class DlnaTransport(private val device: DlnaDevice, private val http: D
         val source = peerUrl(url, device.localAddress)
         if (source == null || source.port <= 0 || source.rawPath.isNullOrEmpty() ||
             mimeType !in setOf("video/mp4", "video/3gpp")) throw IOException("无效的投屏视频。")
-        val label = title.filterNot { it.isISOControl() }.take(180).ifBlank { "红果独立版" }
+        val label = title.filterNot { it.isISOControl() }.take(180).ifBlank { "有个果" }
         val metadata = """<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/">""" +
             """<item id="1" parentID="0" restricted="1"><dc:title>${escapeXml(label)}</dc:title>""" +
             """<upnp:class>object.item.videoItem</upnp:class><res protocolInfo="http-get:*:$mimeType:*">""" +

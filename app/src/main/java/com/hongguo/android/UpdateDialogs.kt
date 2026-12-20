@@ -221,7 +221,7 @@ internal fun UpdateDialogs(state: UpdateUiState, model: UpdateViewModel, activit
                                 }
                             }
                             Text(
-                                text = "当前 v${BuildConfig.VERSION_NAME} · 红果独立版 Android",
+                                text = "当前 v${BuildConfig.VERSION_NAME} · 有个果 Android",
                                 color = Muted,
                                 fontSize = 12.sp,
                             )

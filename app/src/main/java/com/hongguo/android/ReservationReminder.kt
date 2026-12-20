@@ -100,7 +100,7 @@ internal fun ReservationReminderControl(model: AccountViewModel) {
                 settings.launch(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:${context.packageName}".toUri()))
             } catch (_: RuntimeException) {
                 finishRequest(false)
-                Toast.makeText(context, "请在系统设置中允许红果独立版发送通知", Toast.LENGTH_LONG).show()
+                Toast.makeText(context, "请在系统设置中允许有个果发送通知", Toast.LENGTH_LONG).show()
             }
         }
     }

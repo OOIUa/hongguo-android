@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 红果独立版品牌 logo：简约红果 + 播放键（与启动图标同源） -->
+<!-- 有个果品牌 logo：简约红果 + 播放键（与启动图标同源） -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="40dp" android:height="40dp" android:viewportWidth="56" android:viewportHeight="56">
     <group android:translateX="-26" android:translateY="-23.5">

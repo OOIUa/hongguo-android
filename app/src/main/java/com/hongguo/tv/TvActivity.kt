@@ -163,7 +163,7 @@ private fun TelevisionApp(activity: ComponentActivity, model: HongguoViewModel) 
                     Image(painterResource(R.drawable.ic_logo), null, Modifier.size(32.dp))
                     Spacer(Modifier.width(7.dp))
                     Column {
-                        Text("红果剧场", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                        Text("有个果", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                         Text("电视版", color = Color(0xFFB6A8A4), fontSize = 12.sp)
                     }
                 }

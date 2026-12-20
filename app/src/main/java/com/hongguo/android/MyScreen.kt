@@ -535,7 +535,7 @@ private fun MyMainMenuCard(
                     updateState.downloading -> if (pct != null) "后台下载更新中 $pct%" else "后台下载更新中…"
                     ready -> "v${update.versionName} 已下载就绪 · 点此安装"
                     update != null -> "发现新版本 v${update.versionName} · 版本与许可"
-                    else -> "红果独立版 v${BuildConfig.VERSION_NAME} · 检查更新"
+                    else -> "有个果 v${BuildConfig.VERSION_NAME} · 检查更新"
                 },
                 icon = AppIcons.Info,
                 tag = "my_about",
@@ -1838,7 +1838,7 @@ internal fun AboutSoftwareScreen(
                     Image(painterResource(R.drawable.ic_logo), contentDescription = null, modifier = Modifier.size(34.dp))
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("红果独立版", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Text("有个果", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                     Text(
                         text = "Android ${BuildConfig.VERSION_NAME}（Build ${BuildConfig.VERSION_CODE}）",
                         color = Muted,

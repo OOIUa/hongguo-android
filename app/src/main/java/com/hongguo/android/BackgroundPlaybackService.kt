@@ -108,7 +108,7 @@ class BackgroundPlaybackService : Service() {
                 pendingStart = null
                 val desired = requestedNotification
                 // A canceled request still has to enter the foreground before it can stop.
-                val notification = desired ?: initial ?: PlaybackNotification("红果独立版", "", false, false, false, "", 0L, 0L, 1f)
+                val notification = desired ?: initial ?: PlaybackNotification("有个果", "", false, false, false, "", 0L, 0L, 1f)
                 if (publish(notification, starting = true) && desired != null) {
                     running = this
                 } else {

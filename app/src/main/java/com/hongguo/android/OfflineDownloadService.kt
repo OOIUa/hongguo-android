@@ -57,7 +57,7 @@ class OfflineDownloadService : Service() {
                 val desired = requestedState
                 val notification = desired ?: initial ?: DownloadNotificationState(
                     title = "正在准备离线下载",
-                    subtitle = "红果独立版",
+                    subtitle = "有个果",
                     progressPercent = null,
                     activeCount = 0,
                     queuedCount = 0,
