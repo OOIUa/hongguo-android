@@ -2,7 +2,10 @@
 
 - 本次从 v0.9.4-beta.2（66）升级，GitHub 预发行版提供 Beta 更新，正式版入口保持 v0.9.3（64）。
 - 版本内容包括视频默认静音、后台播放进度与剧集封面、真人剧和漫剧推荐流、应用更名为“有个果”以及片单清空按钮布局修复。
-- 发布前测试结果将在签名 Release 构建完成后补充。
+- 使用 `-PuseDistributionSigning=true` 构建签名 Release。Debug 单元测试 916 项全部通过，无失败或跳过。Debug 和 Release Lint 均无错误，各有 60 个警告和 2 个提示。
+- APK 包名为 `com.hongguo.android`，versionCode 67，versionName `0.9.4-beta.3`，最低 API 26，APK 大小 13,111,110 字节，SHA-256 为 `d16139f6871635305c5173072762d89e2e9b474e1f8c8887459ecd5464345a61`。
+- `apksigner` 核验 APK 使用 v2 签名，证书 SHA-256 为 `d06122bd7b2baa6439ccff9077b67a0a3aa5ff98f8278e1514682025f54023d8`，与 `release-signing.sha256` 一致。
+- 连接的 OPPO PCGM00（Android 11）运行设备测试时，系统安装引导页面占用窗口焦点，测试无法继续，已停止该次设备测试。未将设备测试写成通过。
 
 # Android v0.9.4-beta.2（2026-12-18，versionCode 66）
 
