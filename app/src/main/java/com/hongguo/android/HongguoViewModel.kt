@@ -307,7 +307,7 @@ class HongguoViewModel internal constructor(application: Application, castTransp
     private var guessPager: GuessFeedPager? = null
     private val historyDirectory = application.filesDir.resolve("recommendations")
     private val recommendationHistory = RecommendationHistory(historyDirectory)
-    private val channelPager = HomeChannelPager(historyDirectory, accounts::recommendations, repository::discover)
+    private val channelPager = HomeChannelPager(historyDirectory, accounts::recommendations)
     private var channelOwner: String? = null
     private val loadedRecommendationOwners = mutableSetOf<String>()
     private var relatedJob: Job? = null

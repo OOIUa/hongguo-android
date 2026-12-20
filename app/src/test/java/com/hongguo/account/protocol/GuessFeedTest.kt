@@ -68,6 +68,21 @@ class GuessFeedTest {
         assertEquals("2", request.requestUrl!!.queryParameter("offset"))
     }
 
+    @Test fun officialChannelEntryUsesTheCurrentVersionlessEndpointAndRequestType() {
+        for (tab in listOf(GuessTab.LIVE_ACTION, GuessTab.COMIC)) {
+            server.enqueue(feed().withJson { reply ->
+                val item = reply.getJSONObject("data").getJSONArray("tab_item").getJSONObject(1)
+                item.put("tab_type", tab.value)
+            })
+            client().page(null, GuessCursor(tab))
+            val request = server.takeRequest()
+            assertEquals(GuessFeedClient.PATH, request.requestUrl!!.encodedPath)
+            assertEquals(tab.value, request.requestUrl!!.queryParameter("tab_type"))
+            assertEquals("4", request.requestUrl!!.queryParameter("client_req_type"))
+            assertNull(request.requestUrl!!.queryParameter("client_template"))
+        }
+    }
+
     @Test fun redirectIsNotFollowedWithTheAccountCookie() {
         val other = MockWebServer(); other.start()
         try {

@@ -181,7 +181,9 @@ class GuessFeedClient internal constructor(
             fun buildRequest(): Request {
                 val filterCap = if (shorterRequest) FALLBACK_FILTER_LIMIT else FILTER_LIMIT
                 val params = params(credentials, cursor.session, cursor.offset, signed = identity != null, tab = cursor.tab)
-                params["client_template"] = "7"
+                // The official channel entry omits this hint.  It is declared for the
+                // recommendation entry and for every cell continuation.
+                if (flow != null || cursor.tab == GuessTab.RECOMMEND) params["client_template"] = "7"
                 if (cursor.sessionUuid.isNotBlank()) params["session_uuid"] = cursor.sessionUuid
                 if (flow == null && cursor.pullRefresh && cursor.offset == 0) {
                     params["client_req_type"] = PULL_REFRESH_REQ_TYPE
@@ -311,8 +313,11 @@ class GuessFeedClient internal constructor(
     }
 
     companion object {
-        internal const val PATH = "/reading/bookapi/bookmall/tab/v1/"
-        internal const val CELL_PATH = "/reading/bookapi/bookmall/cell/change/v1/"
+        // The official client uses the versionless endpoints for both channel entry and cell
+        // continuation.  The old /v1/ paths add avoidable latency and are not the requests used
+        // by the current app for tab_type 39 and 36.
+        internal const val PATH = "/reading/bookapi/bookmall/tab/v"
+        internal const val CELL_PATH = "/reading/bookapi/bookmall/cell/change/v"
         internal const val REPORT_STAT_PATH = "/reading/distribution/recommend_stat/report/v1/"
         internal const val MAX_OFFSET = 600
         private const val RESUMED_SESSION_TIMEOUT_MS = 3_000L
@@ -409,7 +414,11 @@ class GuessFeedClient internal constructor(
                 put("manifest_version_code", version); put("update_version_code", version)
                 put("tab_type", tab.value); put("bottom_tab_type", "7"); put("landing_bottom_tab_type", "7")
                 put("offset", offset.toString())
-                put("client_req_type", if (offset == 0) "1" else "2")
+                put("client_req_type", when {
+                    offset != 0 -> "2"
+                    tab == GuessTab.RECOMMEND -> "1"
+                    else -> "4"
+                })
                 put("_rticket", System.currentTimeMillis().toString())
                 if (session.isNotEmpty()) put("session_id", session)
             }
