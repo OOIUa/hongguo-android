@@ -206,9 +206,11 @@ internal fun CinemaChaseScreen(
                 if (managing && history && state.history.isNotEmpty()) {
                     TextButton(
                         onClick = { confirmClear = true },
+                        contentPadding = PaddingValues(horizontal = 5.dp),
                         modifier = Modifier.width(48.dp).testTag("clear_$kind"),
                     ) {
-                        Text("清空", color = AccentInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text("清空", color = AccentInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                            maxLines = 1, softWrap = false)
                     }
                 }
                 if (canManage) {
