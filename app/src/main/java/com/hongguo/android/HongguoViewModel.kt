@@ -172,6 +172,7 @@ data class HongguoUiState(
     /** Whether closing the player returns to the detail page (false when launched directly from feed/continue-watching). */
     val playerReturnsToDetail: Boolean = true,
     val autoPlayNext: Boolean = true,
+    val defaultMuted: Boolean = false,
     val preloadNext: Boolean = true,
     val preloadRecommend: Boolean = true,
     val autoPictureInPicture: Boolean = false,
@@ -230,7 +231,9 @@ class HongguoViewModel internal constructor(application: Application, castTransp
     private val mutableState = MutableStateFlow(HongguoUiState(
         query = "",
         searchHistory = loadSearchHistory(preferences),
-        autoPlayNext = preferences.getBoolean("auto_play_next", true), preloadNext = preferences.getBoolean("preload_next", true),
+        autoPlayNext = preferences.getBoolean("auto_play_next", true),
+        defaultMuted = preferences.getBoolean("default_muted", false),
+        preloadNext = preferences.getBoolean("preload_next", true),
         preloadRecommend = preferences.getBoolean("preload_recommend", true),
         autoPictureInPicture = preferences.getBoolean("auto_picture_in_picture", false),
         backgroundPlayback = preferences.getBoolean("background_playback", false),
@@ -998,6 +1001,10 @@ class HongguoViewModel internal constructor(application: Application, castTransp
             prefetchAttemptedFor = -1
             prefetchNext()
         }
+    }
+    fun setDefaultMuted(enabled: Boolean) {
+        preferences.edit().putBoolean("default_muted", enabled).apply()
+        mutableState.update { it.copy(defaultMuted = enabled) }
     }
     fun setPreloadRecommend(enabled: Boolean) {
         preferences.edit { putBoolean("preload_recommend", enabled) }

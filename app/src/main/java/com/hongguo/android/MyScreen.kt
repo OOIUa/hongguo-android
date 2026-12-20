@@ -1067,6 +1067,17 @@ internal fun PlaybackSettingsScreen(state: HongguoUiState, model: HongguoViewMod
                     modifier = Modifier.padding(horizontal = 16.dp),
                 )
                 SettingSwitch(
+                    title = "视频默认静音",
+                    subtitle = "应用启动后，自动播放和播放页默认关闭声音",
+                    checked = state.defaultMuted,
+                    tag = "settings_default_muted",
+                    onChange = model::setDefaultMuted,
+                )
+                HorizontalDivider(
+                    color = Line.copy(alpha = 0.55f),
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+                SettingSwitch(
                     title = "下一集预加载",
                     subtitle = "提前准备少量内容，关闭可节省流量",
                     checked = state.preloadNext,

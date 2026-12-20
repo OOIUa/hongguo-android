@@ -393,6 +393,7 @@ internal fun rememberVideoPlayback(
     model: HongguoViewModel,
     enabled: Boolean = true,
     playbackSpeed: Float = 1f,
+    defaultMuted: Boolean = false,
     initialPlayWhenReady: Boolean = true,
     queuedNextVideo: PreparedVideo? = null,
     autoPlayNext: Boolean = true,
@@ -567,6 +568,7 @@ internal fun rememberVideoPlayback(
                     .setTargetBufferBytes(16 * 1024 * 1024)
                     .setPrioritizeTimeOverSizeThresholds(true).build())
                 created = active
+                active.volume = if (defaultMuted) 0f else 1f
                 if (transferred != null) {
                     val slot = transferred.slot
                     slots.current = ActiveMediaSlot(video, slot.handle, slot.pinnedPath, slot.sourceMediaId)
@@ -919,6 +921,10 @@ internal fun rememberVideoPlayback(
     // Updating speed must preserve the current source, position and pause intent.
     LaunchedEffect(player, playbackSpeed) {
         player?.setPlaybackSpeed(playbackSpeed)
+    }
+
+    LaunchedEffect(player, defaultMuted) {
+        player?.volume = if (defaultMuted) 0f else 1f
     }
 
     LaunchedEffect(player, keepAliveInBackground) {

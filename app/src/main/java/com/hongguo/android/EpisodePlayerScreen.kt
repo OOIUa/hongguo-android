@@ -439,6 +439,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
         model = model,
         enabled = active,
         playbackSpeed = if (holdActive) holdSpeed else currentSpeed,
+        defaultMuted = state.defaultMuted,
         queuedNextVideo = if (activeVideo != null) state.queuedNextVideo else null,
         autoPlayNext = state.autoPlayNext && !state.sleepTimer.blocksAutoAdvance,
         keepAliveInBackground = state.backgroundPlayback,

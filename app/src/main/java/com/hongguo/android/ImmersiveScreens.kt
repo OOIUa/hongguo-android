@@ -232,7 +232,8 @@ internal fun ImmersiveHome(
                     else mapOf(card.id to 0)
                 }
                 val feedKey = items.first().id
-                val preview = rememberFeedPreview(settledCard, previewEnabled, state.historyOwnerId, state.playbackQuality, model,
+                val preview = rememberFeedPreview(settledCard, previewEnabled, state.historyOwnerId, state.playbackQuality,
+                    defaultMuted = state.defaultMuted, model = model,
                     feedKey = feedKey) {
                     previewEnabled && commentsCardId == null && !pager.isScrollInProgress &&
                         items.getOrNull(pager.currentPage)?.id == settledCard?.id && model.state.value.homeFeed == state.homeFeed

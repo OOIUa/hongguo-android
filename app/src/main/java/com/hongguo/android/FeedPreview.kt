@@ -87,7 +87,8 @@ private class FeedPreviewOwner {
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
 internal fun rememberFeedPreview(
-    card: DramaCard?, enabled: Boolean, ownerId: String?, quality: String, model: HongguoViewModel, feedKey: String,
+    card: DramaCard?, enabled: Boolean, ownerId: String?, quality: String, defaultMuted: Boolean,
+    model: HongguoViewModel, feedKey: String,
     isPageSettled: () -> Boolean,
 ): FeedPreviewUi {
     val context = LocalContext.current
@@ -107,6 +108,7 @@ internal fun rememberFeedPreview(
     val visibleFeed by rememberUpdatedState(feedKey)
     val visibleOwner by rememberUpdatedState(ownerId)
     val visibleQuality by rememberUpdatedState(quality)
+    val visibleDefaultMuted by rememberUpdatedState(defaultMuted)
     val pageSettled by rememberUpdatedState(isPageSettled)
     // A retained source can expire while the user watches another drama. Resolve it afresh once if that happens.
     var retryPosition by remember(key, ownerId, quality, feedKey) { mutableStateOf<Pair<String, Long>?>(null) }
@@ -145,6 +147,7 @@ internal fun rememberFeedPreview(
                 if (rendered) waitingForReturnedFrame = false
             }
             owner.media = media
+            active.volume = if (visibleDefaultMuted) 0f else 1f
             // A player coming back from full-screen may already have a size and never announce it again.
             pictureSize = active.videoSize
             var played = active.isPlaying
@@ -348,6 +351,9 @@ internal fun rememberFeedPreview(
     }
 
     val current = player
+    LaunchedEffect(current, defaultMuted) {
+        current?.volume = if (defaultMuted) 0f else 1f
+    }
     LaunchedEffect(current, ended, paused) {
         if (ended) {
             progress = 1f
