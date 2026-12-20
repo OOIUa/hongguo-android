@@ -1525,7 +1525,7 @@ private fun SyncEpisodeBackgroundPlayback(
 ) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val latestPlayback by rememberUpdatedState(playback)
+    val latestPlayback = rememberUpdatedState(playback)
     val latestHoldingForSwipe by rememberUpdatedState(holdingForSwipe)
     val latestTogglePlayback by rememberUpdatedState(onTogglePlayback)
     val playbackEvents = remember { MutableStateFlow(0L) }
@@ -1540,7 +1540,7 @@ private fun SyncEpisodeBackgroundPlayback(
             override fun onPreviousEpisode() = model.previousEpisode()
             override fun onStopBackground() {
                 if (model.state.value.preparing) model.cancelPreparation()
-                latestPlayback.player?.pause()
+                latestPlayback.value.player?.pause()
                 BackgroundPlaybackService.stop()
             }
         })
@@ -1573,7 +1573,8 @@ private fun SyncEpisodeBackgroundPlayback(
             val current = model.state.value
             val detail = current.detail
             val episode = detail?.episodes?.getOrNull(current.episodePosition)
-            val player = latestPlayback.player
+            val playbackSnapshot = latestPlayback.value
+            val player = playbackSnapshot.player
             if (current.sleepTimerPauseToken != sleepTimerPauseToken) {
                 sleepTimerPauseToken = current.sleepTimerPauseToken
                 stoppingForTimer = true
@@ -1588,9 +1589,9 @@ private fun SyncEpisodeBackgroundPlayback(
 
             val foreground = lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
             val requestId = current.video?.requestId
-            val currentMedia = requestId != null && latestPlayback.matchesRequest(requestId)
+            val currentMedia = requestId != null && playbackSnapshot.matchesRequest(requestId)
             val requestedPlaying = player?.playWhenReady == true ||
-                (foreground && latestHoldingForSwipe && latestPlayback.playWhenReady)
+                (foreground && latestHoldingForSwipe && playbackSnapshot.playWhenReady)
             val playing = currentMedia && requestedPlaying && player != null && player.playerError == null &&
                 (player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_BUFFERING)
             val pausedInBackground = !foreground && currentMedia && !requestedPlaying &&
@@ -1605,6 +1606,10 @@ private fun SyncEpisodeBackgroundPlayback(
                     playing = playing,
                     hasPrev = current.episodePosition > 0,
                     hasNext = current.episodePosition < detail.episodes.lastIndex,
+                    coverUrl = detail.cover,
+                    positionMs = playbackSnapshot.positionMs,
+                    durationMs = playbackSnapshot.durationMs,
+                    playbackSpeed = player?.playbackParameters?.speed ?: 1f,
                     canStart = foreground,
                 )
             } else {
@@ -1619,7 +1624,12 @@ private fun SyncEpisodeBackgroundPlayback(
 
         // Media progress can arrive from IO even after ON_STOP. Always read ExoPlayer on its main looper.
         withContext(Dispatchers.Main.immediate) {
-            combine(model.state, playbackEvents, lifecycle.currentStateFlow) { _, _, _ -> Unit }
+            combine(
+                model.state,
+                playbackEvents,
+                lifecycle.currentStateFlow,
+                snapshotFlow { latestPlayback.value.positionMs to latestPlayback.value.durationMs },
+            ) { _, _, _, _ -> Unit }
                 .collect { syncPlayback() }
         }
     }

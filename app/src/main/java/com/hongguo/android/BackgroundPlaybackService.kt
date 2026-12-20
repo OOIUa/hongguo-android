@@ -9,6 +9,10 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.Icon
 import android.media.MediaMetadata
 import android.media.session.MediaSession
@@ -17,6 +21,18 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
+import coil.imageLoader
+import coil.request.ImageRequest
+import coil.request.SuccessResult
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Lightweight callback bridge between the background media notification / MediaSession and the active player screen. */
 internal object BackgroundPlaybackBridge {
@@ -47,6 +63,10 @@ internal object BackgroundPlaybackBridge {
 class BackgroundPlaybackService : Service() {
     private var mediaSession: MediaSession? = null
     private var published: PlaybackNotification? = null
+    private var artworkUrl: String? = null
+    private var artwork: Bitmap? = null
+    private var artworkJob: Job? = null
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     override fun onCreate() {
         super.onCreate()
@@ -88,7 +108,7 @@ class BackgroundPlaybackService : Service() {
                 pendingStart = null
                 val desired = requestedNotification
                 // A canceled request still has to enter the foreground before it can stop.
-                val notification = desired ?: initial ?: PlaybackNotification("红果独立版", "", false, false, false)
+                val notification = desired ?: initial ?: PlaybackNotification("红果独立版", "", false, false, false, "", 0L, 0L, 1f)
                 if (publish(notification, starting = true) && desired != null) {
                     running = this
                 } else {
@@ -100,18 +120,21 @@ class BackgroundPlaybackService : Service() {
     }
 
     private fun publish(status: PlaybackNotification, starting: Boolean = false): Boolean {
-        if (!starting && published == status) return true
+        val notificationChanged = starting || published == null || published?.notificationKey() != status.notificationKey()
         val (title, subtitle, playing, hasPrev, hasNext) = status
-        val notification = buildNotification(title, subtitle, playing, hasPrev, hasNext)
+        requestArtwork(status)
+        val notification = if (notificationChanged) buildNotification(title, subtitle, playing, hasPrev, hasNext) else null
         return try {
-            updateMediaSession(title, subtitle, playing, hasPrev, hasNext)
+            updateMediaSession(status)
             if (starting) {
+                checkNotNull(notification)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
                 } else {
                     startForeground(NOTIFICATION_ID, notification)
                 }
-            } else {
+            } else if (notificationChanged) {
+                checkNotNull(notification)
                 getSystemService(NotificationManager::class.java)?.notify(NOTIFICATION_ID, notification)
             }
             published = status
@@ -125,6 +148,8 @@ class BackgroundPlaybackService : Service() {
 
     override fun onDestroy() {
         if (running === this) running = null
+        artworkJob?.cancel()
+        serviceScope.cancel()
         mediaSession?.isActive = false
         mediaSession?.release()
         mediaSession = null
@@ -134,27 +159,89 @@ class BackgroundPlaybackService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    private fun updateMediaSession(title: String, subtitle: String, playing: Boolean, hasPrev: Boolean, hasNext: Boolean) {
+    private fun updateMediaSession(status: PlaybackNotification) {
         val session = mediaSession ?: return
-        session.setMetadata(
-            MediaMetadata.Builder()
-                .putString(MediaMetadata.METADATA_KEY_TITLE, title)
-                .putString(MediaMetadata.METADATA_KEY_ARTIST, subtitle)
-                .build()
-        )
+        val metadata = MediaMetadata.Builder()
+            .putString(MediaMetadata.METADATA_KEY_TITLE, status.title)
+            .putString(MediaMetadata.METADATA_KEY_ARTIST, status.subtitle)
+        if (status.durationMs > 0) metadata.putLong(MediaMetadata.METADATA_KEY_DURATION, status.durationMs)
+        artwork?.let {
+            metadata.putBitmap(MediaMetadata.METADATA_KEY_ART, it)
+            metadata.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, it)
+        }
+        session.setMetadata(metadata.build())
         var actions = PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or
             PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_STOP
-        if (hasPrev) actions = actions or PlaybackState.ACTION_SKIP_TO_PREVIOUS
-        if (hasNext) actions = actions or PlaybackState.ACTION_SKIP_TO_NEXT
+        if (status.hasPrev) actions = actions or PlaybackState.ACTION_SKIP_TO_PREVIOUS
+        if (status.hasNext) actions = actions or PlaybackState.ACTION_SKIP_TO_NEXT
+        val duration = status.durationMs.coerceAtLeast(0L)
+        val position = status.positionMs.coerceAtLeast(0L).let { value ->
+            if (duration > 0) value.coerceAtMost(duration) else value
+        }
+        val speed = if (status.playing) {
+            status.playbackSpeed.takeIf { it.isFinite() && it >= 0f } ?: 1f
+        } else 0f
         val state = PlaybackState.Builder()
             .setActions(actions)
             .setState(
-                if (playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,
-                PlaybackState.PLAYBACK_POSITION_UNKNOWN,
-                if (playing) 1f else 0f,
+                if (status.playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,
+                position,
+                speed,
+                SystemClock.elapsedRealtime(),
             )
             .build()
         session.setPlaybackState(state)
+    }
+
+    private fun requestArtwork(status: PlaybackNotification) {
+        val url = status.coverUrl.takeIf { it.isNotBlank() }
+        if (url == artworkUrl) return
+        artworkJob?.cancel()
+        artworkUrl = url
+        artwork = null
+        if (url == null) return
+        artworkJob = serviceScope.launch {
+            val bitmap = withContext(Dispatchers.IO) { runCatching { loadArtwork(url) }.getOrNull() }
+            if (!isActive || artworkUrl != url || requestedNotification?.coverUrl != url || bitmap == null) return@launch
+            artwork = bitmap
+            artworkJob = null
+            val latest = requestedNotification ?: return@launch
+            updateMediaSession(latest)
+            if (running === this@BackgroundPlaybackService) {
+                val notification = buildNotification(latest.title, latest.subtitle, latest.playing, latest.hasPrev, latest.hasNext)
+                runCatching {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+                    } else {
+                        startForeground(NOTIFICATION_ID, notification)
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun loadArtwork(url: String): Bitmap? {
+        val request = ImageRequest.Builder(this)
+            .data(url)
+            .size(ARTWORK_SIZE)
+            .allowHardware(false)
+            .build()
+        val result = applicationContext.imageLoader.execute(request) as? SuccessResult ?: return null
+        return result.drawable.toArtworkBitmap()
+    }
+
+    private fun Drawable.toArtworkBitmap(): Bitmap? {
+        if (this is BitmapDrawable) return bitmap
+        val width = intrinsicWidth.takeIf { it > 0 } ?: ARTWORK_SIZE
+        val height = intrinsicHeight.takeIf { it > 0 } ?: ARTWORK_SIZE
+        val scale = minOf(ARTWORK_SIZE.toFloat() / width, ARTWORK_SIZE.toFloat() / height, 1f)
+        val bitmap = Bitmap.createBitmap((width * scale).toInt().coerceAtLeast(1),
+            (height * scale).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+        Canvas(bitmap).also {
+            setBounds(0, 0, bitmap.width, bitmap.height)
+            draw(it)
+        }
+        return bitmap
     }
 
     private fun buildNotification(title: String, subtitle: String, playing: Boolean, hasPrev: Boolean, hasNext: Boolean): Notification {
@@ -172,6 +259,7 @@ class BackgroundPlaybackService : Service() {
             .setOngoing(playing)
             .setOnlyAlertOnce(true)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
+        artwork?.let { builder.setLargeIcon(it) }
 
         val compactIndices = mutableListOf<Int>()
         var actionIndex = 0
@@ -245,7 +333,22 @@ class BackgroundPlaybackService : Service() {
         val playing: Boolean,
         val hasPrev: Boolean,
         val hasNext: Boolean,
+        val coverUrl: String,
+        val positionMs: Long,
+        val durationMs: Long,
+        val playbackSpeed: Float,
     )
+
+    private data class NotificationKey(
+        val title: String,
+        val subtitle: String,
+        val playing: Boolean,
+        val hasPrev: Boolean,
+        val hasNext: Boolean,
+        val coverUrl: String,
+    )
+
+    private fun PlaybackNotification.notificationKey() = NotificationKey(title, subtitle, playing, hasPrev, hasNext, coverUrl)
 
     companion object {
         private const val CHANNEL_ID = "hongguo_background_playback"
@@ -255,13 +358,16 @@ class BackgroundPlaybackService : Service() {
         private const val ACTION_NEXT = "com.hongguo.android.action.BG_NEXT"
         private const val ACTION_PREV = "com.hongguo.android.action.BG_PREV"
         private const val ACTION_STOP = "com.hongguo.android.action.BG_STOP"
+        private const val ARTWORK_SIZE = 320
         // The playback owner and the service run on the main thread in the same process.
         private var requestedNotification: PlaybackNotification? = null
         private var pendingStart: PlaybackNotification? = null
         private var running: BackgroundPlaybackService? = null
 
-        fun sync(context: Context, title: String, subtitle: String, playing: Boolean, hasPrev: Boolean, hasNext: Boolean, canStart: Boolean) {
-            val status = PlaybackNotification(title, subtitle, playing, hasPrev, hasNext)
+        fun sync(context: Context, title: String, subtitle: String, playing: Boolean, hasPrev: Boolean, hasNext: Boolean,
+                 coverUrl: String = "", positionMs: Long = 0L, durationMs: Long = 0L, playbackSpeed: Float = 1f, canStart: Boolean) {
+            val status = PlaybackNotification(title, subtitle, playing, hasPrev, hasNext, coverUrl,
+                positionMs.coerceAtLeast(0L), durationMs.coerceAtLeast(0L), playbackSpeed)
             requestedNotification = status
             running?.let { service ->
                 service.publish(status)

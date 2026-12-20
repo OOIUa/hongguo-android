@@ -37,19 +37,22 @@ internal fun SyncCastNotification(model: HongguoViewModel) {
             fun playable(index: Int) = !player.offlinePlayback || downloads.any {
                 it.series.id == detail.id && it.episode.id == detail.episodes[index].id && it.state == DownloadState.COMPLETED
             }
-            CastNotification(detail.title, "第 ${episode.index} 集 · 投屏至 ${television.name}", cast.playing,
+            CastNotification(detail.title, "第 ${episode.index} 集 · 投屏至 ${television.name}", detail.cover, cast.playing,
                 (0 until player.episodePosition).any(::playable),
                 (player.episodePosition + 1..detail.episodes.lastIndex).any(::playable),
-                foreground.isAtLeast(Lifecycle.State.STARTED))
+                foreground.isAtLeast(Lifecycle.State.STARTED), cast.positionMs, cast.durationMs)
         }.distinctUntilChanged().collect { notice ->
             if (notice == null) BackgroundPlaybackService.stop()
             else BackgroundPlaybackService.sync(context, notice.title, notice.subtitle,
-                notice.playing, notice.previous, notice.next, notice.foreground)
+                notice.playing, notice.previous, notice.next, coverUrl = notice.coverUrl,
+                positionMs = notice.positionMs, durationMs = notice.durationMs,
+                playbackSpeed = 1f, canStart = notice.foreground)
         }
     }
 }
 
 private data class CastNotification(
-    val title: String, val subtitle: String, val playing: Boolean,
+    val title: String, val subtitle: String, val coverUrl: String, val playing: Boolean,
     val previous: Boolean, val next: Boolean, val foreground: Boolean,
+    val positionMs: Long, val durationMs: Long,
 )
