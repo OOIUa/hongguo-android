@@ -55,6 +55,8 @@ class PlaybackLoudnessProcessorTest {
             assertTrue(level(p.process(quiet)) / level(quiet) in 1.30..2.0)
             assertArrayEquals(ShortArray(4096), p.process(ShortArray(4096)))
             assertTrue(level(p.process(loud)) / level(loud) in 0.99..1.01)
+            // A sustained return to quiet dialogue must still restore the lift.
+            assertTrue(p.process(quiet).takeLast(rate / 4).max() > 4_500)
         }
     }
 
@@ -69,6 +71,41 @@ class PlaybackLoudnessProcessorTest {
         assertTrue(abs(bursts[0] + 2 * bursts[1]) <= 1)
         assertTrue(abs(bursts[3] - 2 * bursts[2]) <= 2)
         assertEquals(before.last().toInt(), p.process(normal).last().toInt())
+    }
+
+    private fun checkBassHits(rate: Int, hitsPerSecond: Int, tolerance: Double) {
+        // A 10 ms bass hit on the left, a steady 2 kHz tone on the right.
+        val stereo = ShortArray(rate * 4)
+        for (frame in 0 until stereo.size / 2) {
+            val phase = 2 * PI * frame / rate
+            if (frame % (rate / hitsPerSecond) < rate / 100) {
+                stereo[2 * frame] = (28_000 * sin(100 * phase)).roundToInt().toShort()
+            }
+            stereo[2 * frame + 1] = (3_000 * sin(2_000 * phase)).roundToInt().toShort()
+        }
+        val output = processor(rate, 2).process(stereo)
+        // Once settled, check the right channel across the whole beat, including gaps.
+        for (i in stereo.size / 2 + 1 until stereo.size step 2) {
+            assertEquals(stereo[i].toDouble(), output[i].toDouble(), 3_000 * tolerance)
+        }
+    }
+
+    @Test fun repeatedBassHitsDoNotModulateASteadyToneOnTheOtherChannel() {
+        for (rate in listOf(24_000, 44_100, 48_000)) {
+            checkBassHits(rate, hitsPerSecond = 10, tolerance = 0.01)
+            checkBassHits(rate, hitsPerSecond = 2, tolerance = 0.12) // Allow ~1 dB between beats.
+        }
+    }
+
+    @Test fun limiterDoesNotRestoreTheFullBoostBetweenNearbyPeaks() {
+        val p = processor()
+        val quiet = ShortArray(48_000) { 3_000 }
+        val boosted = p.process(quiet).last()
+        p.process(shortArrayOf(Short.MAX_VALUE))
+        val next = p.process(quiet)
+        // No more than 1 dB of recovery in the first 10 ms, then return to the quiet gain.
+        assertTrue(next[479] <= next.first() * 1.12)
+        assertEquals(boosted, next.last())
     }
 
     @Test fun splittingBuffersDoesNotChangeSamplesOrPlaybackDuration() {
