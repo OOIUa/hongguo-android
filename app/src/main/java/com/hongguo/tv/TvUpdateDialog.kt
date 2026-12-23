@@ -197,7 +197,7 @@ internal fun TvUpdateDialog(state: UpdateUiState, model: UpdateViewModel, activi
                                 "后台静默下载",
                                 model::minimizeToBackground,
                                 Modifier.focusRequester(primaryFocus).testTag("tv_update_background"),
-                                selected = true,
+                                primary = true,
                             )
                             TvButton("取消下载", model::cancelDownload)
                         }
@@ -209,7 +209,7 @@ internal fun TvUpdateDialog(state: UpdateUiState, model: UpdateViewModel, activi
                                 "去授权并继续安装",
                                 { model.openInstaller(activity) },
                                 Modifier.focusRequester(primaryFocus),
-                                selected = true,
+                                primary = true,
                             )
                             TvButton("关闭", model::dismiss)
                         }
@@ -218,7 +218,7 @@ internal fun TvUpdateDialog(state: UpdateUiState, model: UpdateViewModel, activi
                                 "校验通过 · 立即安装",
                                 { model.openInstaller(activity) },
                                 Modifier.focusRequester(primaryFocus),
-                                selected = true,
+                                primary = true,
                             )
                             TvButton("关闭", model::dismiss)
                         }
@@ -244,7 +244,7 @@ internal fun TvUpdateDialog(state: UpdateUiState, model: UpdateViewModel, activi
                                 "立即下载更新",
                                 model::downloadUpdate,
                                 Modifier.focusRequester(primaryFocus).testTag("tv_update_download"),
-                                selected = true,
+                                primary = true,
                             )
                             TvButton(
                                 "后台静默下载",

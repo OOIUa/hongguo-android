@@ -1,33 +1,45 @@
+// SPDX-License-Identifier: GPL-3.0-only
 package com.hongguo.tv
 
 import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -35,21 +47,22 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.Player
+import coil.compose.AsyncImage
 import com.hongguo.account.AccountViewModel
 import com.hongguo.account.protocol.RelatedWork
 import com.hongguo.android.*
 import com.hongguo.android.danmaku.DanmakuOverlay
 import com.hongguo.android.danmaku.DanmakuPrefs
+import com.hongguo.android.danmaku.DanmakuSettings
 import kotlinx.coroutines.delay
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
-private val panelColor = Color(0xff211e22)
-private val secondaryText = Color(0xffd6cdd0)
 internal val tvSpeeds = PlaybackSpeeds
 internal fun speedLabel(value: Float) = playbackSpeedLabel(value)
 internal val tvQualities = PlaybackQualities
@@ -63,6 +76,8 @@ internal fun TvWatch(state: HongguoUiState, model: HongguoViewModel, account: Ac
     }
 }
 
+/* ==================== Immersive Cinema Drama Detail ==================== */
+
 @Composable
 private fun WatchDetail(state: HongguoUiState, model: HongguoViewModel, account: AccountViewModel) {
     val card = state.selectedCard ?: return
@@ -70,80 +85,280 @@ private fun WatchDetail(state: HongguoUiState, model: HongguoViewModel, account:
     val episodes = detail?.episodes.orEmpty()
     val current = episodes.getOrNull(state.episodePosition)
     var chooser by rememberSaveable { mutableStateOf(false) }
+    var inlineGroup by rememberSaveable(card.id) { mutableIntStateOf(0) }
+    LaunchedEffect(state.episodePosition, episodes.size) {
+        if (episodes.isNotEmpty() && state.episodePosition in episodes.indices) {
+            inlineGroup = state.episodePosition / 20
+        }
+    }
     val primary = remember { FocusRequester() }
-    val back = remember { FocusRequester() }
+    val retryFocus = remember { FocusRequester() }
     LaunchedEffect(detail != null, state.detailError) {
-        if (current != null || state.detailError != null) primary.requestFocus() else back.requestFocus()
-    }
-    Row(Modifier.fillMaxSize().background(Color(0xff171518)).padding(horizontal = 34.dp, vertical = 23.dp), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-        Column(Modifier.width(145.dp), verticalArrangement = Arrangement.spacedBy(15.dp)) {
-            TvButton("返回", model::closeDetail, Modifier.focusRequester(back))
-            Cover(detail?.cover ?: card.cover, card.title, Modifier.fillMaxWidth().aspectRatio(.69f),
-                contentScale = ContentScale.Fit)
-            val count = episodes.size.takeIf { it > 0 } ?: card.episodeCount
-            if (count > 0) Text("全 $count 集", color = secondaryText)
+        withFrameNanos { }
+        when {
+            current != null -> runCatching { primary.requestFocus() }
+            state.detailError != null -> runCatching { retryFocus.requestFocus() }
         }
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(13.dp)) {
-            Text("剧集详情", color = secondaryText, fontSize = 15.sp)
-            Text(detail?.title ?: card.title, color = Color.White, fontSize = 28.sp, lineHeight = 34.sp, fontWeight = FontWeight.Bold)
-            (detail?.summary ?: card.summary).takeIf { it.isNotBlank() }?.let { Text(it, color = secondaryText, fontSize = 15.sp, lineHeight = 23.sp, maxLines = 5, overflow = TextOverflow.Ellipsis) }
-            if (state.loadingDetail) Text("正在获取剧集…", color = secondaryText)
-            state.detailError?.let { Text(it, color = secondaryText); TvButton("重试", model::retryDetails, Modifier.focusRequester(primary)) }
-            if (current != null) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TvButton("播放第 ${current.index} 集", { model.playEpisode(state.episodePosition) }, Modifier.focusRequester(primary).testTag("tv_detail_play"), selected = true)
-                    TvButton("选集", { chooser = true }, Modifier.testTag("tv_detail_episodes"))
+    }
+
+    Box(Modifier.fillMaxSize().background(TvPalette.Canvas)) {
+        TvAmbientBackdrop(detail?.cover ?: card.cover, alpha = 0.45f)
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 38.dp, vertical = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(22.dp),
+        ) {
+            // Hero row: 3:4 poster + rich metadata & primary actions
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(28.dp),
+                verticalAlignment = Alignment.Top,
+            ) {
+                Box(
+                    Modifier
+                        .width(172.dp)
+                        .aspectRatio(0.72f)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(TvPalette.SurfaceElevated)
+                        .border(1.dp, TvPalette.Line, RoundedCornerShape(14.dp)),
+                ) {
+                    AsyncImage(
+                        model = detail?.cover ?: card.cover,
+                        contentDescription = card.title,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop,
+                    )
                 }
-            } else if (!state.loadingDetail && state.detailError == null) Text("暂时没有可播放的集数", color = secondaryText)
-            val favorited = state.chaseFavorites.any { it.entry.card.id == card.id }
-            TvButton(if (favorited) "已收藏" else "收藏", { model.toggleFavorite(card) }, selected = favorited)
-            detail?.cast?.takeIf { it.isNotEmpty() }?.let { cast ->
-                Text("演员", color = Color.White, fontWeight = FontWeight.SemiBold)
-                Text(cast.joinToString("　") { if (it.role.isBlank()) it.name else "${it.name} 饰 ${it.role}" }, color = secondaryText, fontSize = 14.sp, lineHeight = 22.sp)
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    // Metadata pills (heat, total episodes, status, favorites)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    ) {
+                        val heat = detail?.heatText?.takeIf { it.isNotBlank() }
+                            ?: detail?.hotScore?.takeIf { it > 0 }?.let { "热度 ${formatRailCount(it, "")}" }
+                        if (!heat.isNullOrBlank()) {
+                            DetailMetaTag(heat, highlight = true)
+                        }
+                        val count = episodes.size.takeIf { it > 0 } ?: card.episodeCount
+                        if (count > 0) DetailMetaTag("全 $count 集")
+                        detail?.serializing?.let { running ->
+                            DetailMetaTag(if (running) "连载中" else "已完结")
+                        }
+                        detail?.favorites?.takeIf { it > 0 }?.let { favs ->
+                            DetailMetaTag("${formatRailCount(favs, "")} 收藏")
+                        }
+                    }
+
+                    Text(
+                        text = detail?.title ?: card.title,
+                        color = Color.White,
+                        fontSize = 30.sp,
+                        lineHeight = 36.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+
+                    (detail?.summary ?: card.summary).takeIf { it.isNotBlank() }?.let { summary ->
+                        Text(
+                            text = summary,
+                            color = Color(0xFFD7CFD2),
+                            fontSize = 15.sp,
+                            lineHeight = 23.sp,
+                            maxLines = 4,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+
+                    if (state.loadingDetail) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = TvPalette.Peach)
+                            Text("正在获取剧集信息…", color = TvPalette.Muted, fontSize = 14.sp)
+                        }
+                    }
+
+                    state.detailError?.let { err ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text(err, color = TvPalette.DangerInk, fontSize = 14.sp, modifier = Modifier.weight(1f, fill = false))
+                            TvButton("重试", model::retryDetails, Modifier.focusRequester(retryFocus), primary = true)
+                        }
+                    }
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (current != null) {
+                            val resumeHint = if (state.resumePositionMs > 5_000L) "继续播放 第 ${current.index} 集" else "播放第 ${current.index} 集"
+                            TvButton(
+                                label = resumeHint,
+                                onClick = { model.playEpisode(state.episodePosition) },
+                                modifier = Modifier.focusRequester(primary).testTag("tv_detail_play"),
+                                primary = true,
+                                icon = AppIcons.PlayFilled,
+                            )
+                            TvButton(
+                                label = "全部选集",
+                                onClick = { chooser = true },
+                                modifier = Modifier.testTag("tv_detail_episodes"),
+                                icon = AppIcons.FormatListBulleted,
+                            )
+                        } else if (!state.loadingDetail && state.detailError == null) {
+                            Text("暂时没有可播放的集数", color = TvPalette.Muted, fontSize = 14.sp)
+                        }
+                        val favorited = state.chaseFavorites.any { it.entry.card.id == card.id }
+                        TvButton(
+                            label = if (favorited) "已收藏" else "收藏",
+                            onClick = { model.toggleFavorite(card) },
+                            selected = favorited,
+                            icon = if (favorited) AppIcons.StarFilled else AppIcons.Star,
+                        )
+                    }
+
+                    detail?.cast?.takeIf { it.isNotEmpty() }?.let { cast ->
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            cast.take(8).forEach { member ->
+                                val label = if (member.role.isBlank()) member.name else "${member.name} 饰 ${member.role}"
+                                Box(
+                                    Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(Color(0x18FFFFFF))
+                                        .border(1.dp, TvPalette.Line, RoundedCornerShape(999.dp))
+                                        .padding(horizontal = 12.dp, vertical = 5.dp),
+                                ) {
+                                    Text(label, color = Color(0xFFE1D9DC), fontSize = 13.sp, maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+                }
             }
+
+            // Inline quick episodes & seasons so users can jump straight to any episode without a modal
+            if (detail != null && episodes.isNotEmpty()) {
+                val totalGroups = (episodes.size + 19) / 20
+                val safeGroup = inlineGroup.coerceIn(0, (totalGroups - 1).coerceAtLeast(0))
+                val start = safeGroup * 20
+                val end = minOf(start + 20, episodes.size)
+
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Text("快捷选集", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                        Row(
+                            modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(vertical = 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            for (g in 0 until totalGroups) {
+                                val a = g * 20 + 1
+                                val b = minOf(a + 19, episodes.size)
+                                TvChip(
+                                    label = "$a–$b",
+                                    selected = g == safeGroup,
+                                    onClick = { inlineGroup = g },
+                                )
+                            }
+                        }
+                    }
+                    SeasonSelector(detail, state, account) { work ->
+                        model.playSeason(detail.id, work)
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(2.dp)) {
+                        for (row in (start until end).chunked(10)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                row.forEach { idx ->
+                                    TvButton(
+                                        label = "${episodes[idx].index}",
+                                        onClick = { model.playEpisode(idx) },
+                                        modifier = Modifier.weight(1f),
+                                        selected = idx == state.episodePosition,
+                                        compact = true,
+                                    )
+                                }
+                                repeat(10 - row.size) { Spacer(Modifier.weight(1f)) }
+                            }
+                        }
+                    }
+                }
+            }
+
             RelatedWorksSection(state, model, account)
+            Spacer(Modifier.height(20.dp))
         }
+
+        TvKeyHintsBar("方向键 浏览/选集 · OK 播放 · 返回 上一页", Modifier.align(Alignment.BottomEnd))
     }
+
     if (chooser) TvEpisodeChooser(state, account, { chooser = false }, model::playEpisode, model::playSeason)
 }
 
 @Composable
-private fun WatchDialog(title: String, onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterEnd) {
-            Column(Modifier.fillMaxHeight().fillMaxWidth(.49f).background(panelColor).padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(title, Modifier.weight(1f), fontSize = 23.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                    TvButton("关闭", onDismiss)
-                }
-                content()
-            }
-        }
+private fun DetailMetaTag(text: String, highlight: Boolean = false) {
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(if (highlight) TvPalette.AccentSoft else Color(0x1AFFFFFF))
+            .border(1.dp, if (highlight) TvPalette.Peach.copy(alpha = 0.35f) else TvPalette.Line, RoundedCornerShape(6.dp))
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+    ) {
+        Text(
+            text = text,
+            color = if (highlight) TvPalette.Peach else Color(0xFFECE6E8),
+            fontSize = 12.5.sp,
+            fontWeight = if (highlight) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1,
+        )
     }
 }
+
+/* ==================== Speed & Episode Side Sheets ==================== */
 
 @Composable
 internal fun TvSpeedDialog(speed: Float, onSpeed: (Float) -> Unit, onDismiss: () -> Unit) {
     val slider = remember { FocusRequester() }
     var focused by remember { mutableStateOf(false) }
     var value by remember(speed) { mutableFloatStateOf(speed) }
-    WatchDialog("倍速", onDismiss) {
+    TvSideSheet("播放倍速", onDismiss, subtitle = "左右键 0.01× 精细微调，或下方一键选预设") {
         val focus = LocalFocusManager.current
-        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("${speedLabel(value)}　左右键微调 0.01×", color = Color.White, fontSize = 15.sp)
+        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("${speedLabel(value)}　左右键微调 0.01×", color = TvPalette.Peach, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold)
             Slider(
                 value = value,
                 valueRange = PlaybackSpeedRange,
                 onValueChange = { next -> value = normalizedPlaybackSpeed(next) ?: value },
                 onValueChangeFinished = { onSpeed(value) },
-                modifier = Modifier.fillMaxWidth().testTag("tv_speed_slider")
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("tv_speed_slider")
                     .semantics { contentDescription = "播放倍速"; stateDescription = speedLabel(value) }
-                    .focusRequester(slider).onFocusChanged { focused = it.isFocused }
-                    .border(2.dp, if (focused) Color.White else Color.Transparent, RoundedCornerShape(6.dp))
-                    .padding(horizontal = 10.dp)
+                    .focusRequester(slider)
+                    .onFocusChanged { focused = it.isFocused }
+                    .border(2.5.dp, if (focused) TvPalette.FocusRing else TvPalette.Line, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 12.dp)
                     .onPreviewKeyEvent { key ->
                         val event = key.nativeKeyEvent
-                        // Slider consumes vertical keys too. Keep them available for the preset rows and Close.
+                        // Slider consumes vertical keys too. Keep them available for the preset rows.
                         when (event.keyCode) {
                             KeyEvent.KEYCODE_DPAD_UP -> if (event.action == KeyEvent.ACTION_DOWN) focus.moveFocus(FocusDirection.Up)
                             KeyEvent.KEYCODE_DPAD_DOWN -> if (event.action == KeyEvent.ACTION_DOWN) focus.moveFocus(FocusDirection.Down)
@@ -158,11 +373,14 @@ internal fun TvSpeedDialog(speed: Float, onSpeed: (Float) -> Unit, onDismiss: ()
                     },
             )
             for (row in tvSpeeds.chunked(2)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth().padding(2.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     row.forEach { preset ->
-                        TvButton(speedLabel(preset), { onSpeed(preset); onDismiss() },
-                            Modifier.weight(1f),
-                            selected = value == preset)
+                        TvButton(
+                            label = speedLabel(preset),
+                            onClick = { onSpeed(preset); onDismiss() },
+                            modifier = Modifier.weight(1f),
+                            selected = value == preset,
+                        )
                     }
                 }
             }
@@ -187,26 +405,41 @@ internal fun TvEpisodeChooser(
     val start = page * 20
     val end = minOf(start + 20, detail.episodes.size)
     val focus = remember { FocusRequester() }
-    WatchDialog("选集", dismiss) {
-        Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
-            TvButton("上一组", { page-- }, enabled = page > 0)
-            Text("${start + 1}–$end / ${detail.episodes.size}", Modifier.weight(1f), color = secondaryText, fontSize = 13.sp)
-            TvButton("下一组", { page++ }, enabled = end < detail.episodes.size)
+    TvSideSheet("选集", dismiss, subtitle = "全 ${detail.episodes.size} 集 · 当前第 ${selected + 1} 集") {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            TvButton("上一组", { page-- }, enabled = page > 0, compact = true)
+            Text(
+                "${start + 1}–$end / ${detail.episodes.size}",
+                Modifier.weight(1f),
+                color = TvPalette.Muted,
+                fontSize = 13.5.sp,
+            )
+            TvButton("下一组", { page++ }, enabled = end < detail.episodes.size, compact = true)
         }
         val focusIndex = if (selected in start until end) selected else start
         // Keep Up inside the episodes and seasons before moving to the page controls.
-        Column(Modifier.verticalScroll(rememberScrollState()).focusGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(
+            Modifier
+                .verticalScroll(rememberScrollState())
+                .focusGroup()
+                .padding(2.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             SeasonSelector(detail, state, account) { work ->
                 dismiss()
                 playSeason(detail.id, work)
             }
             for (row in (start until end).chunked(5)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     row.forEach { index ->
                         val target = if (index == focusIndex) Modifier.focusRequester(focus) else Modifier
-                        TvButton("${detail.episodes[index].index}", { dismiss(); select(index) },
-                            Modifier.weight(1f).then(target).testTag("tv_episode_${index + 1}"),
-                            selected = index == selected)
+                        TvButton(
+                            label = "${detail.episodes[index].index}",
+                            onClick = { dismiss(); select(index) },
+                            modifier = Modifier.weight(1f).then(target).testTag("tv_episode_${index + 1}"),
+                            selected = index == selected,
+                            compact = true,
+                        )
                     }
                     repeat(5 - row.size) { Spacer(Modifier.weight(1f)) }
                 }
@@ -215,6 +448,142 @@ internal fun TvEpisodeChooser(
         LaunchedEffect(detail.id, page) { focus.requestFocus() }
     }
 }
+
+/* ==================== TV-Native Danmaku Settings Panel ==================== */
+
+@Composable
+private fun TvDanmakuSettingsPanel(
+    settings: DanmakuSettings,
+    onChange: (DanmakuSettings) -> Unit,
+) {
+    val firstFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        withFrameNanos { }
+        runCatching { firstFocus.requestFocus() }
+    }
+
+    fun stepModifier(onPrev: () -> Unit, onNext: () -> Unit): Modifier = Modifier.onPreviewKeyEvent { ev ->
+        val native = ev.nativeKeyEvent
+        if (native.action != KeyEvent.ACTION_DOWN) return@onPreviewKeyEvent false
+        when (native.keyCode) {
+            KeyEvent.KEYCODE_DPAD_LEFT -> { onPrev(); true }
+            KeyEvent.KEYCODE_DPAD_RIGHT -> { onNext(); true }
+            else -> false
+        }
+    }
+
+    Column(
+        Modifier
+            .verticalScroll(rememberScrollState())
+            .padding(2.dp)
+            .testTag("tv_danmaku_panel"),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        TvSettingRow(
+            title = "显示弹幕",
+            subtitle = "按确认键立即开启或关闭画面弹幕",
+            value = if (settings.enabled) "已开启" else "已关闭",
+            activeValue = settings.enabled,
+            onClick = { onChange(settings.copy(enabled = !settings.enabled)) },
+            modifier = Modifier.focusRequester(firstFocus),
+        )
+        val opacityIndex = DanmakuPrefs.opacityIndex(settings.opacity)
+        TvSettingRow(
+            title = "透明度",
+            subtitle = "左右键或确认键切换档位",
+            value = DanmakuPrefs.opacityLabel(settings.opacity),
+            onClick = {
+                val next = DanmakuPrefs.OPACITY_STEPS[(opacityIndex + 1) % DanmakuPrefs.OPACITY_STEPS.size]
+                onChange(settings.copy(opacity = next))
+            },
+            modifier = stepModifier(
+                onPrev = {
+                    val prev = DanmakuPrefs.OPACITY_STEPS[(opacityIndex - 1).coerceAtLeast(0)]
+                    onChange(settings.copy(opacity = prev))
+                },
+                onNext = {
+                    val next = DanmakuPrefs.OPACITY_STEPS[(opacityIndex + 1).coerceAtMost(DanmakuPrefs.OPACITY_STEPS.lastIndex)]
+                    onChange(settings.copy(opacity = next))
+                },
+            ),
+        )
+        TvSettingRow(
+            title = "显示区域",
+            subtitle = "控制弹幕占屏幕顶部高度",
+            value = DanmakuPrefs.coverageLabel(settings.coverage),
+            onClick = {
+                val next = (settings.coverage + 1) % DanmakuPrefs.COVERAGE_LABELS.size
+                onChange(settings.copy(coverage = next))
+            },
+            modifier = stepModifier(
+                onPrev = { onChange(settings.copy(coverage = (settings.coverage - 1).coerceAtLeast(0))) },
+                onNext = { onChange(settings.copy(coverage = (settings.coverage + 1).coerceAtMost(DanmakuPrefs.COVERAGE_LABELS.lastIndex))) },
+            ),
+        )
+        TvSettingRow(
+            title = "弹幕字号",
+            subtitle = "适配客厅观看距离",
+            value = DanmakuPrefs.fontLabel(settings.font),
+            onClick = {
+                val next = (settings.font + 1) % DanmakuPrefs.FONT_LABELS.size
+                onChange(settings.copy(font = next))
+            },
+            modifier = stepModifier(
+                onPrev = { onChange(settings.copy(font = (settings.font - 1).coerceAtLeast(0))) },
+                onNext = { onChange(settings.copy(font = (settings.font + 1).coerceAtMost(DanmakuPrefs.FONT_LABELS.lastIndex))) },
+            ),
+        )
+        TvSettingRow(
+            title = "滚动速度",
+            subtitle = "调节弹幕横向飘屏速度",
+            value = DanmakuPrefs.speedLabel(settings.speed),
+            onClick = {
+                val next = (settings.speed + 1) % DanmakuPrefs.SPEED_LABELS.size
+                onChange(settings.copy(speed = next))
+            },
+            modifier = stepModifier(
+                onPrev = { onChange(settings.copy(speed = (settings.speed - 1).coerceAtLeast(0))) },
+                onNext = { onChange(settings.copy(speed = (settings.speed + 1).coerceAtMost(DanmakuPrefs.SPEED_LABELS.lastIndex))) },
+            ),
+        )
+        TvSettingRow(
+            title = "弹幕密度",
+            subtitle = "稀疏模式扩大行距与前后间距",
+            value = DanmakuPrefs.densityLabel(settings.density),
+            onClick = {
+                val next = (settings.density + 1) % DanmakuPrefs.DENSITY_LABELS.size
+                onChange(settings.copy(density = next))
+            },
+            modifier = stepModifier(
+                onPrev = { onChange(settings.copy(density = (settings.density - 1).coerceAtLeast(0))) },
+                onNext = { onChange(settings.copy(density = (settings.density + 1).coerceAtMost(DanmakuPrefs.DENSITY_LABELS.lastIndex))) },
+            ),
+        )
+        TvSettingRow(
+            title = "文字效果",
+            subtitle = "切换描边或阴影提升清晰度",
+            value = DanmakuPrefs.effectLabel(settings.effect),
+            onClick = {
+                val next = (settings.effect + 1) % DanmakuPrefs.EFFECT_LABELS.size
+                onChange(settings.copy(effect = next))
+            },
+            modifier = stepModifier(
+                onPrev = { onChange(settings.copy(effect = (settings.effect - 1).coerceAtLeast(0))) },
+                onNext = { onChange(settings.copy(effect = (settings.effect + 1).coerceAtMost(DanmakuPrefs.EFFECT_LABELS.lastIndex))) },
+            ),
+        )
+        Spacer(Modifier.height(4.dp))
+        TvButton(
+            label = "恢复默认弹幕样式",
+            onClick = { onChange(DanmakuSettings(enabled = settings.enabled, blockedWords = settings.blockedWords)) },
+            modifier = Modifier.fillMaxWidth(),
+            icon = AppIcons.Refresh,
+            compact = true,
+        )
+    }
+}
+
+/* ==================== Full-Screen TV Player with Live HUD & Focusable SeekBar ==================== */
 
 @Composable
 private fun WatchPlayer(state: HongguoUiState, model: HongguoViewModel, account: AccountViewModel) {
@@ -245,124 +614,612 @@ private fun WatchPlayer(state: HongguoUiState, model: HongguoViewModel, account:
         playbackFailed = state.playbackError != null,
         pageSettled = true,
     )
+
     var chrome by rememberSaveable { mutableStateOf(true) }
     var panel by rememberSaveable { mutableStateOf("") }
     var activity by remember { mutableIntStateOf(0) }
+    var centerHud by remember { mutableStateOf<String?>(null) }
+    var centerHudToken by remember { mutableIntStateOf(0) }
+    var seekHudLabel by remember { mutableStateOf<String?>(null) }
+    var seekHudToken by remember { mutableIntStateOf(0) }
+    var clockText by remember { mutableStateOf("") }
+
     val picture = remember { FocusRequester() }
     val actionFocus = remember { FocusRequester() }
     val panelFocus = remember { FocusRequester() }
     var lastAction by remember { mutableStateOf("play") }
+
     fun focusedAction(name: String) = if (lastAction == name) Modifier.focusRequester(actionFocus) else Modifier
     fun openPanel(name: String) { lastAction = name; panel = name }
+
+    fun flashCenterHud(label: String) {
+        centerHud = label
+        centerHudToken++
+    }
+
+    fun flashSeekHud(label: String) {
+        seekHudLabel = label
+        seekHudToken++
+    }
+
     fun toggle() {
         val player = playback.player ?: return
-        if (playback.ended) { player.seekTo(0); player.play() }
-        else if (player.playWhenReady) player.pause() else player.play()
+        if (playback.ended) {
+            player.seekTo(0)
+            player.play()
+            flashCenterHud("▶ 重新播放")
+        } else if (player.playWhenReady) {
+            player.pause()
+            chrome = true
+            lastAction = "play"
+            flashCenterHud("⏸ 已暂停")
+        } else {
+            player.play()
+            flashCenterHud("▶ 继续播放")
+        }
     }
-    fun seek(delta: Long) {
+
+    fun seek(deltaMs: Long, showHud: Boolean = true) {
         val player = playback.player ?: return
         val upper = playback.durationMs.takeIf { it > 0 } ?: return
-        player.seekTo((player.currentPosition + delta).coerceIn(0, upper))
+        player.seekTo((player.currentPosition + deltaMs).coerceIn(0, upper))
+        if (showHud) {
+            val sec = deltaMs / 1000L
+            flashSeekHud(if (sec > 0) "快进 +$sec 秒" else "快退 $sec 秒")
+        }
+    }
+
+    // Wall-clock display in top-right when player chrome is visible
+    LaunchedEffect(chrome) {
+        if (!chrome) return@LaunchedEffect
+        val fmt = SimpleDateFormat("HH:mm", Locale.getDefault())
+        while (true) {
+            clockText = fmt.format(Date())
+            delay(15_000L)
+        }
+    }
+    LaunchedEffect(centerHudToken) {
+        if (centerHud != null) {
+            delay(1_150L)
+            centerHud = null
+        }
+    }
+    LaunchedEffect(seekHudToken) {
+        if (seekHudLabel != null) {
+            delay(2_200L)
+            seekHudLabel = null
+        }
     }
     LaunchedEffect(chrome, panel, state.playbackError) {
-        if (panel.isEmpty()) (if (chrome) actionFocus else picture).requestFocus()
+        if (panel.isEmpty()) {
+            withFrameNanos { }
+            runCatching { (if (chrome) actionFocus else picture).requestFocus() }
+        }
     }
     LaunchedEffect(chrome, panel, activity, playback.isPlaying) {
-        if (chrome && panel.isEmpty() && playback.isPlaying) { delay(6500); chrome = false }
+        if (chrome && panel.isEmpty() && playback.isPlaying) {
+            delay(5_500L)
+            chrome = false
+        }
     }
     LaunchedEffect(state.playbackError, playback.ended) {
-        if (state.playbackError != null || playback.ended) { lastAction = "play"; chrome = true }
+        if (state.playbackError != null || playback.ended) {
+            lastAction = "play"
+            chrome = true
+        }
     }
-    BackHandler { if (panel.isNotEmpty()) panel = "" else if (chrome && state.playbackError == null) chrome = false else model.closePlayer() }
-    BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black).onPreviewKeyEvent { key ->
-        val event = key.nativeKeyEvent
-        if (panel.isNotEmpty()) return@onPreviewKeyEvent false
-        val command = event.keyCode
-        val transport = command in listOf(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_MEDIA_PREVIOUS)
-        val pictureKeys = !chrome && command in listOf(KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER)
-        if (event.action == KeyEvent.ACTION_DOWN) activity++
-        if (!transport && !pictureKeys) return@onPreviewKeyEvent false
-        if (event.action != KeyEvent.ACTION_DOWN) return@onPreviewKeyEvent true
-        when (command) {
-            KeyEvent.KEYCODE_DPAD_LEFT -> seek(-10000)
-            KeyEvent.KEYCODE_DPAD_RIGHT -> seek(10000)
-            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> { lastAction = "play"; chrome = true }
-            KeyEvent.KEYCODE_MEDIA_NEXT -> if (event.repeatCount == 0) model.nextEpisode()
-            KeyEvent.KEYCODE_MEDIA_PREVIOUS -> if (event.repeatCount == 0) model.previousEpisode()
-            KeyEvent.KEYCODE_MEDIA_PAUSE -> playback.player?.pause()
-            KeyEvent.KEYCODE_MEDIA_PLAY -> playback.player?.play()
-            else -> if (event.repeatCount == 0) toggle()
-        }; true
-    }.testTag("tv_player")) {
+
+    BackHandler {
+        when {
+            panel.isNotEmpty() -> panel = ""
+            chrome && state.playbackError == null -> chrome = false
+            else -> model.closePlayer()
+        }
+    }
+
+    BoxWithConstraints(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .onPreviewKeyEvent { key ->
+                val event = key.nativeKeyEvent
+                if (panel.isNotEmpty()) return@onPreviewKeyEvent false
+                val command = event.keyCode
+                val transport = command in listOf(
+                    KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY,
+                    KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_MEDIA_PREVIOUS,
+                    KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_CHANNEL_DOWN,
+                )
+                val pictureKeys = !chrome && command in listOf(
+                    KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
+                    KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
+                    KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_MENU,
+                )
+                if (event.action == KeyEvent.ACTION_DOWN) activity++
+                if (!transport && !pictureKeys) return@onPreviewKeyEvent false
+                if (event.action != KeyEvent.ACTION_DOWN) return@onPreviewKeyEvent true
+                when (command) {
+                    KeyEvent.KEYCODE_DPAD_LEFT -> seek(if (event.repeatCount >= 4) -20_000L else -10_000L)
+                    KeyEvent.KEYCODE_DPAD_RIGHT -> seek(if (event.repeatCount >= 4) 20_000L else 10_000L)
+                    KeyEvent.KEYCODE_DPAD_UP -> openPanel("选集")
+                    KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_MENU -> {
+                        lastAction = "play"
+                        chrome = true
+                    }
+                    KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_CHANNEL_UP -> if (event.repeatCount == 0) {
+                        if (state.episodePosition < detail.episodes.lastIndex) {
+                            model.nextEpisode()
+                            flashCenterHud("⏭ 切换第 ${episode.index + 1} 集")
+                        } else flashCenterHud("已是最后一集")
+                    }
+                    KeyEvent.KEYCODE_MEDIA_PREVIOUS, KeyEvent.KEYCODE_CHANNEL_DOWN -> if (event.repeatCount == 0) {
+                        if (state.episodePosition > 0) {
+                            model.previousEpisode()
+                            flashCenterHud("⏮ 切换第 ${episode.index - 1} 集")
+                        } else flashCenterHud("已是第 1 集")
+                    }
+                    KeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                        playback.player?.pause()
+                        chrome = true
+                        flashCenterHud("⏸ 已暂停")
+                    }
+                    KeyEvent.KEYCODE_MEDIA_PLAY -> {
+                        playback.player?.play()
+                        flashCenterHud("▶ 继续播放")
+                    }
+                    else -> if (event.repeatCount == 0) toggle()
+                }
+                true
+            }
+            .testTag("tv_player"),
+    ) {
+        // Optional subtle ambient cover glow for 9:16 portrait dramas on 16:9 TVs
+        if (state.portraitVideoBackdrop) {
+            TvAmbientBackdrop(detail.cover, alpha = 0.34f)
+        }
+
         VideoSurface(playback, Modifier.fillMaxSize(), keepContentOnReset = true)
+
         if (state.danmaku.enabled && state.firstFrameRendered && playback.durationMs > 0 && playback.player != null) {
             val band = maxHeight * DanmakuPrefs.coverageFraction(state.danmaku.coverage)
-            DanmakuOverlay(detail.id, episode.id, playback.durationMs, playback.player, state.danmaku,
-                bandHeightPx = with(LocalDensity.current) { band.toPx() }, modifier = Modifier.fillMaxWidth().height(band))
+            DanmakuOverlay(
+                detail.id, episode.id, playback.durationMs, playback.player, state.danmaku,
+                bandHeightPx = with(LocalDensity.current) { band.toPx() },
+                modifier = Modifier.fillMaxWidth().height(band),
+            )
         }
-        if (!chrome) Box(Modifier.fillMaxSize().focusRequester(picture).focusable())
-        if (loadingAllowed && (state.preparing || (playback.isBuffering && playback.playWhenReady))) CircularProgressIndicator(Modifier.align(Alignment.Center))
+
+        if (!chrome) {
+            Box(Modifier.fillMaxSize().focusRequester(picture).focusable())
+        }
+
+        if (loadingAllowed && (state.preparing || (playback.isBuffering && playback.playWhenReady))) {
+            CircularProgressIndicator(Modifier.align(Alignment.Center), color = TvPalette.Peach)
+        }
+
         state.playerNotice?.let { notice ->
-            Text(notice, Modifier.align(Alignment.Center).background(panelColor, RoundedCornerShape(12.dp)).padding(16.dp),
-                color = Color.White, fontSize = 15.sp)
+            Text(
+                notice,
+                Modifier
+                    .align(Alignment.Center)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xE01B1820))
+                    .border(1.dp, TvPalette.Line, RoundedCornerShape(14.dp))
+                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                color = Color.White,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+            )
         }
-        if (chrome) {
-            Column(Modifier.align(Alignment.TopStart).fillMaxWidth().background(Color.Black.copy(alpha = .78f)).padding(horizontal = 30.dp, vertical = 14.dp)) {
-                Text(detail.title, color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("第 ${episode.index} 集 / 全 ${detail.episodes.size} 集", color = secondaryText, fontSize = 14.sp)
+
+        // Center transient Play/Pause/Episode HUD
+        AnimatedVisibility(
+            visible = centerHud != null,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.align(Alignment.Center),
+        ) {
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color(0xD8151319))
+                    .border(1.dp, Color(0x28FFFFFF), RoundedCornerShape(16.dp))
+                    .padding(horizontal = 24.dp, vertical = 14.dp),
+            ) {
+                Text(centerHud.orEmpty(), color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
             }
-            Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color.Black.copy(alpha = .84f)).padding(horizontal = 30.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                val status = state.playbackError ?: if (state.preparing) state.preparationStage else state.playbackStatus.replace("上滑观看", "可播放")
-                Text("${libraryPositionLabel(playback.positionMs)} / ${libraryPositionLabel(playback.durationMs)}    $status", color = Color.White, fontSize = 14.sp, maxLines = 2)
-                LinearProgressIndicator(progress = { if (playback.durationMs > 0) (playback.positionMs / playback.durationMs.toFloat()).coerceIn(0f, 1f) else 0f }, modifier = Modifier.fillMaxWidth())
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    val playLabel = when {
-                        state.playbackError != null -> "重试"
-                        playback.ended -> "重播"
-                        playback.player != null && playback.playWhenReady -> "暂停"
-                        else -> "播放"
+        }
+
+        // Floating Quick-Seek HUD when chrome is hidden and user presses Left/Right
+        AnimatedVisibility(
+            visible = !chrome && seekHudLabel != null && playback.durationMs > 0,
+            enter = fadeIn() + slideInVertically { it / 2 },
+            exit = fadeOut() + slideOutVertically { it / 2 },
+            modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = 48.dp, vertical = 30.dp),
+        ) {
+            val ratio = (playback.positionMs / playback.durationMs.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xDC141218))
+                    .border(1.dp, Color(0x24FFFFFF), RoundedCornerShape(14.dp))
+                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(seekHudLabel.orEmpty(), color = TvPalette.Peach, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        "${libraryPositionLabel(playback.positionMs)} / ${libraryPositionLabel(playback.durationMs)}",
+                        color = Color.White,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(5.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.22f)),
+                ) {
+                    Box(
+                        Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(ratio)
+                            .clip(CircleShape)
+                            .background(TvPalette.Accent),
+                    )
+                }
+            }
+        }
+
+        // Auto-next upcoming episode badge during final 5 seconds
+        val remainingMs = if (playback.durationMs > 0) playback.durationMs - playback.positionMs else -1L
+        val showNextHint = state.autoPlayNext && playback.isPlaying && !chrome &&
+            state.episodePosition < detail.episodes.lastIndex && remainingMs in 1_000L..5_500L
+        AnimatedVisibility(
+            visible = showNextHint,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.align(Alignment.BottomEnd).padding(end = 34.dp, bottom = 36.dp),
+        ) {
+            val sec = ((remainingMs + 999L) / 1000L).coerceAtLeast(1L)
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0xE01B1820))
+                    .border(1.dp, TvPalette.Peach.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+            ) {
+                Text(
+                    "$sec 秒后自动连播 第 ${episode.index + 1} 集",
+                    color = Color.White,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
+
+        // Top & Bottom Control Chrome
+        AnimatedVisibility(
+            visible = chrome,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.align(Alignment.TopStart),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.86f), Color.Black.copy(alpha = 0.35f), Color.Transparent)),
+                    )
+                    .padding(horizontal = 36.dp, vertical = 20.dp),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        detail.title,
+                        color = Color.White,
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        "第 ${episode.index} 集 / 全 ${detail.episodes.size} 集 · ${qualityLabel(state.playbackQuality)} · ${speedLabel(state.playbackSpeed)}",
+                        color = TvPalette.Muted,
+                        fontSize = 14.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (clockText.isNotBlank()) {
+                    Text(
+                        clockText,
+                        color = Color.White.copy(alpha = 0.85f),
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+        }
+
+        AnimatedVisibility(
+            visible = chrome,
+            enter = fadeIn() + slideInVertically { it / 3 },
+            exit = fadeOut() + slideOutVertically { it / 3 },
+            modifier = Modifier.align(Alignment.BottomCenter),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f), Color.Black.copy(alpha = 0.94f))),
+                    )
+                    .padding(start = 36.dp, end = 36.dp, top = 26.dp, bottom = 22.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                val statusText = state.playbackError
+                    ?: if (state.preparing) state.preparationStage else null
+                if (!statusText.isNullOrBlank()) {
+                    Text(
+                        statusText,
+                        color = if (state.playbackError != null) TvPalette.DangerInk else TvPalette.Peach,
+                        fontSize = 13.5.sp,
+                        maxLines = 2,
+                    )
+                }
+
+                // Layer 1: Focusable TV SeekBar (replaces non-interactive bar + -10s/+10s clutter)
+                TvPlayerSeekBar(
+                    positionMs = playback.positionMs,
+                    durationMs = playback.durationMs,
+                    onSeekDelta = { delta -> seek(delta, showHud = false) },
+                    onToggle = ::toggle,
+                )
+
+                // Layer 2: Balanced 8-button icon control bar (overflow-safe)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(vertical = 3.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        val playLabel = when {
+                            state.preparing -> "取消加载"
+                            state.playbackError != null -> "重试"
+                            playback.ended -> "重播"
+                            playback.player != null && playback.playWhenReady -> "暂停"
+                            else -> "播放"
+                        }
+                        val playIcon = when {
+                            state.preparing -> AppIcons.Close
+                            playback.player != null && playback.playWhenReady && !playback.ended -> AppIcons.Pause
+                            else -> AppIcons.PlayFilled
+                        }
+                        TvButton(
+                            label = playLabel,
+                            onClick = {
+                                when {
+                                    state.preparing -> model.cancelPreparation()
+                                    state.playbackError != null || playback.player == null -> model.retryPlayback()
+                                    else -> toggle()
+                                }
+                            },
+                            modifier = focusedAction("play").testTag("tv_player_play"),
+                            primary = true,
+                            icon = playIcon,
+                            compact = true,
+                        )
+                        TvButton(
+                            label = "上一集",
+                            onClick = {
+                                model.previousEpisode()
+                                flashCenterHud("⏮ 切换第 ${episode.index - 1} 集")
+                            },
+                            enabled = state.episodePosition > 0,
+                            icon = AppIcons.ChevronLeft,
+                            compact = true,
+                        )
+                        TvButton(
+                            label = "下一集",
+                            onClick = {
+                                model.nextEpisode()
+                                flashCenterHud("⏭ 切换第 ${episode.index + 1} 集")
+                            },
+                            enabled = state.episodePosition < detail.episodes.lastIndex,
+                            icon = AppIcons.SkipNext,
+                            compact = true,
+                        )
+                        TvButton(
+                            label = "选集",
+                            onClick = { openPanel("选集") },
+                            modifier = focusedAction("选集").testTag("tv_player_episodes"),
+                            icon = AppIcons.FormatListBulleted,
+                            compact = true,
+                        )
                     }
-                    TvButton(if (state.preparing) "取消加载" else playLabel, { when { state.preparing -> model.cancelPreparation(); state.playbackError != null || playback.player == null -> model.retryPlayback(); else -> toggle() } }, focusedAction("play").testTag("tv_player_play"))
-                    TvButton("−10 秒", { seek(-10000) }, enabled = playback.durationMs > 0)
-                    TvButton("+10 秒", { seek(10000) }, enabled = playback.durationMs > 0)
-                    TvButton("下一集", model::nextEpisode, enabled = state.episodePosition < detail.episodes.lastIndex)
-                    TvButton("选集", { openPanel("选集") }, focusedAction("选集").testTag("tv_player_episodes"))
-                    TvButton(qualityLabel(state.playbackQuality), { openPanel("画质") }, focusedAction("画质"))
-                    TvButton(speedLabel(state.playbackSpeed), { openPanel("倍速") }, focusedAction("倍速"))
-                    val favorited = state.selectedCard?.let { card -> state.chaseFavorites.any { it.entry.card.id == card.id } } == true
-                    TvButton(if (favorited) "已收藏" else "收藏", { state.selectedCard?.let(model::toggleFavorite) }, focusedAction("收藏"), selected = favorited)
-                    TvButton("弹幕", { openPanel("弹幕") }, focusedAction("弹幕"))
+
+                    Spacer(Modifier.width(18.dp))
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        TvButton(
+                            label = speedLabel(state.playbackSpeed),
+                            onClick = { openPanel("倍速") },
+                            modifier = focusedAction("倍速"),
+                            compact = true,
+                        )
+                        TvButton(
+                            label = qualityLabel(state.playbackQuality),
+                            onClick = { openPanel("画质") },
+                            modifier = focusedAction("画质"),
+                            compact = true,
+                        )
+                        TvButton(
+                            label = "弹幕",
+                            onClick = { openPanel("弹幕") },
+                            modifier = focusedAction("弹幕"),
+                            selected = state.danmaku.enabled,
+                            icon = AppIcons.Subtitles,
+                            compact = true,
+                        )
+                        val favorited = state.selectedCard?.let { card ->
+                            state.chaseFavorites.any { it.entry.card.id == card.id }
+                        } == true
+                        TvButton(
+                            label = if (favorited) "已收藏" else "收藏",
+                            onClick = { state.selectedCard?.let(model::toggleFavorite) },
+                            modifier = focusedAction("收藏"),
+                            selected = favorited,
+                            icon = if (favorited) AppIcons.StarFilled else AppIcons.Star,
+                            compact = true,
+                        )
+                    }
                 }
             }
         }
     }
+
     when (panel) {
         "选集" -> TvEpisodeChooser(state, account, { panel = "" }, model::playEpisode, model::playSeason)
-        "画质" -> WatchDialog(panel, { panel = "" }) {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        "画质" -> TvSideSheet("画质选择", { panel = "" }, subtitle = "切换后保持当前播放进度") {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()).padding(2.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 tvQualities.forEach { quality ->
-                    TvButton(qualityLabel(quality), {
-                        val player = playback.player.takeIf { state.video != null }
-                        val ended = player?.playbackState == Player.STATE_ENDED
-                        val positionMs = when {
-                            player == null -> -1L
-                            ended -> 0L
-                            else -> player.currentPosition
-                        }
-                        val playWhenReady = when {
-                            player == null -> state.resumePlayWhenReady
-                            ended -> true
-                            else -> player.playWhenReady
-                        }
-                        model.setPlaybackQuality(quality, positionMs, playWhenReady)
-                        panel = ""
-                    }, if (state.playbackQuality == quality) Modifier.focusRequester(panelFocus) else Modifier,
-                        selected = state.playbackQuality == quality)
+                    val current = state.playbackQuality == quality
+                    TvSettingRow(
+                        title = qualityLabel(quality),
+                        value = if (current) "当前" else "切换",
+                        activeValue = current,
+                        onClick = {
+                            val player = playback.player.takeIf { state.video != null }
+                            val ended = player?.playbackState == Player.STATE_ENDED
+                            val positionMs = when {
+                                player == null -> -1L
+                                ended -> 0L
+                                else -> player.currentPosition
+                            }
+                            val playWhenReady = when {
+                                player == null -> state.resumePlayWhenReady
+                                ended -> true
+                                else -> player.playWhenReady
+                            }
+                            model.setPlaybackQuality(quality, positionMs, playWhenReady)
+                            panel = ""
+                        },
+                        modifier = if (current) Modifier.focusRequester(panelFocus) else Modifier,
+                    )
                 }
             }
-            LaunchedEffect(Unit) { panelFocus.requestFocus() }
+            LaunchedEffect(Unit) { runCatching { panelFocus.requestFocus() } }
         }
         "倍速" -> TvSpeedDialog(state.playbackSpeed, model::setPlaybackSpeed) { panel = "" }
-        "弹幕" -> WatchDialog("弹幕设置", { panel = "" }) { DanmakuSettingsPanel(state.danmaku, model::setDanmaku) }
+        "弹幕" -> TvSideSheet("弹幕设置", { panel = "" }, subtitle = "方向键即时调整，无需退出播放") {
+            TvDanmakuSettingsPanel(state.danmaku, model::setDanmaku)
+        }
+    }
+}
+
+@Composable
+private fun TvPlayerSeekBar(
+    positionMs: Long,
+    durationMs: Long,
+    onSeekDelta: (Long) -> Unit,
+    onToggle: () -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val focusManager = LocalFocusManager.current
+    val ratio = if (durationMs > 0) (positionMs / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+    val shape = RoundedCornerShape(999.dp)
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(
+            libraryPositionLabel(positionMs),
+            color = if (focused) TvPalette.Peach else Color.White,
+            fontSize = 13.5.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .height(26.dp)
+                .clip(shape)
+                .background(if (focused) Color(0x28FFFFFF) else Color.Transparent)
+                .border(if (focused) 2.dp else 0.dp, if (focused) TvPalette.FocusRing else Color.Transparent, shape)
+                .onFocusChanged { focused = it.isFocused }
+                .onPreviewKeyEvent { key ->
+                    val ev = key.nativeKeyEvent
+                    if (ev.action != KeyEvent.ACTION_DOWN) return@onPreviewKeyEvent false
+                    when (ev.keyCode) {
+                        KeyEvent.KEYCODE_DPAD_LEFT -> {
+                            onSeekDelta(if (ev.repeatCount >= 4) -20_000L else -10_000L)
+                            true
+                        }
+                        KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                            onSeekDelta(if (ev.repeatCount >= 4) 20_000L else 10_000L)
+                            true
+                        }
+                        KeyEvent.KEYCODE_DPAD_DOWN -> focusManager.moveFocus(FocusDirection.Down)
+                        KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
+                            if (ev.repeatCount == 0) onToggle()
+                            true
+                        }
+                        else -> false
+                    }
+                }
+                .clickable(enabled = durationMs > 0, role = Role.Button) { onSeekDelta(10_000L) }
+                .padding(horizontal = 8.dp)
+                .testTag("tv_player_seekbar"),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(if (focused) 6.dp else 4.5.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.28f)),
+            ) {
+                Box(
+                    Modifier
+                        .fillMaxHeight()
+                        .fillMaxWidth(ratio)
+                        .clip(CircleShape)
+                        .background(TvPalette.Accent),
+                )
+            }
+            if (durationMs > 0) {
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val thumbSize = if (focused) 14.dp else 10.dp
+                    val xOffset = (maxWidth - thumbSize) * ratio
+                    Box(
+                        Modifier
+                            .offset(x = xOffset)
+                            .size(thumbSize)
+                            .clip(CircleShape)
+                            .background(if (focused) TvPalette.FocusRing else Color.White),
+                    )
+                }
+            }
+        }
+        Text(
+            libraryPositionLabel(durationMs),
+            color = TvPalette.Muted,
+            fontSize = 13.5.sp,
+            fontWeight = FontWeight.Medium,
+        )
+        if (focused) {
+            Text("←/→ 拖动", color = TvPalette.Peach, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        }
     }
 }

@@ -1,9 +1,8 @@
+// SPDX-License-Identifier: GPL-3.0-only
 package com.hongguo.tv
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -11,6 +10,7 @@ import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -19,184 +19,323 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
 import com.hongguo.account.protocol.RankBoard
 import com.hongguo.android.*
 
 @Composable
-internal fun TvBrowse(state: HongguoUiState, model: HongguoViewModel, entryFocus: FocusRequester, focusRail: (() -> Unit)? = null) {
+internal fun TvBrowse(
+    state: HongguoUiState,
+    model: HongguoViewModel,
+    entryFocus: FocusRequester,
+    focusRail: (() -> Unit)? = null,
+) {
     when (state.tab) {
         AppTab.HOME -> TvHome(state, model, entryFocus, focusRail)
-        AppTab.CATEGORY -> Discover(state, model, entryFocus)
-        AppTab.RANK -> Ranking(state, model, entryFocus)
-        AppTab.SEARCH -> Search(state, model, entryFocus)
+        AppTab.CATEGORY -> Discover(state, model, entryFocus, focusRail)
+        AppTab.RANK -> Ranking(state, model, entryFocus, focusRail)
+        AppTab.SEARCH -> TvSearchWorkspace(state, model, entryFocus, focusRail)
         else -> Unit
     }
 }
 
 @Composable
-private fun Title(text: String) = Text(text, color = Color.White, fontSize = 24.sp,
-    fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+private fun TvPageTitle(text: String) = Text(
+    text = text,
+    color = Color.White,
+    fontSize = 26.sp,
+    fontWeight = FontWeight.Bold,
+    maxLines = 1,
+    overflow = TextOverflow.Ellipsis,
+)
 
 @Composable
-private fun Discover(state: HongguoUiState, model: HongguoViewModel, entry: FocusRequester) {
+private fun Discover(
+    state: HongguoUiState,
+    model: HongguoViewModel,
+    entry: FocusRequester,
+    focusRail: (() -> Unit)?,
+) {
     var filtersOpen by rememberSaveable { mutableStateOf(false) }
     val filterFocus = remember { FocusRequester() }
     var restoreFilter by rememberSaveable { mutableStateOf(false) }
+
     fun closeFilters(apply: Boolean) {
         if (apply) model.applyBrowse() else model.discardBrowseDraft()
         filtersOpen = false
         restoreFilter = true
     }
-    BackHandler(enabled = filtersOpen) { closeFilters(false) }
+
+    val appliedLabels = remember(state.browseApplied, state.filterGroups) {
+        state.filterGroups.mapNotNull { group ->
+            val selectedId = state.browseApplied.options[group.key].orEmpty()
+            if (selectedId.isBlank()) null
+            else group.options.firstOrNull { it.id == selectedId }?.label
+        }
+    }
+
+    Column(
+        modifier = Modifier.fillMaxSize().testTag("tv_discover"),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            TvPageTitle("发现")
+            Spacer(Modifier.width(4.dp))
+            val genres = listOf("short_play" to "短剧", "comic_series" to "漫剧", "ai_series" to "AI 剧")
+            genres.forEachIndexed { idx, (genre, label) ->
+                val selected = genre == state.browseDraft.genre
+                TvChip(
+                    label = label,
+                    selected = selected,
+                    onClick = { model.changeGenre(genre) },
+                    modifier = Modifier
+                        .then(if (selected) Modifier.focusRequester(entry) else Modifier)
+                        .onPreviewKeyEvent { ev ->
+                            if (idx == 0 && ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionLeft && focusRail != null) {
+                                focusRail(); true
+                            } else false
+                        },
+                )
+            }
+            TvChip(
+                label = "热播榜单",
+                selected = false,
+                onClick = model::openRank,
+                modifier = Modifier.testTag("tv_open_rank"),
+                icon = AppIcons.Leaderboard,
+            )
+            Spacer(Modifier.weight(1f))
+            TvButton(
+                label = if (appliedLabels.isNotEmpty()) "筛选 (${appliedLabels.size})" else "筛选",
+                onClick = { filtersOpen = true },
+                modifier = Modifier.focusRequester(filterFocus).testTag("tv_open_filters"),
+                selected = appliedLabels.isNotEmpty(),
+                icon = AppIcons.Tune,
+                compact = true,
+            )
+        }
+
+        if (appliedLabels.isNotEmpty()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "当前条件：${appliedLabels.joinToString(" · ")}",
+                    color = TvPalette.Peach,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+
+        key(state.browseApplied) {
+            val feed = state.category
+            TvCatalogGrid(
+                cards = feed.items,
+                open = model::openDrama,
+                loading = feed.loading || feed.loadingMore,
+                error = feed.error,
+                retry = if (feed.items.isEmpty()) model::applyBrowse else model::loadMoreBrowse,
+                hasMore = feed.hasMore,
+                more = model::loadMoreBrowse,
+                empty = "当前分类没有剧集",
+                focusRail = focusRail,
+            )
+        }
+    }
+
     if (filtersOpen) {
-        Column(Modifier.fillMaxSize().testTag("tv_filters"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                Title("筛选")
-                Spacer(Modifier.weight(1f))
-                TvButton("查看结果", { closeFilters(true) }, Modifier.focusRequester(entry), selected = true)
-                TvButton("重置", { model.resetBrowse(); filtersOpen = false; restoreFilter = true })
-                TvButton("取消", { closeFilters(false) })
-            }
-            if (state.filtersLoading) Text("正在加载筛选项…", color = Color.LightGray)
-            state.filtersError?.let { issue ->
-                Text(issue, color = Color.LightGray)
-                TvButton("重试", model::reloadFilters)
-            }
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(4.dp)) {
-                items(state.filterGroups, key = { it.key }) { group ->
-                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(group.label, color = Color.White, fontSize = 15.sp)
-                        Row(Modifier.horizontalScroll(rememberScrollState()).padding(3.dp),
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                            group.options.forEach { option ->
-                                TvButton(option.label, { model.selectFilter(group.key, option.id) },
-                                    selected = state.browseDraft.options[group.key].orEmpty() == option.id)
+        val applyFocus = remember { FocusRequester() }
+        TvSideSheet(
+            title = "筛选条件",
+            onDismiss = { closeFilters(false) },
+            widthFraction = 0.50f,
+            subtitle = "选择条件后点击查看结果",
+        ) {
+            Column(
+                modifier = Modifier.fillMaxSize().testTag("tv_filters"),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TvButton(
+                        label = "查看结果",
+                        onClick = { closeFilters(true) },
+                        modifier = Modifier.focusRequester(applyFocus),
+                        primary = true,
+                        compact = true,
+                    )
+                    TvButton(
+                        label = "重置",
+                        onClick = { model.resetBrowse(); filtersOpen = false; restoreFilter = true },
+                        compact = true,
+                    )
+                    TvButton(
+                        label = "取消",
+                        onClick = { closeFilters(false) },
+                        compact = true,
+                    )
+                }
+                if (state.filtersLoading) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = TvPalette.Peach)
+                        Text("正在加载筛选项…", color = TvPalette.Muted, fontSize = 14.sp)
+                    }
+                }
+                state.filtersError?.let { issue ->
+                    Text(issue, color = TvPalette.DangerInk, fontSize = 14.sp)
+                    TvButton("重试", model::reloadFilters, compact = true)
+                }
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    contentPadding = PaddingValues(vertical = 4.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    items(state.filterGroups, key = { it.key }) { group ->
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(group.label, color = TvPalette.Muted, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            Row(
+                                Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 3.dp, horizontal = 2.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                group.options.forEach { option ->
+                                    TvChip(
+                                        label = option.label,
+                                        selected = state.browseDraft.options[group.key].orEmpty() == option.id,
+                                        onClick = { model.selectFilter(group.key, option.id) },
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
-        }
-        LaunchedEffect(Unit) { entry.requestFocus() }
-        return
-    }
-    Column(Modifier.fillMaxSize().testTag("tv_discover"), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Title("发现")
-            Spacer(Modifier.weight(1f))
-            TvButton("榜单", model::openRank, Modifier.testTag("tv_open_rank"))
-            TvButton("筛选", { filtersOpen = true }, Modifier.focusRequester(filterFocus).testTag("tv_open_filters"))
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf("short_play" to "短剧", "comic_series" to "漫剧", "ai_series" to "AI 剧").forEach { (genre, label) ->
-                val selected = genre == state.browseDraft.genre
-                TvButton(label, { model.changeGenre(genre) }, if (selected) Modifier.focusRequester(entry) else Modifier,
-                    selected = selected)
+            LaunchedEffect(Unit) {
+                withFrameNanos { }
+                runCatching { applyFocus.requestFocus() }
             }
         }
-        key(state.browseApplied) {
-            val feed = state.category
-            CatalogGrid(feed.items, model::openDrama, feed.loading || feed.loadingMore, feed.error,
-                if (feed.items.isEmpty()) model::applyBrowse else model::loadMoreBrowse,
-                feed.hasMore, model::loadMoreBrowse, "当前分类没有剧集")
+    }
+
+    LaunchedEffect(filtersOpen) {
+        if (!filtersOpen && restoreFilter) {
+            withFrameNanos { }
+            runCatching { filterFocus.requestFocus() }
+            restoreFilter = false
         }
     }
-    LaunchedEffect(filtersOpen) { if (restoreFilter) { filterFocus.requestFocus(); restoreFilter = false } }
 }
 
 @Composable
-private fun Ranking(state: HongguoUiState, model: HongguoViewModel, entry: FocusRequester) {
-    Column(Modifier.fillMaxSize().testTag("tv_rank"), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Title("榜单")
-            Spacer(Modifier.weight(1f))
-            TvButton("返回", model::closeRank)
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            RankBoard.entries.forEach { board ->
-                val selected = board == state.rankBoard
-                TvButton(board.label, { model.selectRankBoard(board) },
-                    if (selected) Modifier.focusRequester(entry) else Modifier, selected = selected)
+private fun Ranking(
+    state: HongguoUiState,
+    model: HongguoViewModel,
+    entry: FocusRequester,
+    focusRail: (() -> Unit)?,
+) {
+    Column(
+        modifier = Modifier.fillMaxSize().testTag("tv_rank"),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            TvPageTitle("热播榜单")
+            Row(
+                modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                RankBoard.entries.forEachIndexed { idx, board ->
+                    val selected = board == state.rankBoard
+                    TvChip(
+                        label = board.label,
+                        selected = selected,
+                        onClick = { model.selectRankBoard(board) },
+                        modifier = Modifier
+                            .then(if (selected) Modifier.focusRequester(entry) else Modifier)
+                            .onPreviewKeyEvent { ev ->
+                                if (idx == 0 && ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionLeft && focusRail != null) {
+                                    focusRail(); true
+                                } else false
+                            },
+                    )
+                }
             }
         }
         key(state.rankBoard) {
             val cards = remember(state.rankEntries) { state.rankEntries.map { it.toCard() } }
             val ranks = remember(state.rankEntries) { state.rankEntries.associate { it.series.id to it.rank } }
-            CatalogGrid(cards, model::openDrama, state.rankLoading, state.rankError, model::retryRank,
-                state.rankPage < state.rankTotalPages, model::loadMoreRank, "暂无榜单内容", ranks)
+            TvCatalogGrid(
+                cards = cards,
+                open = model::openDrama,
+                loading = state.rankLoading,
+                error = state.rankError,
+                retry = model::retryRank,
+                hasMore = state.rankPage < state.rankTotalPages,
+                more = model::loadMoreRank,
+                empty = "暂无榜单内容",
+                ranks = ranks,
+                focusRail = focusRail,
+            )
         }
     }
 }
 
+/**
+ * 10-foot TV poster grid: large 3:4 portrait posters (~5 columns on 1080p TV),
+ * automatic pagination near bottom, focus restoration on back, and Left-edge return to nav rail.
+ */
 @Composable
-private fun Search(state: HongguoUiState, model: HongguoViewModel, entry: FocusRequester) {
-    val keyboard = LocalSoftwareKeyboardController.current
-    val resultFocus = remember { FocusRequester() }
-    var moveToResults by remember { mutableStateOf(false) }
-    fun pickSuggestion(value: String) {
-        keyboard?.hide()
-        moveToResults = true
-        model.pickSuggestion(value)
-    }
-    Column(Modifier.fillMaxSize().testTag("tv_search"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Title("搜索")
-        TvSearchInput(
-            query = state.query,
-            onQueryChange = model::updateQuery,
-            onSubmit = { moveToResults = true; model.search() },
-            entry = entry,
-            searching = state.searching,
-            onCancel = model::cancelSearch,
-            suggestions = state.suggestions,
-            onSuggestion = ::pickSuggestion,
-        )
-        if (state.suggestions.isNotEmpty() && !state.searching) {
-            Row(Modifier.horizontalScroll(rememberScrollState()).padding(3.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                state.suggestions.forEach { value ->
-                    TvButton(value, { pickSuggestion(value) })
-                }
-            }
-        }
-        if (state.searchedQuery.isNotBlank() || state.searching || state.searchError != null) {
-            key(state.searchedQuery) {
-                CatalogGrid(state.results, model::openDrama, state.searching || state.loadingMore, state.searchError,
-                    if (state.results.isEmpty()) model::search else model::loadMore,
-                    state.hasMore, model::loadMore, "没有找到相关剧集", firstFocus = resultFocus)
-            }
-        } else if (state.home.items.isNotEmpty()) {
-            Text("你可能喜欢", color = Color.LightGray, fontSize = 16.sp)
-            CatalogGrid(state.home.items.take(10), model::openDrama, false, null, {}, false, {}, "")
-        }
-    }
-    LaunchedEffect(state.searching, state.results) {
-        if (moveToResults && !state.searching) {
-            if (state.results.isNotEmpty()) resultFocus.requestFocus()
-            moveToResults = false
-        }
-    }
-}
-
-@Composable
-private fun CatalogGrid(cards: List<DramaCard>, open: (DramaCard) -> Unit, loading: Boolean,
-                        error: String?, retry: () -> Unit, hasMore: Boolean, more: () -> Unit,
-                        empty: String, ranks: Map<String, Int> = emptyMap(), firstFocus: FocusRequester? = null) {
+internal fun TvCatalogGrid(
+    cards: List<DramaCard>,
+    open: (DramaCard) -> Unit,
+    loading: Boolean,
+    error: String?,
+    retry: () -> Unit,
+    hasMore: Boolean,
+    more: () -> Unit,
+    empty: String,
+    ranks: Map<String, Int> = emptyMap(),
+    firstFocus: FocusRequester? = null,
+    focusRail: (() -> Unit)? = null,
+    columns: GridCells = GridCells.Adaptive(minSize = 148.dp),
+) {
     var returnId by rememberSaveable { mutableStateOf("") }
     val restore = remember { FocusRequester() }
     val layout = rememberLazyGridState()
-    LazyVerticalGrid(GridCells.Adaptive(minSize = 106.dp), state = layout, modifier = Modifier.fillMaxSize(),
-        horizontalArrangement = Arrangement.spacedBy(11.dp), verticalArrangement = Arrangement.spacedBy(9.dp),
-        contentPadding = PaddingValues(4.dp)) {
+
+    // Automatic pagination as the user navigates near the end of the grid (no manual "Load more" click needed)
+    LaunchedEffect(layout, cards.size, hasMore, loading, error) {
+        snapshotFlow { layout.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
+            .collect { lastVisible ->
+                if (hasMore && !loading && error == null && cards.isNotEmpty() && lastVisible >= cards.lastIndex - 5) {
+                    more()
+                }
+            }
+    }
+
+    LazyVerticalGrid(
+        columns = columns,
+        state = layout,
+        modifier = Modifier.fillMaxSize(),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
+    ) {
         itemsIndexed(cards, key = { _, card -> card.id }) { index, card ->
             val isReturn = card.id == returnId
             val extra = when {
@@ -205,41 +344,47 @@ private fun CatalogGrid(cards: List<DramaCard>, open: (DramaCard) -> Unit, loadi
                 index == 0 && firstFocus != null -> Modifier.focusRequester(firstFocus)
                 else -> Modifier
             }
-            PosterTile(card, ranks[card.id], extra) { returnId = card.id; open(card) }
-            if (isReturn) LaunchedEffect(Unit) {
-                restore.requestFocus()
-                returnId = ""
-            }
-        }
-        item(span = { GridItemSpan(maxLineSpan) }) {
-            Column(Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                when {
-                    loading -> Text("正在加载…", color = Color.LightGray)
-                    error != null -> { Text(error, color = Color.LightGray); TvButton("重试", retry) }
-                    cards.isEmpty() -> Text(empty, color = Color.LightGray)
-                    hasMore -> TvButton("加载更多", more)
+            TvPosterCard(
+                card = card,
+                onClick = { returnId = card.id; open(card) },
+                modifier = extra.onPreviewKeyEvent { ev ->
+                    // Let leftmost cards cleanly jump back to the breathing rail if focus has no left sibling
+                    if (index == 0 && ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionLeft && focusRail != null) {
+                        focusRail(); true
+                    } else false
+                },
+                rank = ranks[card.id],
+            )
+            if (isReturn) {
+                LaunchedEffect(Unit) {
+                    withFrameNanos { }
+                    runCatching { restore.requestFocus() }
+                    returnId = ""
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun PosterTile(card: DramaCard, rank: Int?, modifier: Modifier, onClick: () -> Unit) {
-    var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(6.dp)
-    Column(modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }
-        .border(2.dp, if (focused) Color.White else Color.Transparent, shape)
-        .clip(shape).clickable(role = Role.Button, onClick = onClick)
-        .padding(3.dp).testTag("tv_card_${card.id}")) {
-        Box(Modifier.fillMaxWidth().aspectRatio(.85f).clip(shape).background(Color(0xFF292629))) {
-            AsyncImage(model = card.cover, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            if (rank != null && rank > 0) Text("#$rank", color = Color.White, fontSize = 13.sp,
-                modifier = Modifier.align(Alignment.TopStart).background(Color(0xDA432A29)).padding(horizontal = 5.dp))
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            Column(
+                Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                when {
+                    loading -> Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = TvPalette.Peach)
+                        Text("正在加载更多剧集…", color = TvPalette.Muted, fontSize = 14.sp)
+                    }
+                    error != null -> {
+                        Text(error, color = TvPalette.DangerInk, fontSize = 14.sp)
+                        TvButton("重试", retry, primary = true, compact = true)
+                    }
+                    cards.isEmpty() -> Text(empty, color = TvPalette.Muted, fontSize = 15.sp)
+                    hasMore -> TvButton("加载更多", more, compact = true)
+                }
+            }
         }
-        Text(card.title, color = Color.White, fontWeight = FontWeight.Medium, fontSize = 15.sp, lineHeight = 19.sp,
-            maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis)
-        if (card.episodeCount > 0) Text("全 ${card.episodeCount} 集", color = Color.LightGray, fontSize = 13.sp)
     }
 }
