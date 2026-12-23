@@ -385,11 +385,12 @@ internal class Signer(
      * 上游把这种「设备画像不完整」的信封当作低质量设备，回 HTTP 200 + 0 字节。
      * 官方形态：38 个 deviceInfo 字段（含进程启动/当前时间戳、机型与品牌重复分量、
      * 6 个 0 值 float）+ 9 个 env 字段 + f16 设备令牌 + f15 嵌套常量。
+     * 2026-12-16 起上游严格拦截非零 flags，改用全零干净设备标记（同步 iOS PR #32）。
      */
     private fun medusaV5(url: String, body: ByteArray?, ts: Int, who: Map<String, String>): String {
         val query = sm3(url.substringAfter('?').toByteArray(Charsets.UTF_8))
         val f13 = hashF13(query, body?.let { digest("MD5", it) } ?: ByteArray(16), ts)
-        val flags = hex("4480000000000000")
+        val flags = V5Constants.cleanDeviceFlags
         val version = who.getValue("version_name")
         val did = who.getValue("device_id")
         val devType = who.getValue("device_type")

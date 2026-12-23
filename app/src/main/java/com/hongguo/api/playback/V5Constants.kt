@@ -6,6 +6,11 @@ package com.hongguo.api.playback
 /** v04.10.03 wire constants; see SIGNING_V5.md for derivation and verification. */
 internal object V5Constants {
     val magic = hex("2d4b4fca49750d433fb5ae2c226dcc56")
+    /**
+     * 2026-12-16 起上游拦截非零 flags（原 4480000000000000 静默回 HTTP 200 + 0 字节），
+     * 改为全零干净设备标记（对齐 lvguo-core CLEAN_DEVICE_FLAGS 与 iOS PR #32）。
+     */
+    val cleanDeviceFlags = ByteArray(8)
     const val license = "646637794"
     val signKey = hex("b23c2a470a20d105dc3f8c4438f8272ed46d6c89ffdcdedd5108698d26e9489d")
     val sbox = hex(

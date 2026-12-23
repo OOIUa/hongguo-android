@@ -7,6 +7,10 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SignerV5Test {
+    @Test fun usesZeroedCleanDeviceFlags() {
+        assertArrayEquals(ByteArray(8), V5Constants.cleanDeviceFlags)
+    }
+
     @Test fun matchesCarrierVectorsAcrossAllFourTimestampVariants() {
         val rows = JSONArray(javaClass.getResource("/signing-v5-carrier.json")!!.readText())
         for (i in 0 until rows.length()) {
