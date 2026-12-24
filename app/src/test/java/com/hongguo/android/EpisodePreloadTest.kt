@@ -123,4 +123,65 @@ class EpisodePreloadTest {
         preload.discard()
         assertTrue(released.isEmpty())
     }
+
+    @Test fun queueCanReadImmediatelyWhileItsCancellableWarmupIsPending() = runTest {
+        var queued: PreparedVideo? = null
+        var warming = false
+        preload.start(this, { video }, onReady = { queued = it; true }, warmAfterHandoff = true) { prepared, _ ->
+            assertSame(queued, prepared)
+            warming = true
+            try { awaitCancellation() } finally { warming = false }
+        }
+        runCurrent()
+        assertSame(video, queued)
+        assertTrue(warming)
+        assertNull(preload.takeReady())
+        preload.discard()
+        runCurrent()
+        assertFalse(warming)
+        assertTrue(released.isEmpty())
+    }
+
+    @Test fun failedSpeculativeReadCannotReleaseAQueuedSource() = runTest {
+        var queued: PreparedVideo? = null
+        preload.start(this, { video }, onReady = { queued = it; true }, warmAfterHandoff = true) { _, _ ->
+            throw IOException("slow connection")
+        }
+        runCurrent()
+        preload.discard()
+        assertSame(video, queued)
+        assertTrue(released.isEmpty())
+    }
+
+    @Test fun lastAdjacentStreamIsTransferredExactlyOnceAndExpires() {
+        var now = 100L
+        var resident = true
+        val slot = AdjacentEpisode(released::add, { now }) { resident }
+        slot.replace(video)
+        assertNull(slot.take("other"))
+        assertSame(video, slot.take(video.episodeId))
+        assertNull(slot.take(video.episodeId))
+        assertTrue(released.isEmpty())
+        slot.replace(video)
+        now += 120_001L
+        assertNull(slot.take(video.episodeId))
+        assertEquals(listOf(video), released)
+        val other = video.copy(episodeId = "other")
+        slot.replace(other)
+        resident = false
+        assertNull(slot.take("other"))
+        slot.replace(null)
+        assertEquals(listOf(video, other), released)
+    }
+
+    @Test fun replacingOrLeavingNeverKeepsMoreThanOneParkedSource() {
+        val slot = AdjacentEpisode(released::add, { 0L }) { true }
+        val next = video.copy(episodeId = "other")
+        slot.replace(video)
+        slot.replace(next)
+        assertEquals(listOf(video), released)
+        slot.replace(null)
+        slot.replace(null)
+        assertEquals(listOf(video, next), released)
+    }
 }

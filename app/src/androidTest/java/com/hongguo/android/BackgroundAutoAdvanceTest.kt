@@ -153,6 +153,33 @@ class BackgroundAutoAdvanceTest {
         }
     }
 
+    @Test fun manualSwipeReusesThePreloadWithoutEnablingAutoplay() {
+        withPlayback(autoPlayNext = false, preloadNext = true) { scenario, model, player ->
+            scenario.onActivity {
+                val video = requireNotNull(model.state.value.video)
+                model.onFirstFrame(video.episodeId, video.requestId)
+                model.onPlaybackBuffered(video.episodeId, video.requestId, 6_000L)
+            }
+            await("Manual playback did not prepare the next episode") {
+                model.state.value.queuedNextVideo != null
+            }
+            scenario.onActivity {
+                val target = requireNotNull(model.state.value.queuedNextVideo)
+                assertEquals(1, player.mediaItemCount)
+                model.nextEpisode()
+                assertEquals(target.requestId, model.state.value.video?.requestId)
+                assertFalse(model.state.value.preparing)
+                assertFalse(model.state.value.autoPlayNext)
+            }
+            await("The manually selected source did not start") {
+                player.currentMediaItem?.mediaId == model.state.value.video?.requestId.toString() && player.isPlaying
+            }
+            seekToEnd(player)
+            await("Playback continued despite autoplay being disabled") { player.playbackState == Player.STATE_ENDED }
+            assertEquals(1, model.state.value.episodePosition)
+        }
+    }
+
     @Test fun queuedEpisodePlaysAndTheFollowingEpisodePreloadsWhileStopped() {
         withPlayback(autoPlayNext = true, preloadNext = true) { scenario, model, player ->
             instrumentation.runOnMainSync {

@@ -155,7 +155,7 @@ data class HongguoUiState(
     val preparationDone: Long = 0,
     val preparationTotal: Long = 0,
     val video: PreparedVideo? = null,
-    /** Next sequential episode already resolved for seamless playback in the active ExoPlayer queue. */
+    /** Resolved for manual swipes too. Only autoplay may attach this to the ExoPlayer queue. */
     val queuedNextVideo: PreparedVideo? = null,
     val playbackError: String? = null,
     val playbackStatus: String = "",
@@ -298,6 +298,7 @@ class HongguoViewModel internal constructor(application: Application, castTransp
     private var detailJob: Job? = null
     private var mediaJob: Job? = null
     private var nextPreload: EpisodePreload? = null
+    private val adjacentEpisode = AdjacentEpisode(::releaseVideo)
     private val recommendationPreloads = RecommendationPreloads(
         viewModelScope, repository::details, ::preparePreviewSource,
         warm = repository::warmRecommendation, release = ::releaseVideo,
@@ -1002,16 +1003,8 @@ class HongguoViewModel internal constructor(application: Application, castTransp
     fun setAutoPlayNext(enabled: Boolean) {
         preferences.edit().putBoolean("auto_play_next", enabled).apply()
         mutableState.update { it.copy(autoPlayNext = enabled) }
-        if (!enabled) {
-            val queued = state.value.queuedNextVideo
-            if (queued != null) {
-                mutableState.update { it.copy(queuedNextVideo = null) }
-                releaseVideo(queued)
-            }
-        } else if (state.value.preloadNext) {
-            prefetchAttemptedFor = -1
-            prefetchNext()
-        }
+        // VideoPlayer removes the playlist item. A manual swipe may still use the prepared stream.
+        if (enabled && state.value.preloadNext) prefetchNext()
     }
     fun setDefaultMuted(enabled: Boolean) {
         preferences.edit().putBoolean("default_muted", enabled).apply()
@@ -1161,7 +1154,7 @@ class HongguoViewModel internal constructor(application: Application, castTransp
         mutableState.update {
             it.copy(sleepTimer = it.sleepTimer.copy(mode = SleepTimerMode.Off, waitingForEpisodeEnd = false, remainingSeconds = 0))
         }
-        if (wasBlocking && state.value.preloadNext && state.value.autoPlayNext) {
+        if (wasBlocking && state.value.preloadNext) {
             prefetchAttemptedFor = -1
             prefetchNext()
         }
@@ -1227,7 +1220,7 @@ class HongguoViewModel internal constructor(application: Application, castTransp
                 )
             )
         }
-        if (wasBlocking && state.value.preloadNext && state.value.autoPlayNext) {
+        if (wasBlocking && state.value.preloadNext) {
             prefetchAttemptedFor = -1
             prefetchNext()
         }
@@ -1894,6 +1887,7 @@ class HongguoViewModel internal constructor(application: Application, castTransp
         nextPreload = null
         if (fromImmersiveFeed && local != null) immersivePlayback.discardOffer()
         val ready = reusedQueued ?: preload?.takeReady()
+            ?: (if (local == null) adjacentEpisode.take(episode.id) else null)
             ?: if (fromImmersiveFeed && local == null) immersivePlayback.offeredVideo(episode.id, current.playbackQuality) else null
         ++mediaVersion
         mediaJob?.cancel()
@@ -1925,8 +1919,9 @@ class HongguoViewModel internal constructor(application: Application, castTransp
                 episodeTransitionToken = it.episodeTransitionToken + 1)
         }
         releaseVideo(staleQueued)
-        releaseVideo(current.video)
+        finishEpisodeSwitch(current, position)
         if (readyVideo != null) {
+            preload?.discard()
             if (casting) cast.load(readyVideo, castTitle(), savedPosition)
             return
         }
@@ -1974,6 +1969,9 @@ class HongguoViewModel internal constructor(application: Application, castTransp
                     }
                     stopCasting()
                 }
+            } finally {
+                // A just-finished offline download can win while the online target is resolving.
+                preload?.discard()
             }
         }
     }
@@ -2123,9 +2121,19 @@ class HongguoViewModel internal constructor(application: Application, castTransp
         } else if (state.value.firstFrameRendered) prefetchNext()
     }
 
+    private fun finishEpisodeSwitch(current: HongguoUiState, nextPosition: Int) {
+        if (current.preloadNext && current.firstFrameRendered && !current.offlinePlayback &&
+            current.playbackError == null && kotlin.math.abs(current.episodePosition - nextPosition) == 1) {
+            adjacentEpisode.replace(current.video)
+        } else {
+            adjacentEpisode.replace(null)
+            releaseVideo(current.video)
+        }
+    }
+
     private fun canPreloadNext(current: HongguoUiState): Boolean =
-        current.playerOpen && !current.offlinePlayback && (playerForeground || current.backgroundPlayback) &&
-            current.autoPlayNext && current.preloadNext && !current.sleepTimer.blocksAutoAdvance && current.playbackError == null
+        current.playerOpen && !current.offlinePlayback && (playerForeground || (current.backgroundPlayback && current.autoPlayNext)) &&
+            current.preloadNext && !current.sleepTimer.blocksAutoAdvance && current.playbackError == null
 
     private fun prefetchNext() {
         val current = state.value
@@ -2136,16 +2144,18 @@ class HongguoViewModel internal constructor(application: Application, castTransp
         if (current.queuedNextVideo?.episodeId == episode.id || nextPreload?.episodeId == episode.id) return
         if (prefetchAttemptedFor == requestId) return
         prefetchAttemptedFor = requestId
-        discardPrefetch()
+        discardNext()
         val preload = EpisodePreload(episode.id, ::releaseVideo)
         nextPreload = preload
         preload.start(viewModelScope,
             prepare = {
                 val local = completedDownload(detail.id, episode.id)
                 local?.let { downloadManager.verifiedVideo(it) }
+                    ?: adjacentEpisode.take(episode.id)
                     ?: repository.prepare(episode, detail.id, allowFallback = false, quality = current.playbackQuality) { _, _, _ -> }
             },
             warm = repository::warmNext,
+            warmAfterHandoff = true,
             onReady = { prepared -> acceptPreloadedNext(requestId, episode.id, preload, prepared) })
     }
 
@@ -2160,7 +2170,7 @@ class HongguoViewModel internal constructor(application: Application, castTransp
         if (current.video?.requestId != forRequestId) return false
         val expectedNext = current.detail?.episodes?.getOrNull(current.episodePosition + 1) ?: return false
         if (expectedNext.id != episodeId) return false
-        nextPreload = null
+        // Keep the reader handle until the source is taken, superseded, or discarded.
         val previousQueued = current.queuedNextVideo
         val queued = prepared.copy(requestId = nextRequestId())
         mutableState.update { it.copy(queuedNextVideo = queued) }
@@ -2232,17 +2242,21 @@ class HongguoViewModel internal constructor(application: Application, castTransp
                 episodeTransitionToken = it.episodeTransitionToken + 1,
             )
         }
-        releaseVideo(oldVideo)
+        finishEpisodeSwitch(current, nextPosition)
     }
 
     fun onQueuedNextFailed(requestId: Long) {
         val queued = state.value.queuedNextVideo ?: return
         if (queued.requestId != requestId) return
-        mutableState.update { it.copy(queuedNextVideo = null) }
-        releaseVideo(queued)
+        discardNext()
     }
 
     private fun discardPrefetch() {
+        adjacentEpisode.replace(null)
+        discardNext()
+    }
+
+    private fun discardNext() {
         nextPreload?.discard()
         nextPreload = null
         val queued = state.value.queuedNextVideo

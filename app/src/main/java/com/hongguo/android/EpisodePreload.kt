@@ -1,5 +1,6 @@
 package com.hongguo.android
 
+import android.os.SystemClock
 import com.hongguo.api.service.ProgressiveMedia
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -25,13 +26,17 @@ internal class EpisodePreload(val episodeId: String, private val release: (Prepa
         prepare: suspend () -> PreparedVideo,
         onReady: (PreparedVideo) -> Boolean,
         onUnavailable: () -> Unit = {},
+        warmAfterHandoff: Boolean = false,
         warm: suspend (PreparedVideo, (ProgressiveMedia.Reader?) -> Unit) -> Unit,
     ) {
         job = scope.launch {
             try {
                 val prepared = prepare()
-                if (onReady(prepared)) return@launch
-                if (source.trySend(prepared).isFailure) {
+                // Media3 may defer reading the second item until the current one is fully
+                // buffered. The queue owns the source immediately, the warm reader does not.
+                val handedOff = onReady(prepared)
+                if (handedOff && !warmAfterHandoff) return@launch
+                if (!handedOff && source.trySend(prepared).isFailure) {
                     release(prepared)
                     return@launch
                 }
@@ -66,5 +71,33 @@ internal class EpisodePreload(val episodeId: String, private val release: (Prepa
         reader?.close()
         job?.cancel()
         source.cancel()
+    }
+}
+
+/** Own just the last adjacent stream. Swiping back reuses its index and cached blocks, never a decoder. */
+internal class AdjacentEpisode(
+    private val release: (PreparedVideo) -> Unit,
+    private val elapsedMs: () -> Long = { SystemClock.elapsedRealtime() },
+    private val reusable: (PreparedVideo) -> Boolean = { video ->
+        val session = video.session
+        session != null && session.hasCachedBlocks() &&
+            session.retainedIndexBytes() <= minOf(8L * 1024 * 1024, Runtime.getRuntime().maxMemory() / 16)
+    },
+) {
+    private var previous: PreparedVideo? = null
+    private var parkedAt = 0L
+
+    fun replace(video: PreparedVideo?) {
+        previous?.let(release)
+        previous = video?.takeIf(reusable)
+        if (previous != null) parkedAt = elapsedMs() else video?.let(release)
+    }
+
+    fun take(episodeId: String): PreparedVideo? {
+        val video = previous?.takeIf { it.episodeId == episodeId } ?: return null
+        previous = null
+        if (elapsedMs() - parkedAt in 0L..120_000L && reusable(video)) return video
+        release(video)
+        return null
     }
 }
