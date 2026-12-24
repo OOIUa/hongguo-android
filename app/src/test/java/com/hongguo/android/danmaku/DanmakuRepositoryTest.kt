@@ -308,6 +308,22 @@ class DanmakuLoaderTest {
         assertEquals(listOf("弹幕30000"), loader.between(1_000, 31_000).map { it.text })
     }
 
+    @Test fun mergesOnlyDistinctCommentsAcrossWindowsWithoutReloadingOnToggle() {
+        val (loader, requested) = loader(60_000, leadMs = 0) { start ->
+            if (start == 0L) windowJson(29_000L, 30_000L, listOf("好看"))
+            else windowJson(29_000L, 60_000L, listOf("好看", "好看", "好看"))
+        }
+        loader.loadUpTo(0)
+        assertEquals("好看", loader.between(29_000, 30_000).single().text)
+        loader.loadUpTo(30_000)
+        assertEquals(3, loader.buffered)
+        assertEquals("好看 ×3", loader.between(29_000, 30_000, true).single().text)
+        assertTrue(loader.between(30_000, 32_000, true).isEmpty())
+        assertEquals(listOf("好看", "好看", "好看"), loader.between(29_000, 32_000, false).map { it.text })
+        assertEquals("好看 ×3", loader.between(29_000, 32_000, true).single().text)
+        assertEquals(listOf(0L, 30_000L), requested)
+    }
+
     @Test fun forwardSeekSkipsUnwatchedWindows() {
         val (loader, requested) = loader(600_000) { start -> windowJson(start, start + 30_000, emptyList()) }
         loader.loadUpTo(0)

@@ -4,6 +4,47 @@ package com.hongguo.android.danmaku
 
 import java.util.concurrent.atomic.AtomicBoolean
 
+/** The count belongs to the view only. Filtering, badges and timing use the first original comment. */
+internal data class DisplayDanmaku(val original: Danmaku, val count: Int = 1) {
+    val text: String get() = if (count == 1) original.text else "${original.text.trim()} ×$count"
+}
+
+/** Immutable snapshot, prepared once per fetched window. Only scrolling comments are supported. */
+internal class DanmakuTimeline(comments: List<Danmaku>) {
+    private val raw = comments.sortedBy { it.offsetMs }.map { DisplayDanmaku(it) }
+    private val merged = ArrayList<DisplayDanmaku>(raw.size)
+    val size: Int get() = raw.size
+
+    init {
+        val anchors = mutableMapOf<String, Int>()
+        for (item in raw) {
+            val key = item.original.text.trim()
+            val index = anchors[key]
+            if (index != null && item.original.offsetMs - merged[index].original.offsetMs <= 3_000L) {
+                val first = merged[index]
+                merged[index] = first.copy(count = first.count + 1)
+            } else {
+                anchors[key] = merged.size
+                merged.add(item)
+            }
+        }
+    }
+
+    fun between(fromMs: Long, toMs: Long, mergeDuplicates: Boolean): List<DisplayDanmaku> {
+        if (fromMs >= toMs) return emptyList()
+        val rows = if (mergeDuplicates) merged else raw
+        // Look up the first offset >= fromMs, including all comments sharing that timestamp.
+        var start = 0
+        var end = rows.size
+        while (start < end) {
+            val mid = (start + end) ushr 1
+            if (rows[mid].original.offsetMs < fromMs) start = mid + 1 else end = mid
+        }
+        while (end < rows.size && rows[end].original.offsetMs < toMs) end++
+        return if (start == end) emptyList() else rows.subList(start, end)
+    }
+}
+
 /**
  * Buffers official comments for one episode ahead of the playback position. Call [loadUpTo]
  * from a background thread as playback advances (it is cheap and re-entrant); read visible
@@ -22,6 +63,7 @@ internal class DanmakuLoader(
 ) {
     private val comments = ArrayList<Danmaku>()
     private val seen = HashSet<String>()
+    @Volatile private var timeline = DanmakuTimeline(emptyList())
     private val loading = AtomicBoolean(false)
     private var frontier = 0L
     private var exhausted = false
@@ -61,16 +103,15 @@ internal class DanmakuLoader(
                     onFailure(failed)
                     return
                 }
+                // Only the thread holding the loading flag mutates the buffer. Rebuild across
+                // window boundaries so a repeat immediately after a boundary keeps its first anchor.
+                for (comment in window.comments) {
+                    val key = if (comment.id.isNotEmpty()) "id:${comment.id}" else "anonymous:${comment.offsetMs}:${comment.text}"
+                    if (seen.add(key)) comments.add(comment)
+                }
+                if (timeline.size != comments.size) timeline = DanmakuTimeline(comments)
                 synchronized(this) {
                     failures = 0
-                    for (comment in window.comments) {
-                        val key = if (comment.id.isNotEmpty()) "id:${comment.id}" else "anonymous:${comment.offsetMs}:${comment.text}"
-                        if (seen.add(key)) comments.add(comment)
-                    }
-                    // Windows normally arrive in order; a forward seek can interleave offsets.
-                    if (comments.size > 1 && comments[comments.size - 2].offsetMs > comments[comments.size - 1].offsetMs) {
-                        comments.sortBy { it.offsetMs }
-                    }
                     frontier = if (window.nextStartMs > start) window.nextStartMs else start + DanmakuRepository.WINDOW_MS
                     if (frontier >= durationMs) exhausted = true
                 }
@@ -81,13 +122,11 @@ internal class DanmakuLoader(
     }
 
     /** Comments anchored in [fromMs, [toMs]); the list is sorted by offset. UI-thread safe. */
-    fun between(fromMs: Long, toMs: Long): List<Danmaku> = synchronized(this) {
-        if (fromMs >= toMs || comments.isEmpty()) return@synchronized emptyList()
-        comments.filter { it.offsetMs >= fromMs && it.offsetMs < toMs }
-    }
+    fun between(fromMs: Long, toMs: Long, mergeDuplicates: Boolean = true): List<DisplayDanmaku> =
+        timeline.between(fromMs, toMs, mergeDuplicates)
 
     /** Total distinct comments buffered so far; mainly for diagnostics and tests. */
-    val buffered: Int get() = synchronized(this) { comments.size }
+    val buffered: Int get() = timeline.size
 
     companion object {
         /** Ten consecutive failures before the loader gives up on this episode. */

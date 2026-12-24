@@ -253,6 +253,7 @@ class HongguoViewModel internal constructor(application: Application, castTransp
             .getOrNull() ?: 1f,
         danmaku = DanmakuSettings(
             enabled = preferences.getBoolean("danmaku_enabled", true),
+            mergeDuplicates = preferences.getBoolean("danmaku_merge_duplicates", true),
             // 屏占比现在按千分数落盘（200/250/333/500/1000），没存过时从旧的下标键换算。
             coverage = preferences.getInt("danmaku_coverage_permille", 0).let { permille ->
                 if (permille > 0) DanmakuPrefs.coverageFromPermille(permille)
@@ -1350,6 +1351,7 @@ class HongguoViewModel internal constructor(application: Application, castTransp
         val next = settings.normalized()
         preferences.edit {
             putBoolean("danmaku_enabled", next.enabled)
+            putBoolean("danmaku_merge_duplicates", next.mergeDuplicates)
             putInt("danmaku_coverage_permille", DanmakuPrefs.coveragePermille(next.coverage))
             putInt("danmaku_font", next.font)
             putInt("danmaku_opacity", next.opacity)

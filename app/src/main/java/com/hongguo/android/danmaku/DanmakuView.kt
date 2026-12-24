@@ -51,7 +51,7 @@ internal class DanmakuView(
      * inline emoji icons and optional like badge so [onDraw] blits a single texture per comment.
      */
     private class Active(
-        val danmaku: Danmaku,
+        val danmaku: DisplayDanmaku,
         val text: String,
         val runs: List<Run>,
         val textWidth: Float,
@@ -85,6 +85,8 @@ internal class DanmakuView(
     private var lastPumpAt = 0L
     private var nextTrack = 0
     private var lastEmit = -1L
+    private var playbackStartMs = 0L
+    private var mergeDuplicates = true
     private var renderPosMs = 0.0
     private var renderPosInitialized = false
     private var lastFrameNanos = 0L
@@ -362,6 +364,7 @@ internal class DanmakuView(
         speed: Int,
         effect: Int,
         density: Int = DanmakuPrefs.DENSITY_DEFAULT,
+        mergeDuplicates: Boolean = true,
     ) {
         val oldTextSize = paint.textSize
         val oldEffect = this.effect
@@ -390,6 +393,8 @@ internal class DanmakuView(
         val effectChanged = this.effect != oldEffect
         val speedChanged = newCrossMs != oldCrossMs
         val densityChanged = newLinePitch != linePitch || newGapPx != gapPx
+        val mergeChanged = this.mergeDuplicates != mergeDuplicates
+        this.mergeDuplicates = mergeDuplicates
 
         if (speedChanged && active.isNotEmpty() && width > 0 && oldCrossMs > 0) {
             val pos = currentRenderPos()
@@ -405,11 +410,26 @@ internal class DanmakuView(
         relayout()
 
         when {
+            mergeChanged -> replayVisibleComments()
             sizeChanged -> reseat(currentRenderPos(), remeasure = true)
             effectChanged -> rebuildAllBitmaps()
             densityChanged && active.isNotEmpty() -> reseat(currentRenderPos(), remeasure = false)
         }
         invalidate()
+    }
+
+    /** Reproject the buffered interval immediately, including while paused. Never replay a pre-seek row. */
+    private fun replayVisibleComments() {
+        val source = loader ?: return
+        val from = minOf(lastEmit - currentCrossMs, active.minOfOrNull { it.danmaku.original.offsetMs } ?: lastEmit)
+            .coerceAtLeast(playbackStartMs)
+        clearActive()
+        nextTrack = 0
+        bitmapsBuiltThisFrame = 0
+        for (item in source.between(from, lastEmit, mergeDuplicates)) {
+            emit(item, item.original.offsetMs.toDouble())
+        }
+        dirty = true
     }
 
     /** 重排屏上弹幕：可选按当前字号重新量宽度，然后按从右到左的顺序重新找轨道。 */
@@ -503,6 +523,7 @@ internal class DanmakuView(
         speedProvider = playbackSpeed
         this.needMore = needMore
         val start = position().coerceAtLeast(0L)
+        playbackStartMs = start
         lastEmit = start
         renderPosMs = start.toDouble()
         renderPosInitialized = true
@@ -563,6 +584,7 @@ internal class DanmakuView(
     fun seekTo(positionMs: Long) {
         clearActive()
         val pos = positionMs.coerceAtLeast(0L)
+        playbackStartMs = pos
         lastEmit = pos
         renderPosMs = pos.toDouble()
         renderPosInitialized = true
@@ -635,6 +657,7 @@ internal class DanmakuView(
             val isSeek = playerPos < lastEmit - SEEK_TOLERANCE_MS || playerPos - lastEmit > SEEK_FORWARD_MS
             if (isSeek) {
                 clearActive()
+                playbackStartMs = playerPos
                 lastEmit = playerPos
             }
             renderPosMs = playerPos.toDouble()
@@ -662,7 +685,7 @@ internal class DanmakuView(
         val emitPos = renderPosMs.toLong().coerceAtLeast(0L)
         if (lastEmit < 0L) lastEmit = emitPos
         if (emitPos > lastEmit) {
-            val incoming = loader.between(lastEmit, emitPos)
+            val incoming = loader.between(lastEmit, emitPos, mergeDuplicates)
             for (i in 0 until incoming.size) emit(incoming[i], renderPosMs)
             lastEmit = emitPos
             if (incoming.isNotEmpty()) dirty = true
@@ -703,11 +726,12 @@ internal class DanmakuView(
         }
     }
 
-    private fun emit(comment: Danmaku, position: Double) {
+    private fun emit(item: DisplayDanmaku, position: Double) {
         if (pxPerMs <= 0f) return
+        val comment = item.original
         if (blocked(comment.text)) return
         val text = DanmakuEmoji.display(comment.text)
-        val (runs, textWidth) = buildRuns(comment.text)
+        val (runs, textWidth) = buildRuns(item.text)
         val badge = DanmakuBadge.label(comment.diggCount)
         val badgeLayout = badge?.let(::badgeMetrics)
         val totalWidth = textWidth + badgeTotalWidth(badgeLayout)
@@ -734,8 +758,8 @@ internal class DanmakuView(
                 } else {
                     position
                 }
-                val item = Active(
-                    danmaku = comment,
+                val flight = Active(
+                    danmaku = item,
                     text = text,
                     runs = runs,
                     textWidth = textWidth,
@@ -745,8 +769,8 @@ internal class DanmakuView(
                     track = track,
                     anchorMs = anchor,
                 )
-                active.add(item)
-                buildItemBitmapWithinBudget(item)
+                active.add(flight)
+                buildItemBitmapWithinBudget(flight)
                 nextTrack = (track + 1) % tracks
                 return
             }

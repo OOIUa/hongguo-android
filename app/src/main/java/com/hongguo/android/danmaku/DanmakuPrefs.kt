@@ -161,6 +161,7 @@ data class DanmakuSettings(
     val speed: Int = DanmakuPrefs.SPEED_DEFAULT,
     val density: Int = DanmakuPrefs.DENSITY_DEFAULT,
     val blockedWords: List<String> = emptyList(),
+    val mergeDuplicates: Boolean = true,
 ) {
     /** 把每一项夹回支持的档位；持久化里可能有旧版本写入的任意整数。 */
     fun normalized() = copy(

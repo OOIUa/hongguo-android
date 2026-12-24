@@ -21,6 +21,7 @@ private data class DanmakuRenderPrefs(
     val speed: Int,
     val effect: Int,
     val density: Int,
+    val mergeDuplicates: Boolean,
 )
 
 /**
@@ -68,6 +69,7 @@ internal fun DanmakuOverlay(
         speed = settings.speed,
         effect = settings.effect,
         density = settings.density,
+        mergeDuplicates = settings.mergeDuplicates,
     )
     AndroidView(
         factory = { context ->
@@ -75,7 +77,7 @@ internal fun DanmakuOverlay(
                 it.setBandHeight(bandHeightPx)
                 boundPrefs[0] = renderPrefs
                 it.applyPrefs(renderPrefs.opacity, renderPrefs.font, renderPrefs.speed,
-                    renderPrefs.effect, renderPrefs.density)
+                    renderPrefs.effect, renderPrefs.density, renderPrefs.mergeDuplicates)
                 val words = settings.blockedWords
                 boundBlocked[0] = words
                 it.setBlockedFilter { text -> DanmakuPrefs.isBlocked(text, words) }
@@ -86,7 +88,7 @@ internal fun DanmakuOverlay(
             if (boundPrefs[0] != renderPrefs) {
                 boundPrefs[0] = renderPrefs
                 view.applyPrefs(renderPrefs.opacity, renderPrefs.font, renderPrefs.speed,
-                    renderPrefs.effect, renderPrefs.density)
+                    renderPrefs.effect, renderPrefs.density, renderPrefs.mergeDuplicates)
             }
             if (boundBlocked[0] != settings.blockedWords) {
                 val words = settings.blockedWords

@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -358,6 +359,27 @@ private fun DanmakuStyleTab(
                     )
                 }
             }
+        }
+        Row(
+            Modifier.fillMaxWidth().testTag("player_danmaku_merge_duplicates")
+                .toggleable(settings.mergeDuplicates, enabled = enabled, role = Role.Switch) {
+                    onChange(settings.copy(mergeDuplicates = it))
+                },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("合并重复弹幕", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                Text("3 秒内相同的弹幕只显示一次，并标注次数", color = Color.White.copy(alpha = .65f), fontSize = 11.sp)
+            }
+            Switch(
+                checked = settings.mergeDuplicates, onCheckedChange = null, enabled = enabled,
+                modifier = Modifier.height(if (compact) 36.dp else 48.dp).scale(.80f),
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = Color.White, checkedTrackColor = PlayerOverlayAccent,
+                    uncheckedThumbColor = Color.White, uncheckedTrackColor = Color.White.copy(alpha = .20f),
+                    uncheckedBorderColor = Color.White.copy(alpha = .28f),
+                ),
+            )
         }
     }
 }
