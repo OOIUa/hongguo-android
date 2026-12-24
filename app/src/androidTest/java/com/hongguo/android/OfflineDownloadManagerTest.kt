@@ -36,7 +36,7 @@ class OfflineDownloadManagerTest {
     @Test fun cancellationLetsNextEpisodeRunAndSettingsAndCatalogSurviveRestart() = runBlocking {
         val root = newRoot()
         val attempts = AtomicInteger()
-        var manager = OfflineDownloadManager(context, root, useSharedDownloadDirectory = false) { episode, _, _, target, _ ->
+        var manager = OfflineDownloadManager(context, root, enableForegroundService = false) { episode, _, _, target, _ ->
             target.writeBytes(byteArrayOf(1, 2, 3, 4))
             if (episode == first && attempts.incrementAndGet() == 1) awaitCancellation()
         }
@@ -63,7 +63,7 @@ class OfflineDownloadManagerTest {
             val restored = await(manager, third, DownloadState.COMPLETED)
             assertEquals(updated.episodes, restored.series.episodes)
             assertEquals(DownloadFormat.THREE_GP, manager.settings.value.format)
-            assertEquals(DEFAULT_DOWNLOAD_FOLDER, manager.settings.value.directoryName)
+            assertEquals("应用专用目录", manager.settings.value.directoryName)
             val restoredFirst = await(manager, first, DownloadState.COMPLETED)
             assertFalse("Old saved files must keep their application-specific location", restoredFirst.sharedDownloads)
             assertEquals("720p", restoredFirst.quality)
@@ -96,7 +96,7 @@ class OfflineDownloadManagerTest {
 
     @Test fun interruptedPrivateTransferCompletesInItsOriginalDirectoryAfterUpgrade() = runBlocking {
         val root = newRoot()
-        var manager = OfflineDownloadManager(context, root, useSharedDownloadDirectory = false) { _, _, _, target, _ ->
+        var manager = OfflineDownloadManager(context, root, enableForegroundService = false) { _, _, _, target, _ ->
             target.writeBytes(byteArrayOf(1, 2, 3))
         }
         try {
@@ -125,13 +125,45 @@ class OfflineDownloadManagerTest {
         Unit
     }
 
-    @Test fun newDefaultDownloadIsPublicAndDeletionRemovesTheOwnedFile() = runBlocking {
+    @Test fun privateDownloadsSurviveRestartAndDoNotClobberAnotherSeriesWithSameTitle() = runBlocking {
+        val root = newRoot()
+        fun open() = OfflineDownloadManager(
+            context, root, enableForegroundService = false, isCellularOnlyNetwork = { false },
+        ) { _, _, _, target, _ -> target.writeBytes(byteArrayOf(1, 2, 3)) }
+        var manager = open()
+        try {
+            val sameTitle = detail.copy(title = "pending")
+            val other = sameTitle.copy(id = "2000", episodes = listOf(second.copy(index = 1)))
+            manager.enqueue(sameTitle, listOf(first))
+            manager.enqueue(other, other.episodes)
+            val rows = withTimeout(8_000) {
+                manager.downloads.first { it.size == 2 && it.all { row -> row.state == DownloadState.COMPLETED } }
+            }
+            assertEquals(2, rows.map { it.path }.distinct().size)
+            manager.close()
+            manager = open()
+            for (row in rows) {
+                assertFalse(row.sharedDownloads)
+                assertNull(row.directoryUri)
+                assertEquals(root.canonicalFile, File(requireNotNull(row.path)).canonicalFile.parentFile)
+                assertNotNull(manager.verifiedVideo(row))
+            }
+        } finally {
+            manager.close()
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun explicitPublicDownloadAndDeletionRemoveOnlyTheOwnedFile() = runBlocking {
         grantLegacyDownloadStoragePermission(context)
         val root = newRoot()
         val manager = OfflineDownloadManager(context, root) { _, _, _, target, _ -> writeDownloadFixtureMp4(target) }
         try {
+            manager.setDirectory(null, sharedDownloads = true)
             assertEquals(1, manager.enqueue(detail, listOf(first), ""))
             val completed = await(manager, first, DownloadState.COMPLETED)
+            manager.setDirectory(null)
+            assertFalse(manager.settings.value.sharedDownloads)
             assertSharedDownload(context, completed)
             assertNotNull(manager.verifiedVideo(completed))
 
@@ -169,6 +201,7 @@ class OfflineDownloadManagerTest {
         var created: Uri? = null
         fun exists(uri: Uri) = resolver.query(uri, arrayOf("_id"), null, null, null)!!.use { it.moveToFirst() }
         try {
+            manager.setDirectory(null, sharedDownloads = true)
             val series = detail.copy(title = "下载测试-" + UUID.randomUUID().toString().take(8))
             assertEquals(1, manager.enqueue(series, listOf(first), ""))
             val completed = await(manager, first, DownloadState.COMPLETED)
@@ -231,7 +264,6 @@ class OfflineDownloadManagerTest {
         val manager = OfflineDownloadManager(
             context = context,
             storageRoot = root,
-            useSharedDownloadDirectory = false,
             enableForegroundService = false,
             isCellularOnlyNetwork = { cellularOnly },
         ) { _, _, _, target, _ ->

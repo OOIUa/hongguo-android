@@ -33,7 +33,7 @@ import kotlinx.coroutines.runInterruptible
 
 private const val DOWNLOAD_SUBDIRECTORY = "Hongguo"
 private const val LEGACY_DOWNLOAD_SUBDIRECTORY = "Honguo"
-internal const val DEFAULT_DOWNLOAD_FOLDER = "Download/$DOWNLOAD_SUBDIRECTORY"
+internal const val SHARED_DOWNLOAD_FOLDER = "Download/$DOWNLOAD_SUBDIRECTORY"
 
 internal val legacyDownloadStoragePermissions = arrayOf(
     Manifest.permission.READ_EXTERNAL_STORAGE,
@@ -79,11 +79,11 @@ internal class SharedDownloadStorage(context: Context) {
         } catch (error: DownloadStorageException) {
             throw error
         } catch (error: SecurityException) {
-            throw DownloadStorageException("无法写入 $DEFAULT_DOWNLOAD_FOLDER，请检查存储权限后重试。", error)
+            throw DownloadStorageException("无法写入 $SHARED_DOWNLOAD_FOLDER，请检查存储权限后重试。", error)
         } catch (error: IOException) {
-            throw DownloadStorageException("无法保存到 $DEFAULT_DOWNLOAD_FOLDER，请检查可用空间后重试。", error)
+            throw DownloadStorageException("无法保存到 $SHARED_DOWNLOAD_FOLDER，请检查可用空间后重试。", error)
         } catch (error: IllegalArgumentException) {
-            throw DownloadStorageException("系统无法在 $DEFAULT_DOWNLOAD_FOLDER 创建此文件。", error)
+            throw DownloadStorageException("系统无法在 $SHARED_DOWNLOAD_FOLDER 创建此文件。", error)
         }
     }
 
@@ -174,7 +174,7 @@ internal class SharedDownloadStorage(context: Context) {
             put(MediaStore.MediaColumns.MIME_TYPE, record.format.mimeType)
             put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
             put(MediaStore.MediaColumns.IS_PENDING, 1)
-        }) ?: throw DownloadStorageException("无法在 $DEFAULT_DOWNLOAD_FOLDER 创建文件。")
+        }) ?: throw DownloadStorageException("无法在 $SHARED_DOWNLOAD_FOLDER 创建文件。")
         var published = false
         try {
             track(uri.toString())
@@ -187,7 +187,7 @@ internal class SharedDownloadStorage(context: Context) {
             } else {
                 resolver.update(MediaStore.setIncludePending(uri), values, null, null)
             }
-            if (updated != 1) throw DownloadStorageException("无法完成 $DEFAULT_DOWNLOAD_FOLDER 中的文件保存。")
+            if (updated != 1) throw DownloadStorageException("无法完成 $SHARED_DOWNLOAD_FOLDER 中的文件保存。")
             currentCoroutineContext().ensureActive()
             published = true
             return uri.toString()
@@ -199,7 +199,7 @@ internal class SharedDownloadStorage(context: Context) {
     private suspend fun publishLegacy(names: DownloadNames, output: File, track: (String) -> Unit): String {
         val folder = legacyFolder(DOWNLOAD_SUBDIRECTORY, names.subDirectory)
             ?: throw DownloadStorageException("下载目录不可用。")
-        if (!folder.mkdirs() && !folder.isDirectory) throw DownloadStorageException("无法创建 $DEFAULT_DOWNLOAD_FOLDER。")
+        if (!folder.mkdirs() && !folder.isDirectory) throw DownloadStorageException("无法创建 $SHARED_DOWNLOAD_FOLDER。")
         val staged = File(folder, names.staged)
         if (!ownsLegacyFile(staged, names)) throw DownloadStorageException("下载路径无效。")
         if (!staged.createNewFile()) throw DownloadStorageException("下载目录中有同名临时文件，请重试。")
@@ -273,7 +273,7 @@ internal class SharedDownloadStorage(context: Context) {
         } else {
             resolver.query(MediaStore.setIncludePending(uri), COLUMNS, selection, args, null)
         }
-        return cursor ?: throw DownloadStorageException("无法读取 $DEFAULT_DOWNLOAD_FOLDER 中的文件。")
+        return cursor ?: throw DownloadStorageException("无法读取 $SHARED_DOWNLOAD_FOLDER 中的文件。")
     }
 
     @RequiresApi(29)
@@ -293,8 +293,8 @@ internal class SharedDownloadStorage(context: Context) {
     }
 
     private fun primaryRelativePath(names: DownloadNames): String =
-        if (names.subDirectory.isEmpty()) "$DEFAULT_DOWNLOAD_FOLDER/"
-        else "$DEFAULT_DOWNLOAD_FOLDER/${names.subDirectory}/"
+        if (names.subDirectory.isEmpty()) "$SHARED_DOWNLOAD_FOLDER/"
+        else "$SHARED_DOWNLOAD_FOLDER/${names.subDirectory}/"
 
     private fun candidateRelativePaths(names: DownloadNames): List<String> = buildList {
         add(primaryRelativePath(names))

@@ -1,12 +1,34 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package com.hongguo.android
 
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class OfflineDownloadRulesTest {
+    @Test fun previousDefaultBecomesPrivateButExistingSharedTaskAndUserFolderRemainIntact() {
+        val ep = Episode("e1", 1, "1")
+        val detail = DramaDetail("1", "短剧测试", "", "", listOf(ep))
+        val row = OfflineDownload(
+            "task", detail, ep, DownloadState.COMPLETED, path = "content://media/123",
+            fileName = "第01集.mp4", format = DownloadFormat.MP4, sharedDownloads = true,
+        )
+        val legacy = DownloadIndex.encode(listOf(row), DownloadSettings(sharedDownloads = true))
+        legacy.remove("sharedDownloads")
+        assertFalse(DownloadIndex.settings(legacy).sharedDownloads)
+        assertEquals("应用专用目录", DownloadIndex.settings(legacy).directoryName)
+        val existing = DownloadIndex.downloads(legacy).single()
+        assertTrue(existing.sharedDownloads)
+        assertEquals(row.path, existing.path)
+        val custom = JSONObject().put("directoryUri", "content://tree/123").put("directoryName", "我的视频")
+        assertEquals("content://tree/123", DownloadIndex.settings(custom).directoryUri)
+        assertEquals("我的视频", DownloadIndex.settings(custom).directoryName)
+        val explicit = DownloadSettings(sharedDownloads = true)
+        assertEquals(explicit, DownloadIndex.settings(DownloadIndex.encode(emptyList(), explicit)))
+    }
+
     @Test fun episodeFileNamePadsDigitsAndAvoidsUuidNoise() {
         assertEquals("第01集.mp4", OfflineDownloadManager.episodeFileName(1, 60, DownloadFormat.MP4))
         assertEquals("第60集.mp4", OfflineDownloadManager.episodeFileName(60, 60, DownloadFormat.MP4))

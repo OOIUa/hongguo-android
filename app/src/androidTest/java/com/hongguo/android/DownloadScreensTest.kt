@@ -108,7 +108,7 @@ class GroupedDownloadScreensTest {
 
     @Test fun groupsDownloadsUnderTheirDramaPostersAndReturnsFromTheEpisodeList() {
         val root = Files.createTempDirectory(compose.activity.cacheDir.toPath(), "grouped-downloads-").toFile()
-        val manager = OfflineDownloadManager(compose.activity, root, useSharedDownloadDirectory = false) { _, _, _, target, _ ->
+        val manager = OfflineDownloadManager(compose.activity, root, enableForegroundService = false) { _, _, _, target, _ ->
             target.writeBytes(byteArrayOf(1, 2, 3, 4))
         }
         try {

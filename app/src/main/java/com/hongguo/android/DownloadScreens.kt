@@ -420,7 +420,7 @@ internal fun DownloadEpisodePicker(
                     modifier = Modifier.height(42.dp).testTag("download_enqueue"),
                     shape = RoundedCornerShape(12.dp),
                     onClick = {
-                        if (settings.directoryUri == null && !hasLegacyDownloadStoragePermission(context)) {
+                        if (settings.sharedDownloads && !hasLegacyDownloadStoragePermission(context)) {
                             error = null
                             awaitingPermission = true
                             permissionRequest.launch(legacyDownloadStoragePermissions)
@@ -1745,12 +1745,12 @@ internal fun DownloadSettingsScreen(manager: OfflineDownloadManager, onBack: () 
     var directoryPending by remember { mutableStateOf(false) }
     var directoryError by rememberSaveable { mutableStateOf<String?>(null) }
 
-    fun changeDirectory(uri: Uri?) {
+    fun changeDirectory(uri: Uri?, sharedDownloads: Boolean = false) {
         directoryPending = true
         directoryError = null
         scope.launch {
             try {
-                manager.setDirectory(uri)
+                manager.setDirectory(uri, sharedDownloads)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -1863,9 +1863,11 @@ internal fun DownloadSettingsScreen(manager: OfflineDownloadManager, onBack: () 
                 Text("保存目录", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             }
             Text(settings.directoryName, color = Ink, fontSize = 13.sp, modifier = Modifier.testTag("download_directory_name"))
-            val spaceText = availableBytes?.let { "按剧名自动建子文件夹保存 · 手机剩余可用 ${CacheStorage.formatBytes(it)}" }
-                ?: "按剧名自动建子文件夹保存"
-            Text(spaceText, color = Muted, fontSize = 12.sp)
+            val privateStorage = settings.directoryUri == null && !settings.sharedDownloads
+            val notice = if (privateStorage) "新缓存不显示在相册中，卸载应用时会一并删除。原有文件保留在原目录。"
+                else "按剧名新建子文件夹，视频可能出现在相册中。"
+            Text(notice, color = Muted, fontSize = 12.sp)
+            availableBytes?.let { Text("手机剩余可用 ${CacheStorage.formatBytes(it)}", color = Muted, fontSize = 12.sp) }
             directoryError?.let { Text(it, color = StatusWarn, fontSize = 12.sp) }
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 TextButton(
@@ -1880,8 +1882,19 @@ internal fun DownloadSettingsScreen(manager: OfflineDownloadManager, onBack: () 
                         }
                     },
                 ) { Text(if (directoryPending) "正在校验目录…" else "选择文件夹", color = AccentInk) }
-                if (settings.directoryUri != null) {
-                    TextButton(enabled = !directoryPending, onClick = { changeDirectory(null) }) { Text("恢复默认", color = Muted) }
+                if (!settings.sharedDownloads) {
+                    TextButton(
+                        enabled = !directoryPending,
+                        modifier = Modifier.testTag("download_use_shared"),
+                        onClick = { changeDirectory(null, sharedDownloads = true) },
+                    ) { Text("公共下载目录", color = AccentInk) }
+                }
+                if (!privateStorage) {
+                    TextButton(
+                        enabled = !directoryPending,
+                        modifier = Modifier.testTag("download_use_private"),
+                        onClick = { changeDirectory(null) },
+                    ) { Text("恢复私有", color = Muted) }
                 }
             }
         }

@@ -45,7 +45,7 @@ class OfflineDownloadPlaybackTest {
             val manager = model.downloadManager
             val settings = manager.settings.value
             try {
-                grantLegacyDownloadStoragePermission(activity)
+                if (settings.sharedDownloads) grantLegacyDownloadStoragePermission(activity)
                 runBlocking {
                     manager.setFormat(DownloadFormat.MP4)
                     assertEquals(1, manager.enqueue(detail, listOf(first), ""))
@@ -58,8 +58,12 @@ class OfflineDownloadPlaybackTest {
                 runBlocking { CacheStorage.clear(activity, CacheCategory.MEDIA) }
                 assertFalse(cached.exists())
                 val path = requireNotNull(record.path)
-                if (record.directoryUri == null) {
+                if (record.sharedDownloads) {
                     assertSharedDownload(activity, record)
+                } else if (record.directoryUri == null) {
+                    val file = File(path)
+                    assertEquals(activity.filesDir.resolve("downloads").canonicalFile, file.canonicalFile.parentFile)
+                    assertTrue(file.isFile)
                 } else {
                     assertEquals(ContentResolver.SCHEME_CONTENT, Uri.parse(path).scheme)
                     activity.contentResolver.openInputStream(Uri.parse(path)).use { input ->
@@ -103,7 +107,7 @@ class OfflineDownloadPlaybackTest {
 }
 
 internal fun assertSharedDownload(context: Context, record: OfflineDownload) {
-    assertTrue("A new default download must use public storage", record.sharedDownloads)
+    assertTrue("An explicitly shared download must use public storage", record.sharedDownloads)
     val path = requireNotNull(record.path)
     val expectedRelative = if (record.subDirectory.isBlank()) "${Environment.DIRECTORY_DOWNLOADS}/Hongguo"
     else "${Environment.DIRECTORY_DOWNLOADS}/Hongguo/${record.subDirectory}"
