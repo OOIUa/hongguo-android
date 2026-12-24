@@ -22,9 +22,20 @@ import java.security.GeneralSecurityException
 import java.security.KeyStore
 import java.security.UnrecoverableKeyException
 import javax.crypto.Cipher
+import javax.crypto.AEADBadTagException
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+
+/** Closed set of local diagnostics. Provider messages and snapshot contents must stay private. */
+internal enum class AccountReadStage(val hint: String) {
+    FILE("暂时无法读取账号文件"),
+    KEYSTORE("设备密钥暂不可用"),
+    INTEGRITY("账号文件校验未通过"),
+    CONTENT("无法识别账号文件内容"),
+}
+
+internal class AccountReadFailure(val stage: AccountReadStage) : IOException(stage.hint)
 
 /** Private account and installation files, encrypted and synchronously committed. */
 internal class AccountStore(context: Context, private val keyAlias: String = KEY_ALIAS) : AccountPersistence {
@@ -35,12 +46,15 @@ internal class AccountStore(context: Context, private val keyAlias: String = KEY
 
     override fun load(): AccountDisk = synchronized(LOCK) {
         try {
-            val result = read(file, AAD, MAX_BYTES)?.let(AccountDiskCodec::decode) ?: AccountDisk()
+            val result = read(file, AAD, MAX_BYTES)?.let {
+                try { AccountDiskCodec.decode(it) }
+                catch (_: Exception) { throw AccountReadFailure(AccountReadStage.CONTENT) }
+            } ?: AccountDisk()
             accountReadFailed = false
             result
-        } catch (_: Exception) {
+        } catch (error: Exception) {
             accountReadFailed = true
-            throw IOException("无法读取本机加密账号资料，请稍后重试")
+            throw (error as? AccountReadFailure ?: AccountReadFailure(AccountReadStage.FILE))
         }
     }
 
@@ -79,12 +93,31 @@ internal class AccountStore(context: Context, private val keyAlias: String = KEY
             }
             result.toByteArray()
         }
-        if (encoded.size < 32 || encoded[0] != VERSION) throw IOException("账号文件格式无效")
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        val key = existingKey(keyStore(), file) ?: throw IOException("暂时无法读取本机账号密钥")
-        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, encoded.copyOfRange(1, 13)))
-        cipher.updateAAD(aad)
-        return String(cipher.doFinal(encoded.copyOfRange(13, encoded.size)), Charsets.UTF_8)
+        if (encoded.size < 32 || encoded[0] != VERSION) throw AccountReadFailure(AccountReadStage.CONTENT)
+        return try {
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            val key = existingKey(keyStore(), file) ?: throw AccountReadFailure(AccountReadStage.KEYSTORE)
+            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, encoded.copyOfRange(1, 13)))
+            cipher.updateAAD(aad)
+            // Bound individual Keystore calls on older TV ROMs. Keep the authentication tag
+            // in the final chunk and never pass partial results to the account decoder.
+            var offset = 13
+            var partial: java.io.ByteArrayOutputStream? = null
+            while (encoded.size - offset > KEYSTORE_CHUNK_BYTES + 16) {
+                cipher.update(encoded, offset, KEYSTORE_CHUNK_BYTES)?.takeIf { it.isNotEmpty() }?.let { bytes ->
+                    if (partial == null) partial = java.io.ByteArrayOutputStream()
+                    partial?.write(bytes)
+                }
+                offset += KEYSTORE_CHUNK_BYTES
+            }
+            val last = cipher.doFinal(encoded, offset, encoded.size - offset)
+            val verified = partial?.apply { write(last) }?.toByteArray() ?: last
+            String(verified, Charsets.UTF_8)
+        } catch (_: AEADBadTagException) {
+            throw AccountReadFailure(AccountReadStage.INTEGRITY)
+        } catch (_: Exception) {
+            throw AccountReadFailure(AccountReadStage.KEYSTORE)
+        }
     }
 
     private fun write(file: AtomicFile, aad: ByteArray, maxBytes: Int, value: String) {
@@ -162,6 +195,7 @@ internal class AccountStore(context: Context, private val keyAlias: String = KEY
         private const val KEY_ALIAS = "hongguo.personal.account.v1"
         private const val MAX_BYTES = 12 * 1024 * 1024
         private const val MAX_SMS_DEVICE_BYTES = 64 * 1024
+        private const val KEYSTORE_CHUNK_BYTES = 16 * 1024
         private const val VERSION: Byte = 1
         private val AAD = "com.hongguo.android.account.v1".toByteArray(Charsets.US_ASCII)
         private val SMS_DEVICE_AAD = "com.hongguo.android.sms-device.v1".toByteArray(Charsets.US_ASCII)

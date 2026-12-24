@@ -9,6 +9,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.hongguo.account.protocol.AccountCredentialSource
 import com.hongguo.account.protocol.AccountCredentials
 import com.hongguo.account.protocol.CloudProfile
+import com.hongguo.android.DramaCard
+import com.hongguo.android.LibraryEntry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -44,7 +46,7 @@ class AccountColdStartTest {
                 assertEquals(AccountDisk(), writer.load())
                 writer.save(fixture(Process.myPid()))
                 assertTrue(keys.containsAlias(alias))
-                assertTrue(snapshot.length() > 0)
+                assertTrue(snapshot.length() > 128 * 1024)
                 assertFalse(snapshot.readText(Charsets.ISO_8859_1).contains("synthetic-cold-start"))
                 marker.writeText(Process.myPid().toString())
                 if (phase == "write") {
@@ -69,6 +71,11 @@ class AccountColdStartTest {
 
     private fun fixture(writerPid: Int): AccountDisk {
         val profile = CloudProfile("7100000000000000001", "冷启动测试账号-$writerPid")
+        // Include a real-sized encrypted library so process restart exercises multiple Keystore updates.
+        val history = (100 downTo 1).map { index ->
+            LibraryEntry(DramaCard(index.toString(), "测试剧$index", "", 12, "内容简介".repeat(120)),
+                episodeId = "1", episodeIndex = 1, updatedAt = index.toLong())
+        }
         return AccountDisk(
             credentials = AccountCredentials(
                 cookie = "sessionid=synthetic-cold-start",
@@ -78,7 +85,7 @@ class AccountColdStartTest {
                 source = AccountCredentialSource.WEBSITE,
             ),
             profile = profile,
-            accounts = mapOf(profile.id to AccountCache(syncEnabled = true, lastSyncAt = 1_700_000_000_000L)),
+            accounts = mapOf(profile.id to AccountCache(history = history, syncEnabled = true, lastSyncAt = 1_700_000_000_000L)),
         )
     }
 

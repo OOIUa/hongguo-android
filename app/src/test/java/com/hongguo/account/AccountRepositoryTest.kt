@@ -478,6 +478,44 @@ class AccountRepositoryTest {
         assertNotNull(repo.ownerKey)
     }
 
+    @Test fun coldTvKeystoreCanRecoverAfterTheOrdinaryReadWindowWithoutRescanning() = runTest {
+        var attempts = 0
+        val store = signedStore().apply {
+            onLoad = { if (++attempts < 4) throw AccountReadFailure(AccountReadStage.KEYSTORE) }
+        }
+        val api = Gateway()
+        val repo = repository(store, api)
+        advanceTimeBy(2_999); runCurrent()
+        assertEquals(AccountSessionStatus.RESTORING, repo.state.value.sessionStatus)
+        repo.startQrLogin()
+        assertNull(repo.state.value.qrBytes)
+        assertEquals(0, store.writes + store.erases)
+        advanceTimeBy(1); runCurrent()
+        assertEquals(4, attempts)
+        assertEquals(credentials, api.profileCredentials.single())
+        assertNotNull(repo.ownerKey)
+    }
+
+    @Test fun failedAuthenticationIsReportedLocallyWithoutLosingTheSavedSnapshot() = runTest {
+        var attempts = 0
+        val store = signedStore().apply {
+            onLoad = { attempts++; throw AccountReadFailure(AccountReadStage.INTEGRITY) }
+        }
+        val api = Gateway()
+        val repo = repository(store, api)
+        advanceTimeBy(5_000); runCurrent()
+        assertEquals(1, attempts)
+        assertTrue(repo.state.value.localReadFailed)
+        assertEquals("ACCOUNT_LOCAL_INTEGRITY", repo.state.value.loginDiagnostic)
+        assertTrue(api.profileCredentials.isEmpty())
+        assertEquals(0, store.writes + store.erases)
+        assertEquals(credentials, store.value.credentials)
+        store.onLoad = null
+        repo.refresh(); runCurrent()
+        assertNull(repo.state.value.loginDiagnostic)
+        assertNotNull(repo.ownerKey)
+    }
+
     @Test fun clearingUnreadableAccountDoesNotRewriteItWithAnEmptySnapshot() = runTest {
         val store = signedStore().apply { failLoad = true }
         val repo = repository(store, Gateway())

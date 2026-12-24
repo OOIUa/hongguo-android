@@ -283,11 +283,13 @@ class AccountRepository internal constructor(
             val loaded = try {
                 loadWithRetry()
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) {
+            catch (error: Exception) {
+                val stage = (error as? AccountReadFailure)?.stage ?: AccountReadStage.FILE
                 synchronized(lock) {
                     if (generation == g) mutableState.value = AccountState(
                         sessionStatus = AccountSessionStatus.NEEDS_VERIFICATION, localReadFailed = true,
-                        message = "暂时无法读取本机账号，已保留原有登录资料，请重试")
+                        loginDiagnostic = "ACCOUNT_LOCAL_${stage.name}",
+                        message = "${stage.hint}，已保留原有登录资料，请稍后重试")
                 }
                 return@launch
             }
@@ -309,10 +311,16 @@ class AccountRepository internal constructor(
     }
 
     private suspend fun loadWithRetry(): AccountDisk {
-        for (backoff in longArrayOf(250, 750)) {
+        for (backoff in longArrayOf(250, 750, 2_000)) {
             try { return runInterruptible(io) { persistence.load() } }
             catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { delay(backoff) }
+            catch (error: Exception) {
+                val stage = (error as? AccountReadFailure)?.stage
+                if (stage == AccountReadStage.CONTENT || stage == AccountReadStage.INTEGRITY) throw error
+                // A cold TV's Keystore can still be starting after the ordinary one-second retry.
+                if (backoff == 2_000L && stage != AccountReadStage.KEYSTORE) throw error
+                delay(backoff)
+            }
         }
         return runInterruptible(io) { persistence.load() }
     }
