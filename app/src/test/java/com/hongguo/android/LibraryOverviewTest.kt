@@ -1,5 +1,8 @@
 package com.hongguo.android
 
+import com.hongguo.account.AccountSessionStatus
+import com.hongguo.account.AccountState
+import com.hongguo.account.protocol.CloudProfile
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -42,5 +45,33 @@ class LibraryOverviewTest {
 
     @Test fun emptyListsDoNotProducePlaceholderCards() {
         assertEquals(OverviewItems(emptyList(), emptyList(), emptyList()), overviewItems(emptyList(), emptyList(), emptyList()))
+    }
+
+    @Test fun releasedReservationsUseAliasesAndNeverCarryCloudItemsAcrossAccounts() {
+        val account = AccountState(
+            profile = CloudProfile("A", "A"), sessionStatus = AccountSessionStatus.LOGGED_IN,
+            reservations = listOf(watch(1), watch(2), watch(3)),
+            reservationOnlineIds = setOf("1", "2"), reservationItemIds = mapOf("1" to "10"),
+        )
+        val device = listOf(
+            LocalReservation("10", card(10)), LocalReservation("4", card(4), online = true), LocalReservation("5", card(5)),
+        )
+        fun released(owner: String?, source: AccountState = account) =
+            releasedReservations(source, device, owner).map { it.card.id }
+        assertEquals(listOf("1", "4", "2"), released("A"))
+        assertEquals(listOf("4"), released("B"))
+        assertEquals(listOf("4"), released(null))
+        assertEquals(listOf("4"), released("A", account.copy(sessionStatus = AccountSessionStatus.SIGNED_OUT)))
+        assertTrue(releasedReservations(account, emptyList(), "B").isEmpty())
+        assertEquals(3, account.reservations.size)
+    }
+
+    @Test fun releasedPreviewsFollowUpdatesAndTakePrecedenceOverFavorites() {
+        val released = (1..6).map { watch(it) }
+        val items = overviewItems(listOf(watch(1)), listOf(follow(2)), (1..8).map(::favorite), released = released)
+        assertEquals(listOf("3", "4", "5"), items.released.map { it.card.id })
+        assertEquals(listOf("6", "7", "8"), items.favorites.map { it.card.id })
+        val hidden = overviewItems(listOf(watch(1)), listOf(follow(2)), emptyList(), released = released.take(2))
+        assertTrue(hidden.released.isEmpty())
     }
 }

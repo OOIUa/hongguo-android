@@ -250,7 +250,15 @@ internal fun CinemaChaseScreen(
             val pageTab = order.tabAt(page)
             val pageHistory = pageTab == AppTab.HISTORY
             when (pageTab) {
-                AppTab.OVERVIEW -> LibraryOverview(state, model, onEpisodes = { chooser = it })
+                AppTab.OVERVIEW -> {
+                    val local by accountModel.localState.collectAsStateWithLifecycle()
+                    val released = remember(account, local.entries, state.historyOwnerId) {
+                        releasedReservations(account, local.entries, state.historyOwnerId)
+                    }
+                    LibraryOverview(state, model, released, onReleased = { card ->
+                        if (accountModel.ownerKey == owner) model.openDrama(card)
+                    }, onEpisodes = { chooser = it })
+                }
                 AppTab.FOLLOWING -> Box(Modifier.fillMaxSize()) {
                     val undo = remember(state.historyOwnerId) { SnackbarHostState() }
                     val pageScope = rememberCoroutineScope()

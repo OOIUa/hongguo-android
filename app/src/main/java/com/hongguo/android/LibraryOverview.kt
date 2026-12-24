@@ -25,12 +25,23 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.hongguo.account.AccountState
 
 internal data class OverviewItems(
     val watching: List<LibraryEntry>,
     val updates: List<FollowingEntry>,
     val favorites: List<LibraryEntry>,
+    val released: List<LibraryEntry> = emptyList(),
 )
+
+/** The library can briefly lag behind the current account during an owner change. */
+internal fun releasedReservations(
+    account: AccountState, device: List<LocalReservation>, historyOwnerId: String?,
+): List<LibraryEntry> {
+    val current = if (historyOwnerId != null && historyOwnerId == account.profile?.id) account else AccountState()
+    val shelf = current.withDeviceReservations(device)
+    return shelf.reservations.filter { it.card.id in shelf.reservationOnlineIds && !it.card.id.startsWith("reservation:") }
+}
 
 /** Deduplicate only the previews. An unfinished episode keeps its place in the recent row. */
 internal fun overviewItems(
@@ -38,6 +49,7 @@ internal fun overviewItems(
     following: List<FollowingEntry>,
     favorites: List<ChaseFavorite>,
     columns: Int = 3,
+    released: List<LibraryEntry> = emptyList(),
 ): OverviewItems {
     val follows = following.associateBy { it.card.id }
     val used = mutableSetOf<String>()
@@ -50,15 +62,19 @@ internal fun overviewItems(
         }
     }.filter { used.add(it.card.id) }.take(columns).toList()
     val updates = following.asSequence().filter { it.newEpisodeCount > 0 && used.add(it.card.id) }.take(2).toList()
+    val online = released.asSequence().filter { used.add(it.card.id) }.take(columns).toList()
     val saved = favorites.asSequence().map { it.entry }.filter { used.add(it.card.id) }.take(columns).toList()
-    return OverviewItems(watching, updates, saved)
+    return OverviewItems(watching, updates, saved, online)
 }
 
 @Composable
-internal fun LibraryOverview(state: HongguoUiState, model: HongguoViewModel, onEpisodes: (DramaCard) -> Unit) {
+internal fun LibraryOverview(
+    state: HongguoUiState, model: HongguoViewModel, released: List<LibraryEntry>,
+    onReleased: (DramaCard) -> Unit, onEpisodes: (DramaCard) -> Unit,
+) {
     val columns = if (isWideLayout()) 6 else 3
-    val items = remember(state.history, state.following, state.chaseFavorites, columns) {
-        overviewItems(state.history, state.following, state.chaseFavorites, columns)
+    val items = remember(state.history, state.following, state.chaseFavorites, columns, released) {
+        overviewItems(state.history, state.following, state.chaseFavorites, columns, released)
     }
     val history = remember(state.history) { state.history.associateBy { it.card.id } }
     val following = remember(state.following) { state.following.associateBy { it.card.id } }
@@ -71,7 +87,7 @@ internal fun LibraryOverview(state: HongguoUiState, model: HongguoViewModel, onE
         if (error != null) item { FailurePanel(error, model::reloadLibrary, "overview_retry") }
         if (items.watching.isNotEmpty()) item(key = "recent") {
             OverviewTitle("继续观看", AppTab.HISTORY, model)
-            OverviewPosters(items.watching, columns, following, true, model::playFromLibrary)
+            OverviewPosters(items.watching, columns, following, AppTab.HISTORY, model::playFromLibrary)
         }
         if (state.following.isNotEmpty()) item(key = "following") {
             val count = state.following.count { it.newEpisodeCount > 0 }
@@ -95,16 +111,20 @@ internal fun LibraryOverview(state: HongguoUiState, model: HongguoViewModel, onE
                 }
             }
         }
+        if (items.released.isNotEmpty()) item(key = "released") {
+            OverviewTitle("预约已上线", AppTab.RESERVATIONS, model)
+            OverviewPosters(items.released, columns, emptyMap(), AppTab.RESERVATIONS, onReleased)
+        }
         if (items.favorites.isNotEmpty()) item(key = "favorites") {
             OverviewTitle("最近收藏", AppTab.FAVORITES, model)
-            OverviewPosters(items.favorites, columns, following, false, onEpisodes)
+            OverviewPosters(items.favorites, columns, following, AppTab.FAVORITES, onEpisodes)
         }
-        if (items.watching.isEmpty() && items.favorites.isEmpty() && state.following.isEmpty() && error == null) {
+        if (items.watching.isEmpty() && items.released.isEmpty() && items.favorites.isEmpty() && state.following.isEmpty() && error == null) {
             item {
                 if (history.isNotEmpty()) OverviewTitle("观看历史", AppTab.HISTORY, model)
                 EmptyPrompt(
                     if (history.isEmpty()) "片单还是空的" else "最近看的剧都看完了",
-                    "看过的剧、收藏和追更会在这里汇总。",
+                    "看过的剧、追更、已上线的预约和收藏会在这里汇总。",
                 )
             }
         }
@@ -113,14 +133,17 @@ internal fun LibraryOverview(state: HongguoUiState, model: HongguoViewModel, onE
 
 @Composable
 private fun OverviewTitle(title: String, tab: AppTab, model: HongguoViewModel, note: String = "", highlight: Boolean = false) {
-    Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { model.selectTab(tab) }
+    val reservations = tab == AppTab.RESERVATIONS
+    Row(Modifier.fillMaxWidth().clickable(role = Role.Button) {
+        if (reservations) model.openReservations() else model.selectTab(tab)
+    }
         .heightIn(min = 44.dp).testTag("overview_all_${tab.name.lowercase()}"),
         verticalAlignment = Alignment.CenterVertically) {
         Text(title, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Ink)
         if (note.isNotEmpty()) Text(note, modifier = Modifier.padding(start = 8.dp),
             color = if (highlight) AccentInk else Muted, fontSize = 12.sp, fontWeight = FontWeight.Medium)
         Spacer(Modifier.weight(1f))
-        Text("全部${tab.channelLabel}", fontSize = 12.sp, color = Muted)
+        Text(if (reservations) "全部预约" else "全部${tab.channelLabel}", fontSize = 12.sp, color = Muted)
         Icon(AppIcons.ChevronRight, null, Modifier.size(16.dp), tint = Muted)
     }
 }
@@ -128,17 +151,22 @@ private fun OverviewTitle(title: String, tab: AppTab, model: HongguoViewModel, n
 @Composable
 private fun OverviewPosters(
     entries: List<LibraryEntry>, columns: Int, following: Map<String, FollowingEntry>,
-    watching: Boolean, onClick: (DramaCard) -> Unit,
+    tab: AppTab, onClick: (DramaCard) -> Unit,
 ) {
+    val tag = when (tab) {
+        AppTab.HISTORY -> "chase_resume"
+        AppTab.RESERVATIONS -> "overview_reservation"
+        else -> "overview_favorite"
+    }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         entries.forEach { entry ->
             val show = following[entry.card.id]
             val card = show?.card ?: entry.card
             Column(Modifier.weight(1f).clickable(role = Role.Button) { onClick(card) }
-                .testTag(if (watching) "chase_resume_${card.id}" else "overview_favorite_${card.id}")) {
+                .testTag("${tag}_${card.id}")) {
                 Box(Modifier.fillMaxWidth().aspectRatio(.82f).clip(RoundedCornerShape(11.dp)).background(Cream)) {
                     Cover(card.cover, card.title, Modifier.fillMaxSize())
-                    if (watching) {
+                    if (tab == AppTab.HISTORY) {
                         val next = if (entry.completed) entry.episodeIndex + 1 else entry.episodeIndex.coerceAtLeast(1)
                         Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                             .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .8f))))
