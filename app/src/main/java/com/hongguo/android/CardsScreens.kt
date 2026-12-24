@@ -246,6 +246,7 @@ private fun CardsHomeRanking(
                         Cover(card.cover, card.title, Modifier.width(40.dp).aspectRatio(DramaPosterRatio))
                         Text(card.title, color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
                             overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        SeriesScoreBadge(card.score ?: LocalHomeRatings.current[card.id])
                         if (card.episodeCount > 0) Text("${card.episodeCount} 集", color = Muted, fontSize = 12.sp)
                     }
                 }
@@ -258,8 +259,11 @@ private fun CardsHomeRanking(
 private fun WaterfallCard(card: DramaCard, tag: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Surface(onClick = onClick, color = CardSurface, shape = RoundedCornerShape(12.dp), modifier = modifier.testTag(tag)) {
         Column {
-            PosterImage(card.cover, Modifier.fillMaxWidth().aspectRatio(DramaPosterRatio).background(Cream),
-                ContentScale.Crop)
+            Box {
+                PosterImage(card.cover, Modifier.fillMaxWidth().aspectRatio(DramaPosterRatio).background(Cream),
+                    ContentScale.Crop)
+                SeriesScoreBadge(card.score ?: LocalHomeRatings.current[card.id], Modifier.align(Alignment.TopEnd).padding(6.dp))
+            }
             Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(card.title, color = Ink, fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold,
                     maxLines = 2, overflow = TextOverflow.Ellipsis)

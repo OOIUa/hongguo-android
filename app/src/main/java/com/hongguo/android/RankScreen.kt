@@ -273,6 +273,7 @@ private fun DramaTopThreePodium(topThree: List<RankEntry>, onOpen: (RankEntry) -
                     ) {
                         Text("TOP $rank", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Black)
                     }
+                    SeriesScoreBadge(entry.score, Modifier.align(Alignment.TopEnd).padding(6.dp))
                     if (entry.heat.isNotBlank()) {
                         Text(
                             text = entry.heat,
@@ -443,7 +444,7 @@ private fun ActorRankRow(entry: ActorRankEntry, onSearch: () -> Unit) {
     }
 }
 
-internal fun RankEntry.toCard() = DramaCard(series.id, series.title, series.cover, episodeCount, series.description)
+internal fun RankEntry.toCard() = DramaCard(series.id, series.title, series.cover, episodeCount, series.description, score = score)
 
 @Composable
 private fun RankRow(entry: RankEntry, onOpen: () -> Unit) {
@@ -478,6 +479,7 @@ private fun RankRow(entry: RankEntry, onOpen: () -> Unit) {
                     .background(Cream),
             ) {
                 Cover(entry.series.cover, entry.series.title, Modifier.fillMaxSize())
+                SeriesScoreBadge(entry.score, Modifier.align(Alignment.TopEnd).padding(4.dp))
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Text(

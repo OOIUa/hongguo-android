@@ -122,7 +122,8 @@ object RelatedWorks {
                 }
                 val season = tag.ifBlank { seasonNumber.takeIf { it > 0 }?.let { "第${it}季" }.orEmpty() }
                 RelatedWork(Series(id, title, cleanUrl(row.str("cover")), row.str("video_desc"),
-                    if (upcoming) "待上线" else "全 $episodes 集"), season, upcoming, seasonNumber, episodes)
+                    if (upcoming) "待上线" else "全 $episodes 集"), season, upcoming, seasonNumber, episodes,
+                    studio = row.str("copyright").trim())
             }.distinctBy { it.series.id }.take(30)
     }
 

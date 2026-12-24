@@ -287,6 +287,10 @@ private fun CinemaDetailContent(
             )
         }
     }
+    val studio = detail?.takeIf { it.id == card.id && !state.offlinePlayback }?.let { model.studioFor(it, card) }
+    LaunchedEffect(studio, pageActive) {
+        if (pageActive) studio?.resolveName()
+    }
     val infoPane: @Composable () -> Unit = {
         Box(Modifier.fillMaxSize().background(Canvas)) {
             LazyColumn(
@@ -447,6 +451,7 @@ private fun CinemaDetailContent(
                                     SeriesReviewStats(
                                         detail = detail,
                                         reviewCount = state.reviewCount,
+                                        averageScore = state.reviewFirstPage?.averageScore?.takeIf { it > 0 } ?: detail.score ?: card.score,
                                         onReviews = { reviewsOpen = true },
                                         modifier = Modifier.padding(top = 10.dp),
                                     )
@@ -485,6 +490,11 @@ private fun CinemaDetailContent(
                 if (!wide) detailLoadState(state, model)
 
                 if (detail != null) {
+                    if (detail.tags.isNotEmpty() || !studio?.name.isNullOrBlank()) {
+                        item(key = "studio_${detail.id}") {
+                            DetailStudioSection(detail.tags, studio, model::openDrama)
+                        }
+                    }
                     if (detail.summary.isNotBlank()) {
                         item(key = "summary") {
                             DetailSummary(

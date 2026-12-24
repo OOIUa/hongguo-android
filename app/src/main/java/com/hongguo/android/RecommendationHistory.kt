@@ -87,6 +87,7 @@ internal class RecommendationHistory(
                             put("cover", card.cover)
                             put("episode_cnt", card.episodeCount)
                             put("summary", card.summary)
+                            if (card.studio.isNotBlank()) put("studio", card.studio.take(160))
                             if (card.firstEpisodeVid.isNotBlank()) put("vid", card.firstEpisodeVid)
                         }
                     },
@@ -121,6 +122,7 @@ internal class RecommendationHistory(
                             episodeCount = Json.optInt(item["episode_cnt"], 0).coerceAtLeast(0),
                             summary = Json.optStr(item["summary"]).trim(),
                             firstEpisodeVid = vid,
+                            studio = Json.optStr(item["studio"]).trim().take(160),
                         )
                     }.distinctBy { it.id }.take(HOME_CACHE_LIMIT)
                     loaded[owner] = HomeCacheRecord(cards, Json.optLong(row["updated_at"], 0))

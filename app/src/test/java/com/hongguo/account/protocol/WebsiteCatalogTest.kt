@@ -19,14 +19,23 @@ class WebsiteCatalogTest {
     private fun escape(json: String) = json.replace("&", "&amp;").replace("\"", "&quot;").replace("'", "&#x27;")
     private fun page(route: String, total: Int = 5, number: Int = 1, success: Boolean = true) = """<html><script async data-fn-name="mergeLoaderData" data-fn-args="${escape("""["rank_$route/page",[{"key":"content"}]]""")}"></script>
         <script async data-fn-name="r" data-fn-args='${escape("""["rank_$route/page","content",{"isSuccess":$success,"rankList":[
-        {"id":"701","seriesId":"701","rank":21,"title":"甲&乙","cover":"https://p.example.invalid/1.jpg","heatText":"9万热度","description":"it's","episodeCount":80},
+        {"id":"701","seriesId":"701","rank":21,"title":"甲&乙","cover":"https://p.example.invalid/1.jpg","heatText":"9万热度","scoreText":"9.4分","description":"it's","episodeCount":80},
         {"seriesId":"702","rank":22,"title":"丙","episodeVids":["1","2"]},{"seriesId":"bad","title":"无效"},{"seriesId":"701","title":"重复"}],
         "pagination":{"pageNum":$number,"totalPages":$total}}]""")}'></script></html>"""
+
+    @Test fun ratingsExcludeHeatAndRatingCounts() {
+        assertEquals(10.0, seriesRating("10 分")!!, 0.0)
+        for (bad in listOf(null, true, 9, "0分", "11分", "NaN", "5万人评分", "9.6万", "1e1", "没有评分")) {
+            assertNull(seriesRating(bad))
+        }
+    }
 
     @Test fun parsesTheEscapedRouterPayload() {
         val result = WebsiteCatalog.parseRank(page("hot-drama"), RankBoard.ALL, 1)
         assertEquals(listOf("701", "702"), result.entries.map { it.series.id })
         assertEquals("甲&乙", result.entries[0].series.title)
+        assertEquals(9.4, result.entries[0].score!!, 0.0001)
+        assertNull(result.entries[1].score)
         assertEquals("it's", result.entries[0].series.description)
         assertEquals(21, result.entries[0].rank)
         assertEquals(80, result.entries[0].episodeCount)

@@ -2,6 +2,7 @@
 package com.hongguo.android
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
@@ -13,6 +14,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+
+internal val LocalHomeRatings = staticCompositionLocalOf<Map<String, Double>> { emptyMap() }
 
 internal val HomeFeed.channelLabel: String
     get() = when (this) {
@@ -60,7 +63,11 @@ internal fun HomeCardVisibilityEffect(
                 if (!current.canReportHomeCards() || current.homeFeed != feed ||
                     positions(bottomInset) != visible) return@collectLatest
                 val ids = current.home.visibleCardIds(visible)
-                if (ids.isNotEmpty()) model.onHomeCardsVisible(feed, ids)
+                if (ids.isNotEmpty()) {
+                    model.onHomeCardsVisible(feed, ids)
+                    // Immersive already receives the rating from the current preview.
+                    if (current.themeStyle != AppThemeStyle.IMMERSIVE) model.loadHomeRatings(ids)
+                }
             }
         }
     }

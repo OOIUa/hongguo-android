@@ -583,6 +583,26 @@ class HongguoViewModel internal constructor(application: Application, castTransp
         else channelPager.onVisible(feed, ids)
     }
 
+    // Missing published ratings are cached as zero. Keep them separate from playback identities.
+    private val ratings = androidx.compose.runtime.mutableStateMapOf<String, Double>()
+    internal val homeRatings: Map<String, Double> get() = ratings
+
+    internal suspend fun loadHomeRatings(ids: List<String>) {
+        val visible = ids.toSet()
+        val missing = state.value.home.items.filter { it.id in visible && it.score == null && it.id !in ratings }
+        if (ratings.size > 200) ratings.keys.retainAll(visible)
+        for (batch in missing.chunked(com.hongguo.api.service.Client.EPISODE_BATCH_SIZE)) {
+            try {
+                ratings.putAll(repository.homeRatings(batch.map { it.id }))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Optional metadata must never block or fail the feed.
+                break
+            }
+        }
+    }
+
     internal fun onHomeCardViewed(cardId: String) {
         if (cardId.isBlank() || cardId == lastViewedHomeCardId) return
         lastViewedHomeCardId = cardId
@@ -1801,6 +1821,14 @@ class HongguoViewModel internal constructor(application: Application, castTransp
         }
     }
 
+    private var studioCatalog: StudioCatalog? = null
+
+    /** Keep this detail's lookup and pages across layout changes without touching normal search history. */
+    internal fun studioFor(detail: DramaDetail, card: DramaCard): StudioCatalog {
+        studioCatalog?.takeIf { it.version == detailVersion && it.seriesId == detail.id }?.let { return it }
+        return StudioCatalog(detail, card, detailVersion, repository::search).also { studioCatalog = it }
+    }
+
     internal suspend fun preloadReviewSummary(seriesId: String) {
         if (state.value.detail?.id != seriesId || state.value.reviewFirstPage != null) return
         try {
@@ -2539,7 +2567,7 @@ class HongguoViewModel internal constructor(application: Application, castTransp
     }
 
     private fun cardFor(detail: DramaDetail) = DramaCard(detail.id, detail.title, detail.cover,
-        detail.episodes.size, detail.summary)
+        detail.episodes.size, detail.summary, score = detail.score, studio = detail.studio)
 
     override fun onCleared() {
         clearRecommendationPreloads(includeSelected = true)

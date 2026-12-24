@@ -150,6 +150,7 @@ class MainActivity : ComponentActivity() {
             HongguoTheme(layout, dark = dark, windowDark = dark || feedDark, statusBarOverPicture = statusBarOverPicture, applyToWindow = !state.playerOpen) {
                 CompositionLocalProvider(
                     LocalDetailPictureUnderBar provides { detailPictureUnderBar = it },
+                    LocalHomeRatings provides model.homeRatings,
                     LocalAccountHeroUnderBar provides { accountHeroUnderBar = it },
                 ) {
                 val pageStates = rememberSaveableStateHolder()

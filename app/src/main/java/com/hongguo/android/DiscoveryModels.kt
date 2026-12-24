@@ -76,6 +76,7 @@ internal object DiscoveryMapper {
             Json.optStr(row["cover"], ""), Json.optInt(row["episode_cnt"], 0),
             Json.optStr(row["abstract"], ""), vid,
             commentCount = Json.optLong(row["comment_count"], 0L),
+            studio = Json.optStr(row["copyright"], "").trim(),
         )
     }.distinctBy { it.id }
 

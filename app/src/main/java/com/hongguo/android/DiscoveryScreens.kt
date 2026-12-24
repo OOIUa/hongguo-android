@@ -157,7 +157,10 @@ private fun WarmFeaturedBanner(card: DramaCard, onOpen: () -> Unit, onPlay: () -
             horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             Cover(card.cover, card.title, Modifier.width(posterWidth).aspectRatio(DramaPosterRatio))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("今日推荐", color = AccentInk, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("今日推荐", color = AccentInk, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    SeriesScoreBadge(card.score ?: LocalHomeRatings.current[card.id])
+                }
                 Text(card.title, color = Ink, fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.Bold,
                     maxLines = 3, overflow = TextOverflow.Ellipsis)
                 if (card.episodeCount > 0) Text("全 ${card.episodeCount} 集", color = Muted, fontSize = 12.sp)
@@ -395,8 +398,11 @@ private fun CatalogGrid(
 private fun CatalogPoster(card: DramaCard, tag: String, tall: Boolean = false, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Column(modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).testTag(tag),
         verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        Cover(card.cover, card.title, Modifier.fillMaxWidth().aspectRatio(DramaPosterRatio)
-            .clip(RoundedCornerShape(if (tall) 12.dp else 16.dp)))
+        Box {
+            Cover(card.cover, card.title, Modifier.fillMaxWidth().aspectRatio(DramaPosterRatio)
+                .clip(RoundedCornerShape(if (tall) 12.dp else 16.dp)))
+            SeriesScoreBadge(card.score ?: LocalHomeRatings.current[card.id], Modifier.align(Alignment.TopEnd).padding(6.dp))
+        }
         Text(card.title, color = Ink, fontSize = if (tall) 13.sp else 14.sp, lineHeight = if (tall) 18.sp else 20.sp,
             fontWeight = FontWeight.Medium, maxLines = if (tall) 2 else 1, overflow = TextOverflow.Ellipsis)
         Text(if (card.episodeCount > 0) "${card.episodeCount} 集" else "查看剧集", color = Muted, fontSize = 12.sp, lineHeight = 18.sp)

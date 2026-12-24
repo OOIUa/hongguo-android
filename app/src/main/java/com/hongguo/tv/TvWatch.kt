@@ -149,6 +149,9 @@ private fun WatchDetail(state: HongguoUiState, model: HongguoViewModel, account:
                             DetailMetaTag(heat, highlight = true)
                         }
                         val count = episodes.size.takeIf { it > 0 } ?: card.episodeCount
+                        (detail?.score ?: card.score)?.let { score ->
+                            DetailMetaTag("${com.hongguo.android.comments.SeriesReviewFormat.score(score)} 分", highlight = true)
+                        }
                         if (count > 0) DetailMetaTag("全 $count 集")
                         detail?.serializing?.let { running ->
                             DetailMetaTag(if (running) "连载中" else "已完结")
@@ -228,6 +231,15 @@ private fun WatchDetail(state: HongguoUiState, model: HongguoViewModel, account:
                             selected = favorited,
                             icon = if (favorited) AppIcons.StarFilled else AppIcons.Star,
                         )
+                    }
+
+                    val metadata = listOfNotNull(
+                        detail?.studio?.ifBlank { card.studio }?.takeIf { it.isNotBlank() }?.let { "制作方 · $it" },
+                        detail?.tags?.takeIf { it.isNotEmpty() }?.take(5)?.joinToString("  ·  "),
+                    )
+                    if (metadata.isNotEmpty()) {
+                        Text(metadata.joinToString("    "), color = TvPalette.Muted, fontSize = 14.sp,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
 
                     detail?.cast?.takeIf { it.isNotEmpty() }?.let { cast ->

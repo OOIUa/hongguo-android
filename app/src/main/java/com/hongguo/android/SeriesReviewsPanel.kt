@@ -59,11 +59,27 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
+@Composable
+internal fun SeriesScoreBadge(score: Double?, modifier: Modifier = Modifier) {
+    if (score == null || !score.isFinite() || score <= 0 || score > 10) return
+    Row(
+        modifier = modifier.background(Color.Black.copy(alpha = 0.76f), RoundedCornerShape(50))
+            .padding(horizontal = 6.dp, vertical = 3.dp).testTag("series_score"),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        val gold = Color(0xFFFFDA81)
+        Icon(AppIcons.StarFilled, contentDescription = "评分", tint = gold, modifier = Modifier.size(10.dp))
+        Text(SeriesReviewFormat.score(score), color = gold, fontSize = 11.sp, lineHeight = 13.sp,
+            fontWeight = FontWeight.Bold, maxLines = 1)
+    }
+}
+
 /** A1 2+1 bento metrics block placed beside the detail poster: heat & favorites on top, interactive reviews bar below. */
 @Composable
 internal fun SeriesReviewStats(
     detail: DramaDetail,
     reviewCount: Int?,
+    averageScore: Double?,
     onReviews: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -79,7 +95,8 @@ internal fun SeriesReviewStats(
     }
     val favorites = detail.favorites
     val favoriteValue = if (favorites > 0L) SeriesReviewFormat.compactWan(favorites) else ""
-    val reviewLabel = reviewCount?.let { "$it 条剧评" } ?: "剧评"
+    val countLabel = reviewCount?.let { "$it 条剧评" } ?: "剧评"
+    val reviewLabel = averageScore?.let { "${SeriesReviewFormat.score(it)} 分 · $countLabel" } ?: countLabel
     val statCardColor = if (palette.isDark) CardSurface.copy(alpha = 0.78f) else CardSurface.copy(alpha = 0.88f)
     val statCardBorder = if (palette.isDark) Color.White.copy(alpha = 0.11f) else Line
     val starTint = if (palette.isDark) Color(0xFFF5B841) else Color(0xFFD68910)

@@ -128,6 +128,7 @@ class SeriesReviewsPanelTest {
                         favorites = 587_483,
                     ),
                     reviewCount = 42,
+                    averageScore = 9.4,
                     onReviews = { opened = true },
                 )
             }
@@ -136,7 +137,7 @@ class SeriesReviewsPanelTest {
         compose.onNodeWithText("热度").assertExists()
         compose.onNodeWithText("59 万").assertExists()
         compose.onNodeWithText("收藏").assertExists()
-        compose.onNodeWithText("42 条剧评").assertExists()
+        compose.onNodeWithText("9.4 分 · 42 条剧评").assertExists()
         compose.onNodeWithTag("detail_reviews").performClick()
         compose.runOnIdle { assertTrue(opened) }
     }

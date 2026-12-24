@@ -257,6 +257,8 @@ object LibraryCodec {
             cover = string(card["cover"], 2048),
             episodeCount = nonNegativeLong(card["episode_count"]).coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
             summary = string(card["summary"], 4000),
+            studio = string(card["studio"], 160),
+            score = (card["rating"] as? Number)?.toDouble()?.takeIf { it > 0 && it <= 10 },
         )
         LibraryEntry(metadata, episode,
             nonNegativeLong(row["episode_index"]).coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
@@ -289,10 +291,13 @@ object LibraryCodec {
     }
 
     private fun entryObject(entry: LibraryEntry): Map<String, Any> = linkedMapOf(
-        "card" to linkedMapOf(
+        "card" to linkedMapOf<String, Any>(
             "id" to entry.card.id, "title" to entry.card.title, "cover" to entry.card.cover,
             "episode_count" to entry.card.episodeCount, "summary" to entry.card.summary,
-        ),
+        ).apply {
+            entry.card.score?.let { put("rating", it) }
+            if (entry.card.studio.isNotBlank()) put("studio", entry.card.studio.take(160))
+        },
         "episode_id" to entry.episodeId,
         "episode_index" to entry.episodeIndex,
         "position_ms" to entry.positionMs,

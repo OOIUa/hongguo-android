@@ -21,6 +21,12 @@ class LibraryCodecTest {
         assertTrue(row["episode_id"] is String)
     }
 
+    @Test fun ratingAndStudioSurviveHistoryReloadWithoutRequiringThemOnExistingRows() {
+        val item = entry("20", 123).copy(card = card("20").copy(score = 9.4, studio = "千乘"))
+        val snapshot = LibrarySnapshot(history = listOf(item, entry("21", 122)))
+        assertEquals(snapshot, LibraryCodec.decode(LibraryCodec.encode(snapshot)))
+    }
+
     @Test fun corruptRootAndDeepNestingRecoverWithoutThrowing() {
         for (json in listOf("{", "[]", "null", "{\"history\":", "{\"version\":2}", "[".repeat(100) + "]".repeat(100))) {
             assertEquals(LibrarySnapshot(), LibraryCodec.decode(json))

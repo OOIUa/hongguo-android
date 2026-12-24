@@ -192,7 +192,7 @@ internal class GuessFeedPager(
     private fun toCard(item: GuessCard): DramaCard {
         item.impression?.takeIf { it.groupId.isNotBlank() }?.let { unexposed[item.series.id] = it }
         return DramaCard(item.series.id, item.series.title, item.series.cover, item.episodeCount,
-            item.series.description, item.firstEpisodeVid)
+            item.series.description, item.firstEpisodeVid, studio = item.studio)
     }
 
     companion object {

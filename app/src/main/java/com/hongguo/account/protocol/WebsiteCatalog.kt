@@ -17,7 +17,7 @@ enum class RankBoard(val label: String, val route: String) {
     internal val loader get() = "rank_$route/page"
 }
 
-data class RankEntry(val series: Series, val rank: Int, val heat: String, val episodeCount: Int)
+data class RankEntry(val series: Series, val rank: Int, val heat: String, val episodeCount: Int, val score: Double? = null)
 data class RankPage(val entries: List<RankEntry>, val page: Int, val totalPages: Int)
 
 internal data class UpcomingRankEntry(
@@ -76,7 +76,7 @@ internal object WebsiteCatalog {
             if (!id.matches(Regex("[0-9]{1,30}")) || title.isBlank()) return@mapNotNull null
             val count = row.optInt("episodeCount", row.optJSONArray("episodeVids")?.length() ?: 0).coerceAtLeast(0)
             RankEntry(Series(id, title, cleanUrl(row.str("cover")), row.str("description"),
-                if (count > 0) "全 $count 集" else row.str("heatText")), row.optInt("rank").coerceAtLeast(0), row.str("heatText"), count)
+                if (count > 0) "全 $count 集" else row.str("heatText")), row.optInt("rank").coerceAtLeast(0), row.str("heatText"), count, seriesRating(row.str("scoreText")))
         }.distinctBy { it.series.id }
         return RankPage(entries, page, total)
     }

@@ -586,7 +586,10 @@ private fun ImmersiveFeedPage(card: DramaCard, page: Int, favorite: Boolean, wat
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                    FeedStatusPill(card, preview, watched)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FeedStatusPill(card, preview, watched)
+                        SeriesScoreBadge(preview?.detail?.takeIf { it.id == card.id }?.score ?: card.score)
+                    }
                     FeedTitle(card, page, roomy) { model.openDrama(card) }
                     FeedPlayButton(card, page, preview, watched, roomy, model, Modifier.fillMaxWidth().padding(top = 2.dp))
                 }
