@@ -138,18 +138,59 @@ public final class AppSource {
     }
 
     static Stream.VideoTrack fetch(String vid, String quality, String seriesId, long budgetMs) throws Exception {
+        return fetch(vid, quality, seriesId, budgetMs, null);
+    }
+
+    /** Only a verified child of a creator album can use the 1001 endpoints. */
+    public static Stream.VideoTrack fetchAlbumChild(String vid, String quality, String albumId) throws Exception {
+        return fetchAlbumChild(vid, quality, albumId, AppSource::postModel);
+    }
+
+    interface AlbumPost {
+        String post(MobilePlayerV5.Request request, long deadline) throws Exception;
+    }
+
+    static Stream.VideoTrack fetchAlbumChild(String vid, String quality, String albumId, AlbumPost post) throws Exception {
+        if (post == null || vid == null || !vid.matches("[1-9][0-9]{0,29}") || albumId == null
+                || !albumId.matches("[1-9][0-9]{0,29}") || vid.equals(albumId))
+            throw new IllegalArgumentException("合集分集编号无效");
+        return fetch(vid, quality, albumId, PLAYBACK_BUDGET_MS, post);
+    }
+
+    private static Stream.VideoTrack fetch(String vid, String quality, String seriesId, long budgetMs,
+            AlbumPost albumPost) throws Exception {
         if (vid == null || !vid.matches("\\d{1,30}")) throw new IllegalArgumentException("分集编号无效");
-        PublicPlayback guest = seriesId != null && seriesId.matches("\\d{1,30}") ? publicPlayback : null;
+        PublicPlayback guest = albumPost == null && seriesId != null && seriesId.matches("\\d{1,30}") ? publicPlayback : null;
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(budgetMs);
         checkPlaybackCancellation();
         if (System.nanoTime() >= deadline) throw new SocketTimeoutException("播放取流超时，请稍后重试");
         PlaybackAttempts attempts = new PlaybackAttempts(guest != null, deadline, budgetMs);
-        byte[] body = Json.stringify(payload(vid)).getBytes(StandardCharsets.UTF_8);
         PlaybackIdentityCache playbackIdentity = playbackIdentities;
         PlaybackIdentityCache.Snapshot cached = playbackIdentity.snapshot();
         PlaybackDevice.Identity identity = cached.identity;
         if (identity == null) identity = PlaybackDevice.freshWithHardware(playbackIdentity.hardware);
 
+        if (albumPost != null) {
+            // No ordinary drama or website fallback: those can return an album preview.
+            for (MobilePlayerV5.AlbumRoute route : MobilePlayerV5.AlbumRoute.values()) {
+                checkPlaybackCancellation();
+                if (System.nanoTime() >= deadline) break;
+                try {
+                    MobilePlayerV5.Request request = MobilePlayerV5.requestAlbumChild(route, vid, identity.deviceId,
+                            identity.iid, identity.cdid, System.currentTimeMillis(), identity.egdi, identity.hardware);
+                    String response = albumPost.post(request, deadline);
+                    checkPlaybackCancellation();
+                    Map<String, Object> model = parseAlbumResponse(vid, route, response);
+                    Stream.VideoTrack track = resolveReceivedModel(vid, model, quality, deadline, identity.hardware);
+                    return nativeResult(track, identity, cached, deadline);
+                } catch (Exception error) {
+                    attempts.record(error, identity, cached);
+                }
+            }
+            throw attempts.finishFailure(identity, cached);
+        }
+
+        byte[] body = Json.stringify(payload(vid)).getBytes(StandardCharsets.UTF_8);
         // Try the single-episode endpoints before preload and other batches, all in one session.
         for (ModelRoute route : ModelRoute.values()) {
             SinglePlayback reader = route.reader;
@@ -1090,19 +1131,67 @@ public final class AppSource {
     }
 
     private static Map<String, Object> episodePayload(String vid, String text) {
+        return episodePayload(vid, text, false);
+    }
+
+    private static Map<String, Object> episodePayload(String vid, String text, boolean album) {
         if (vid == null || !vid.matches("[0-9]{1,30}") || vid.matches("0+"))
             throw new IllegalArgumentException("分集编号无效");
         int limit = 2 * 1024 * 1024;
         if (text != null && (text.length() > limit ||
                 text.length() > limit / 3 && text.getBytes(StandardCharsets.UTF_8).length > limit))
             throw new IllegalStateException("播放信息过大");
-        Map<String, Object> root = parsePlaybackResponse(text);
-        checkEpisodeRow(vid, root);
+        Map<String, Object> root = parsePlaybackResponse(text, album);
+        if (album) checkAlbumRow(vid, root); else checkEpisodeRow(vid, root);
         if (!root.containsKey("code") && !root.containsKey("Code"))
             throw new IllegalStateException("播放接口暂未提供播放信息");
         Map<String, Object> data = Json.optObj(root.get("data"));
-        checkEpisodeRow(vid, data);
+        if (album) checkAlbumRow(vid, data); else checkEpisodeRow(vid, data);
         return data;
+    }
+
+    private static void checkAlbumRestriction(Map<String, Object> row) {
+        checkPlaybackRejection(Json.optInt(row.get("code"), 0));
+        checkPlaybackRejection(Json.optInt(row.get("Code"), 0));
+        if (Json.optBool(row.get("disable_play"), false) || Json.optBool(row.get("is_private"), false))
+            throw new PlaybackRejectedException("播放服务未授予本集播放权限");
+    }
+
+    private static void checkAlbumRow(String vid, Map<String, Object> row) {
+        checkAlbumRestriction(row);
+        checkEpisodeRow(vid, row);
+        for (String key : new String[]{"series_id", "series_id_str"}) {
+            if (row.containsKey(key) && !vid.equals(Json.optStr(row.get(key))))
+                throw new IllegalStateException("返回的合集分集编号与请求不符");
+        }
+        if (row.containsKey("content_type") &&
+                !String.valueOf(MobilePlayerV5.ALBUM_CHILD_TYPE).equals(Json.optStr(row.get("content_type"))))
+            throw new IllegalStateException("返回的合集分集类型与请求不符");
+    }
+
+    static Map<String, Object> parseAlbumResponse(String vid, MobilePlayerV5.AlbumRoute route, String text) {
+        Map<String, Object> data = episodePayload(vid, text, true);
+        String group = String.valueOf(MobilePlayerV5.ALBUM_CHILD_TYPE);
+        // An explicit group wins over every alternate representation, including a denied or absent child.
+        if (data.containsKey(group)) {
+            data = asObject(data.get(group));
+            checkAlbumRow(vid, data);
+        } else if (data.containsKey("1004") || data.containsKey("1")) {
+            throw new IllegalStateException("播放接口未返回合集分集");
+        } else if (data.containsKey("video_model_data")) {
+            data = asObject(data.get("video_model_data"));
+            checkAlbumRow(vid, data);
+        } else if (route == MobilePlayerV5.AlbumRoute.SINGLE && !data.containsKey(vid)) {
+            Map<String, Object> model = singleModel(vid, data);
+            checkAlbumRow(vid, model);
+            return modelResponse(vid, model);
+        }
+        if (!data.containsKey(vid)) throw new IllegalStateException("当前合集分集未返回播放信息");
+        Map<String, Object> row = asObject(data.get(vid));
+        checkAlbumRow(vid, row);
+        Map<String, Object> model = singleModel(vid, row);
+        checkAlbumRow(vid, model);
+        return modelResponse(vid, model);
     }
 
     static Map<String, Object> parseMobileResponse(String vid, String text) {
@@ -1276,6 +1365,10 @@ public final class AppSource {
 
     /** 区分可短暂重试的空正文、业务拒绝和格式错误。 */
     static Map<String, Object> parsePlaybackResponse(String text) {
+        return parsePlaybackResponse(text, false);
+    }
+
+    private static Map<String, Object> parsePlaybackResponse(String text, boolean album) {
         if ("".equals(text)) throw new EmptyPlaybackResponseException();
         if (text == null || text.trim().isEmpty())
             throw new InvalidPlaybackResponseException("空响应格式无效，正文仅含空白或缺失");
@@ -1283,6 +1376,7 @@ public final class AppSource {
         try { j = Json.parseObject(text); }
         catch (Exception ignored) { throw new InvalidPlaybackResponseException("播放信息格式无效"); }
         if (j != null) checkPlaybackBusinessRejection(j);
+        if (album && j != null) checkAlbumRestriction(j);
         if (j == null || Json.optObj(j.get("data")) == null) {
             // data 缺失：接口变更或 IP 风控。
             throw new InvalidPlaybackResponseException("App 接口未返回播放数据");

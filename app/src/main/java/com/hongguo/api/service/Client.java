@@ -342,16 +342,20 @@ public final class Client {
 
     // ==================== 数据解析 ====================
 
-    /** 从 category_schema 字符串中解析分类名（源数据为 JSON 字符串）。 */
+    /** Both the JSON string and the decoded array appear in catalogue responses. */
     public static List<String> parseCategories(Object schema) {
         List<String> out = new ArrayList<>();
-        if (schema == null) return out;
-        String s = String.valueOf(schema);
-        java.util.regex.Matcher rx = java.util.regex.Pattern
-                .compile("\"name\"\\s*:\\s*\"([^\"]+)\"").matcher(s);
-        while (rx.find()) {
-            String m = rx.group(1);
-            if (!m.isEmpty() && !out.contains(m)) out.add(m);
+        if (schema instanceof String) {
+            String text = (String) schema;
+            if (text.length() > 65536) return out;
+            try { schema = Json.parse(text); }
+            catch (Json.JsonException malformed) { return out; }
+        }
+        for (Object raw : Json.optArr(schema)) {
+            Map<String, Object> row = Json.optObj(raw);
+            if (row == null || !(row.get("name") instanceof String)) continue;
+            String name = str(row, "name").trim();
+            if (!name.isEmpty() && !out.contains(name)) out.add(name);
         }
         return out;
     }
@@ -420,6 +424,7 @@ public final class Client {
         }
         Map<String, Object> vdata = Json.optObj(vdataObj);
         if (vdata == null) vdata = Json.obj();
+        if (CreatorAlbum.isAlbum(vdata)) return CreatorAlbum.searchCard(String.valueOf(sid), vdata);
         Map<String, Object> inner = Json.optObj(vdata.get("video_detail"));
         if (inner == null) inner = Json.obj();
 
@@ -495,6 +500,16 @@ public final class Client {
      * 每一集都重复同一段文字。这里与 series_intro 比对，命中则视为无效标题。
      */
     public static Map<String, Object> parseEpisodeDetail(String sid, Map<String, Object> vd) {
+        return parseEpisodeDetail(sid, vd, false);
+    }
+
+    /** Never infer the playback route from a preview or an unverified row in an ordinary series. */
+    static Map<String, Object> parseAlbumResponse(String sid, Map<String, Object> response) {
+        Map<String, Object> verified = CreatorAlbum.videoData(sid, response);
+        return parseEpisodeDetail(sid, verified, verified != null);
+    }
+
+    private static Map<String, Object> parseEpisodeDetail(String sid, Map<String, Object> vd, boolean album) {
         if (vd == null) vd = Json.obj();
         String intro = str(vd, "series_intro").trim();
         List<Object> eps = new ArrayList<>();
@@ -513,6 +528,7 @@ public final class Client {
             String vid = v == null ? "" : String.valueOf(v);
             if (!vid.matches("[0-9]{1,30}")) continue;
             row.put("vid", vid);
+            if (album) row.put("content_type", 1001);
             row.put("title", title.length() > 30 ? title.substring(0, 30) : title);
             row.put("duration", num(e, "duration"));
             String cover = str(e, "episode_cover");
@@ -550,6 +566,7 @@ public final class Client {
 
         Map<String, Object> meta = Json.obj();
         meta.put("series_id", String.valueOf(sid));
+        if (album) meta.put("content_type", 1003);
         String title = str(vd, "series_title");
         meta.put("title", title.isEmpty() ? String.valueOf(sid) : title);
         meta.put("abstract", str(vd, "series_intro"));
@@ -572,7 +589,17 @@ public final class Client {
         meta.put("create_time", num(vd, "create_time"));
         String cover = str(vd, "series_cover");
         meta.put("cover", cover.isEmpty() ? firstEpCover : cover);
-        meta.put("category", parseCategories(vd.get("category_schema")));
+        meta.put("copyright", str(vd, "copyright"));
+        meta.put("score_text", reviewScore(vd));
+        List<String> categories = parseCategories(vd.get("category_schema"));
+        for (Object raw : Json.optArr(vd.get("secondary_infos"))) {
+            Map<String, Object> info = Json.optObj(raw);
+            if (info == null) continue;
+            int type = Json.optInt(info.get("data_type"), 0);
+            String content = str(info, "content").trim();
+            if (type == 3 && !content.isEmpty() && !categories.contains(content)) categories.add(content);
+        }
+        meta.put("category", categories);
         meta.put("tags", coverTags(vd));
         meta.put("celebrities", celebs);
 
@@ -788,20 +815,71 @@ public final class Client {
         for (int attempt = 0; attempt < 3; attempt++) {
             if (attempt > 0) Safeguards.sleep(400);
             Map<String, Object> response = api("POST", DETAIL_PATH, episodesBody(sid), null, 2, true);
-            Map<String, Object> result = parseEpisodeResponse(sid, response);
-            if (Json.optArr(result.get("episodes")).isEmpty()) continue;
+            Map<String, Object> result = resolveEpisodes(sid, response);
+            if (Json.optArr(result.get("episodes")).isEmpty()) {
+                if (CreatorAlbum.isAlbum(episodeData(sid, response))) {
+                    throw new Safeguards.UpstreamResponseError("暂未取得完整的合集分集列表");
+                }
+                continue;
+            }
             Safeguards.cacheSet(cacheKey, result, EPISODE_TTL_SECONDS);
             return result;
         }
         throw new Safeguards.UpstreamResponseError("App 未返回剧集列表");
     }
 
-    /** Null-safe parsing shared with offline protocol fixtures. IDs stay decimal strings. */
-    public static Map<String, Object> parseEpisodeResponse(String sid, Map<String, Object> response) {
+    private static Map<String, Object> episodeData(String sid, Map<String, Object> response) {
         Map<String, Object> data = response == null ? null : Json.optObj(response.get("data"));
         Map<String, Object> entry = data == null ? null : Json.optObj(data.get(sid));
-        Map<String, Object> video = entry == null ? null : Json.optObj(entry.get("video_data"));
-        return parseEpisodeDetail(sid, video);
+        return entry == null ? null : Json.optObj(entry.get("video_data"));
+    }
+
+    /** Null-safe parsing shared with offline protocol fixtures. IDs stay decimal strings. */
+    public static Map<String, Object> parseEpisodeResponse(String sid, Map<String, Object> response) {
+        Map<String, Object> video = episodeData(sid, response);
+        return parseEpisodeDetail(sid, CreatorAlbum.isAlbum(video) ? null : video);
+    }
+
+    // History and follow snapshots can carry just an ID. Route by the fresh catalogue type.
+    private static Map<String, Object> resolveEpisodes(String sid, Map<String, Object> response) throws Exception {
+        Map<String, Object> video = episodeData(sid, response);
+        if (!CreatorAlbum.isAlbum(video)) return parseEpisodeDetail(sid, video);
+        if (!CreatorAlbum.matches(sid, video)) return parseEpisodeDetail(sid, null);
+        Map<String, Object> album = api("POST", "/novel/player/album_detail/v1/",
+                CreatorAlbum.request(sid), null, 2, true);
+        return parseAlbumResponse(sid, album);
+    }
+
+    private static String reviewScore(Map<String, Object> video) {
+        for (Object raw : Json.optArr(video.get("secondary_infos"))) {
+            Map<String, Object> info = Json.optObj(raw);
+            if (info == null || Json.optInt(info.get("data_type"), 0) != 4) continue;
+            String label = str(info, "content").trim();
+            if (label.endsWith("分")) return label;
+        }
+        return "";
+    }
+
+    /** Never resolve albums or refresh episode lists just to label visible cards. */
+    public static Map<String, String> homeRatingLabels(List<String> ids) throws Exception {
+        if (ids.size() > EPISODE_BATCH_SIZE) throw new IllegalArgumentException("剧集数量超出单次查询上限");
+        Map<String, String> result = new LinkedHashMap<>();
+        Set<String> missing = new LinkedHashSet<>();
+        for (String id : ids) {
+            if (id == null || !id.matches("[0-9]{1,30}")) continue;
+            Map<String, Object> cached = Json.optObj(Safeguards.cacheGet(Safeguards.cacheKey("episodes", id)));
+            Map<String, Object> meta = cached == null ? null : Json.optObj(cached.get("meta"));
+            if (meta != null && meta.containsKey("score_text")) result.put(id, str(meta, "score_text"));
+            else missing.add(id);
+        }
+        if (!missing.isEmpty()) {
+            Map<String, Object> response = api("POST", DETAIL_PATH, episodesBody(String.join(",", missing)), null, 1, true);
+            for (String id : missing) {
+                Map<String, Object> video = episodeData(id, response);
+                if (video != null && CreatorAlbum.matches(id, video)) result.put(id, reviewScore(video));
+            }
+        }
+        return result;
     }
 
     /** Fetch one fresh batch for the follow list. Missing or unusable series keep their last good catalogue. */
@@ -815,7 +893,7 @@ public final class Client {
         Map<String, Object> response = api("POST", DETAIL_PATH, episodesBody(String.join(",", ids)), null, 2, true);
         for (String sid : ids) {
             if (Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException("请求已取消");
-            Map<String, Object> parsed = parseEpisodeResponse(sid, response);
+            Map<String, Object> parsed = resolveEpisodes(sid, response);
             List<Object> episodes = Json.optArr(parsed.get("episodes"));
             if (episodes.isEmpty()) continue;
             String key = Safeguards.cacheKey("episodes", sid);

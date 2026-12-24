@@ -6,6 +6,13 @@ import java.io.IOException
 import org.json.JSONArray
 import org.json.JSONObject
 
+/** Only the displayed score is a drama rating. Raw list "score" and hot_score use other scales. */
+internal fun seriesRating(label: Any?): Double? {
+    val text = (label as? String)?.trim()?.removeSuffix("分")?.trim() ?: return null
+    if (!text.matches(Regex("[0-9]{1,2}(?:[.][0-9]{1,2})?"))) return null
+    return text.toDoubleOrNull()?.takeIf { it > 0.0 && it <= 10.0 }
+}
+
 data class Series(val id: String, val title: String, val cover: String = "", val description: String = "", val badge: String = "", val tags: String = "") {
     fun toJson(): JSONObject = JSONObject().put("id", id).put("title", title).put("cover", cover)
         .put("description", description).put("badge", badge).put("tags", tags)
@@ -24,7 +31,7 @@ data class RelatedWork(val series: Series, val season: String, val upcoming: Boo
     val seasonNumber: Int = 0, val episodeCount: Int = 0,
     /** Expected release of an upcoming work, such as 预计11月21日上线; empty until known. */
     val releaseText: String = "",
-    val reservationOrigin: ReservationOrigin = ReservationOrigin.DEFAULT)
+    val reservationOrigin: ReservationOrigin = ReservationOrigin.DEFAULT, val studio: String = "")
 
 /** Contains only safe, locally generated messages; no raw provider response or signed URL. */
 class AccountProtocolException(message: String, val errorCode: Int? = null, val requiresLogin: Boolean = false,

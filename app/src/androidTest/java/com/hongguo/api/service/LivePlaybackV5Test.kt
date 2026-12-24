@@ -114,6 +114,35 @@ class LivePlaybackV5Test {
         }
     }
 
+    /** Both reports require a full creator catalogue and a typed child, not a share-page preview. */
+    @Test fun creatorAlbumOpeningEpisodes() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("albumProbe") == "--live")
+        val samples = listOf("被裁掉的女孩 第二季" to "7683497947308231704", "我想当只普通狼" to "7716889263073135641")
+        val repository = DramaRepository()
+        for ((query, parent) in samples) {
+            var stage = "search"
+            try {
+                val detail = runBlocking {
+                    val card = repository.search(query, 0).items.single { it.id == parent }
+                    stage = "detail"
+                    repository.details(card)
+                }
+                assertEquals(parent, detail.id)
+                assertTrue(detail.episodes.size > 1)
+                assertTrue(detail.episodes.all { it.albumId == parent && it.id != parent })
+                assertEquals((1..detail.episodes.size).toList(), detail.episodes.map { it.index })
+                val child = detail.episodes.first()
+                stage = "source"
+                val track = child.fetchTrack(detail.id, "best")
+                stage = "render"
+                val label = "album=$parent count=${detail.episodes.size} quality=${track.definition}"
+                render(listOf(child.id), suppliedTrack = track, suppliedLabel = label, videoOnly = true)
+            } catch (error: Exception) {
+                throw AssertionError("album=$parent stage=$stage error=${error.javaClass.simpleName}")
+            }
+        }
+    }
+
     @Test fun issue40ReportedEpisodeAndNext() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("playbackLiveProbe") == "true")
         val detail = runBlocking {
@@ -132,7 +161,7 @@ class LivePlaybackV5Test {
     }
 
     private fun render(ids: List<String>, quality: String = "best", seriesId: String? = null, throughEnd: String? = null,
-                       suppliedTrack: Stream.VideoTrack? = null, suppliedLabel: String? = null) {
+                       suppliedTrack: Stream.VideoTrack? = null, suppliedLabel: String? = null, videoOnly: Boolean = false) {
         require(suppliedTrack == null || ids.size == 1)
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         for (id in ids) {
@@ -150,6 +179,10 @@ class LivePlaybackV5Test {
                     surface = SurfaceView(activity.activity)
                     (activity.activity.window.decorView as ViewGroup).addView(surface, FrameLayout.LayoutParams(360,640))
                     player = ExoPlayer.Builder(activity.activity).build()
+                    if (videoOnly) {
+                        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                            .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_AUDIO, true).build()
+                    }
                     player.volume = 0f
                     player.setVideoSurfaceView(surface)
                     player.addListener(object : Player.Listener {

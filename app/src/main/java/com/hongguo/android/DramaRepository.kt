@@ -1,6 +1,7 @@
 package com.hongguo.android
 
 import com.hongguo.account.protocol.RankBoard
+import com.hongguo.account.protocol.seriesRating
 import com.hongguo.account.protocol.RankPage
 import com.hongguo.account.protocol.RelatedWork
 import com.hongguo.account.protocol.UpcomingRankPage
@@ -36,9 +37,30 @@ data class DramaCard(
     val summary: String,
     val firstEpisodeVid: String = "",
     val commentCount: Long = 0,
+    val score: Double? = null,
+    val studio: String = "",
 )
 
-data class Episode(val id: String, val index: Int, val title: String, val commentCount: Long = 0)
+data class Episode(
+    val id: String, val index: Int, val title: String, val commentCount: Long = 0,
+    /** Set only for a verified album child. The library and downloads keep the parent series ID. */
+    val albumId: String = "",
+) {
+    internal fun checkSeries(seriesId: String) {
+        if (albumId.isEmpty()) return
+        require(albumId == seriesId && id != albumId && albumId.matches(ALBUM_ID) && id.matches(ALBUM_ID)) {
+            "合集分集编号无效"
+        }
+    }
+
+    internal fun fetchTrack(seriesId: String, quality: String): Stream.VideoTrack {
+        checkSeries(seriesId)
+        return if (albumId.isEmpty()) AppSource.fetch(id, quality, seriesId)
+        else AppSource.fetchAlbumChild(id, quality, albumId)
+    }
+
+    private companion object { val ALBUM_ID = Regex("[1-9][0-9]{0,29}") }
+}
 
 /** Compact count formatter for vertical action rails (e.g. 856, 5.9万, 1.2亿); falls back to [fallback] when unavailable. */
 internal fun formatRailCount(count: Long, fallback: String): String {
@@ -82,6 +104,9 @@ data class DramaDetail(
     /** True for a running series, false for a completed series, null when unspecified. */
     val serializing: Boolean? = null,
     val updateFrequency: String = "",
+    val score: Double? = null,
+    val studio: String = "",
+    val tags: List<String> = emptyList(),
 )
 
 data class DramaPage(
@@ -159,6 +184,7 @@ class DramaRepository {
                 cover = Json.optStr(item["cover"], ""),
                 episodeCount = Json.optInt(item["episode_cnt"], 0),
                 summary = Json.optStr(item["abstract"], ""),
+                studio = Json.optStr(item["copyright"], "").trim(),
             )
         }
         DramaPage(cards, page.hasMore, page.nextSkip)
@@ -192,6 +218,10 @@ class DramaRepository {
         detail(card, Client.getEpisodes(card.id))
     }
 
+    suspend fun homeRatings(ids: List<String>): Map<String, Double> = runInterruptible(Dispatchers.IO) {
+        Client.homeRatingLabels(ids).mapValues { (_, text) -> seriesRating(text) ?: 0.0 }
+    }
+
     /** A successful catalogue can omit unreleased series. Transport failures must reach reminder checks. */
     internal suspend fun freshDetailsBatch(cards: List<DramaCard>): Map<String, DramaDetail> =
         runInterruptible(Dispatchers.IO) {
@@ -222,20 +252,29 @@ class DramaRepository {
         return updated
     }
 
-    private fun detail(card: DramaCard, result: Map<String, Any>): DramaDetail {
+    internal fun detail(card: DramaCard, result: Map<String, Any>): DramaDetail {
         val meta = Json.optObj(result["meta"]) ?: emptyMap<String, Any>()
+        val album = Json.optInt(meta["content_type"], 0) == 1003
+        if (album && Json.optStr(meta["series_id"]) != card.id) throw IOException("合集编号与请求不符")
         val episodes = Json.optArr(result["episodes"]).mapNotNull { raw ->
             val item = Json.optObj(raw) ?: return@mapNotNull null
             val id = Json.optStr(item["vid"], "")
+            if (album != (Json.optInt(item["content_type"], 0) == 1001)) throw IOException("合集分集类型不符")
             if (id.isBlank()) return@mapNotNull null
             Episode(
                 id = id,
                 index = Json.optInt(item["index"], 0),
                 title = Json.optStr(item["title"], ""),
                 commentCount = Json.optLong(item["comment_count"], 0L),
-            )
+                albumId = if (album) card.id else "",
+            ).also { it.checkSeries(card.id) }
         }.sortedBy { it.index }
         if (episodes.isEmpty()) throw IOException("EMPTY_EPISODES")
+        if (album && (episodes.size != Json.optInt(meta["episode_cnt"], 0) ||
+                episodes.map { it.id }.distinct().size != episodes.size ||
+                episodes.withIndex().any { it.value.index != it.index + 1 })) {
+            throw IOException("合集分集目录不完整")
+        }
         // Client normalizes celebrity rows to Chinese keys (演员/角色/头像/简介); upstream rows
         // carry the English names, so both spellings are accepted here.
         val cast = Json.optArr(meta["celebrities"]).mapNotNull { raw ->
@@ -257,6 +296,10 @@ class DramaRepository {
             summary = Json.optStr(meta["abstract"], card.summary),
             episodes = episodes,
             cast = cast,
+            score = seriesRating(meta["score_text"]) ?: card.score,
+            studio = Json.optStr(meta["copyright"], "").trim().ifBlank { card.studio },
+            tags = (Json.optArr(meta["category"]) + Json.optArr(meta["tags"]))
+                .filterIsInstance<String>().map(String::trim).filter { it.isNotBlank() && it.length <= 30 }.distinct().take(12),
             heatText = Json.optStr(meta["heat_text"], "").trim(),
             hotScore = Json.optLong(meta["hot_score"], 0),
             favorites = Json.optLong(meta["followed_cnt"], 0),
@@ -274,6 +317,7 @@ class DramaRepository {
 
     suspend fun prepare(episode: Episode, seriesId: String, allowFallback: Boolean = true, quality: String = "",
                         progress: (String, Long, Long) -> Unit): PreparedVideo {
+        episode.checkSeries(seriesId)
         val context = currentCoroutineContext()
         var allocated: ProgressiveMedia.Session? = null
         var handedOff = false
@@ -287,10 +331,11 @@ class DramaRepository {
                 }
                 listener.update("resolving", 0, -1)
                 val track = try {
-                    AppSource.fetch(episode.id, quality, seriesId)
+                    episode.fetchTrack(seriesId, quality)
                 } catch (failure: Exception) {
                     context.ensureActive()
-                    if (quality.isEmpty() && failure !is CancellationException && !listener.isCancelled()) {
+                    if (episode.albumId.isEmpty() && quality.isEmpty() && failure !is CancellationException &&
+                        failure !is AppSource.PlaybackRejectedException && !listener.isCancelled()) {
                         Stream.cachedLegacyAutomaticPath(episode.id)?.let { return@runInterruptible PreparedVideo(episode.id, it) }
                     }
                     throw failure
@@ -324,6 +369,7 @@ class DramaRepository {
 
     internal suspend fun prepareOfflineSource(episode: Episode, seriesId: String, quality: String, target: File,
                                               progress: (String, Long, Long) -> Unit) {
+        episode.checkSeries(seriesId)
         val context = currentCoroutineContext()
         runInterruptible(Dispatchers.IO) {
             val listener = object : Stream.Progress {
@@ -332,7 +378,7 @@ class DramaRepository {
             }
             if (Stream.copyCachedForDownload(episode.id, quality, null, target.toPath(), listener)) return@runInterruptible
             listener.update("resolving", 0, -1)
-            val track = AppSource.fetch(episode.id, quality, seriesId)
+            val track = episode.fetchTrack(seriesId, quality)
             context.ensureActive()
             if (track.publicDurationSeconds == null ||
                 !Stream.copyCachedForDownload(episode.id, quality, track.publicDurationSeconds, target.toPath(), listener)) {

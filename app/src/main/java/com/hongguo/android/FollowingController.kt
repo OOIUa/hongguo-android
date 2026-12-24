@@ -12,7 +12,8 @@ import kotlinx.coroutines.launch
 /** The announced total can include episodes which aren't available for playback yet. */
 internal fun DramaDetail.followCard() = DramaCard(
     id, title, cover, episodes.maxOfOrNull { it.index }?.takeIf { it > 0 } ?: episodes.size,
-    summary, firstEpisodeVid = episodes.firstOrNull()?.id.orEmpty(),
+    summary, firstEpisodeVid = episodes.firstOrNull()?.takeIf { it.albumId.isEmpty() }?.id.orEmpty(),
+    score = score, studio = studio,
 )
 
 internal fun FollowingEntry.withDetail(detail: DramaDetail, now: Long): FollowingEntry {
@@ -25,7 +26,10 @@ internal fun FollowingEntry.withDetail(detail: DramaDetail, now: Long): Followin
             title = next.title.takeUnless { it.isBlank() || it == card.id } ?: card.title,
             cover = next.cover.ifBlank { card.cover },
             summary = next.summary.ifBlank { card.summary },
-            firstEpisodeVid = next.firstEpisodeVid.ifBlank { card.firstEpisodeVid },
+            score = next.score ?: card.score,
+            studio = next.studio.ifBlank { card.studio },
+            firstEpisodeVid = if (detail.episodes.first().albumId.isNotEmpty()) ""
+                else next.firstEpisodeVid.ifBlank { card.firstEpisodeVid },
         ),
         updatedAt = if (next.episodeCount > card.episodeCount) now else updatedAt,
         serializing = detail.serializing ?: serializing,

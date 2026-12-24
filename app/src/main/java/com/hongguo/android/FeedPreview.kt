@@ -19,6 +19,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import com.hongguo.api.service.AppSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -333,6 +334,7 @@ internal fun rememberFeedPreview(
                         playFromSlot(slot, startAt)
                         break
                     } catch (cancelled: CancellationException) { throw cancelled }
+                    catch (_: AppSource.PlaybackRejectedException) { break }
                     catch (_: Exception) {
                         attempt++
                         owner.detach()?.let(model.immersivePlayback::releaseMedia)

@@ -12,6 +12,7 @@ import android.os.SystemClock
 import android.provider.DocumentsContract
 import android.util.AtomicFile
 import androidx.core.net.toUri
+import com.hongguo.api.service.AppSource
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
@@ -690,7 +691,8 @@ internal class OfflineDownloadManager internal constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                val transient = error !is DownloadStorageException && error !is DownloadFailure && error !is SecurityException
+                val transient = error !is DownloadStorageException && error !is DownloadFailure &&
+                    error !is SecurityException && error !is AppSource.PlaybackRejectedException
                 if (!transient || attempt >= TRANSIENT_RETRY_LIMIT || isBlockedByWifiGate()) throw error
                 attempt++
                 reportStageProgress(id, "网络波动，正在重试…", null)
@@ -1259,17 +1261,20 @@ internal object DownloadIndex {
                 put("index", episode.index)
                 put("title", episode.title)
                 put("comments", episode.commentCount)
+                if (episode.albumId.isNotEmpty()) put("albumId", episode.albumId)
             }) }
         })
     }
 
     private fun JSONObject.detail(): DramaDetail {
+        val seriesId = getString("id")
         val rows = getJSONArray("episodes")
         val episodes = List(rows.length()) { i ->
             val row = rows.getJSONObject(i)
-            Episode(row.getString("id"), row.getInt("index"), row.getString("title"), row.optLong("comments"))
+            Episode(row.getString("id"), row.getInt("index"), row.getString("title"), row.optLong("comments"),
+                albumId = row.optString("albumId")).also { it.checkSeries(seriesId) }
         }
-        return DramaDetail(getString("id"), getString("title"), getString("cover"), getString("summary"), episodes)
+        return DramaDetail(seriesId, getString("title"), getString("cover"), getString("summary"), episodes)
     }
 
     private fun JSONObject.optional(key: String) = if (isNull(key)) null else getString(key)

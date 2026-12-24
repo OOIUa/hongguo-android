@@ -62,6 +62,17 @@ public class CoreMigrationTest {
         assertEquals("https://example.invalid/cover", item.get("cover"));
     }
 
+    @Test public void detailsUseExplicitRatingsTagsAndStudioInsteadOfRawCatalogueScores() {
+        Map<String, Object> input = Json.parseObject("""
+                {"series_title":"示例","copyright":"千乘","category_schema":[{"name":"奇幻"}],"score":"8.0",
+                 "secondary_infos":[{"data_type":4,"content":"9.4分"},{"data_type":3,"content":"成长"}]}
+                """);
+        Map<String, Object> meta = Json.optObj(Client.parseEpisodeDetail(LONG_ID, input).get("meta"));
+        assertEquals("千乘", meta.get("copyright"));
+        assertEquals("9.4分", meta.get("score_text"));
+        assertEquals(Arrays.asList("奇幻", "成长"), meta.get("category"));
+    }
+
     @Test public void detailsSortEpisodesAndDoNotUseSynopsisAsEpisodeTitle() {
         Map<String, Object> input = Json.parseObject("{\"series_title\":\"示例短剧\",\"series_intro\":\"同一段简介\",\"series_status\":1,"
                 + "\"video_list\":[{\"vid\":" + LONG_ID + ",\"vid_index\":2,\"title\":\"同一段简介\",\"episode_cover\":\"cover2\"},"

@@ -15,6 +15,8 @@ object MobilePlayerV5 {
     const val LEGACY_ENDPOINT = MULTI_BASE + "v1/"
     const val PRELOAD_ENDPOINT = "https://reading.snssdk.com/novel/player/multi_video_model/preload/v1"
     const val PRELOAD_CONTENT_TYPE = "1004"
+    const val ALBUM_CHILD_TYPE = 1001
+    enum class AlbumRoute { PRELOAD, PLAYER, SINGLE }
     const val SINGLE_TAB_ENDPOINT =
         "https://api5-normal-sinfonlinea.fqnovel.com/reading/bookapi/video_tab/video_model/v1/"
 
@@ -136,11 +138,32 @@ object MobilePlayerV5 {
         return compressedRequest(if (legacy) LEGACY_ENDPOINT else ENDPOINT, query, payload, now, hardware)
     }
 
+    /** Album metadata uses 1003, but playback only accepts the child series ID under 1001. */
+    @JvmStatic
+    fun requestAlbumChild(
+        route: AlbumRoute, id: String, deviceId: String, iid: String, cdid: String, now: Long, egdi: String?,
+        hardware: AndroidPlaybackProfile.Hardware,
+    ): Request {
+        require(id.matches(Regex("[1-9][0-9]{0,29}")) && listOf(deviceId, iid).all { it.matches(Regex("[0-9]{1,30}")) })
+        if (route == AlbumRoute.SINGLE) return singleRequest(id, deviceId, iid, cdid, now, egdi, hardware, albumChild = true)
+        val preload = route == AlbumRoute.PRELOAD
+        val payload = batchPayload(id, ALBUM_CHILD_TYPE.toString(), if (preload) 2 else 1)
+            .put("dr_scene", if (preload) "preload" else "player")
+        if (!preload) payload.getJSONObject("biz_param").put("caller_scene", "player")
+        val query = deviceQuery(deviceId, iid, cdid, egdi, hardware)
+        return compressedRequest(if (preload) PRELOAD_ENDPOINT else ENDPOINT, query, payload, now, hardware)
+    }
+
     /** 单集协议参考 Amor5207/lvguo-core 1.1.7 (59c02cc)，沿用本地播放请求组件。 */
     @JvmStatic @JvmOverloads
     fun requestSingle(
         id: String, deviceId: String, iid: String, cdid: String, now: Long, egdi: String?,
         hardware: AndroidPlaybackProfile.Hardware = AndroidPlaybackProfile.DEFAULT_HARDWARE,
+    ): Request = singleRequest(id, deviceId, iid, cdid, now, egdi, hardware, albumChild = false)
+
+    private fun singleRequest(
+        id: String, deviceId: String, iid: String, cdid: String, now: Long, egdi: String?,
+        hardware: AndroidPlaybackProfile.Hardware, albumChild: Boolean,
     ): Request {
         require(listOf(id, deviceId, iid).all { it.matches(Regex("[0-9]{1,30}")) })
         val options = JSONObject()
@@ -152,6 +175,10 @@ object MobilePlayerV5 {
             .put("use_server_dns", false)
             .put("video_platform", 3)
         val payload = JSONObject().put("biz_param", options).put("video_id", id)
+        if (albumChild) {
+            payload.put("content_type", ALBUM_CHILD_TYPE)
+            options.put("device_level", 3).put("disable_digg_stat", false).put("source", 9).put("from_video_id", "")
+        }
         val request = compressedRequest(SINGLE_ENDPOINT, deviceQuery(deviceId, iid, cdid, egdi, hardware), payload, now, hardware)
         // PlayerSign 与压缩请求必须使用相同的最终查询串、正文及时间戳。
         val query = URI.create(request.url).rawQuery

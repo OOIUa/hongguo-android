@@ -47,6 +47,7 @@ data class GuessCard(
     val firstEpisodeVid: String = "",
     /** 本卡片的原始推荐过滤信息，仅在所属频道使用。 */
     val filterInfo: String? = null,
+    val studio: String = "",
 )
 
 /** 官方单列推荐首屏声明的续刷单元；只含协议分页标识，不含凭据。 */
@@ -441,6 +442,12 @@ class GuessFeedClient internal constructor(
             throw AccountProtocolException("账号接口返回格式异常")
         }
 
+        // A collection's preview is not a playable catalogue. Wait for its verified child IDs.
+        private fun requiresCatalogue(row: Map<String, Any?>): Boolean = when (Json.optInt(row["content_type"], 0)) {
+            1003, 1001 -> true
+            else -> row["album_info"] != null
+        }
+
         private fun extractFirstEpisodeVid(videoObj: Map<String, Any?>, detail: Map<String, Any?>): String {
             val list = Json.optArr(detail["video_list"]).ifEmpty { Json.optArr(videoObj["video_list"]) }
             var bestVid = ""
@@ -560,7 +567,8 @@ class GuessFeedClient internal constructor(
                         val cover = cleanUrl(Json.optStr(row["series_cover"]).trim().ifBlank { Json.optStr(row["cover"]).trim() })
                         val intro = Json.optStr(row["series_intro"]).trim().ifBlank { Json.optStr(row["video_desc"]).trim() }
                         val episodeCount = Json.optInt(row["episode_cnt"], 0).coerceAtLeast(0)
-                        val firstVid = extractFirstEpisodeVid(videoObj, detail)
+                        val firstVid = if (requiresCatalogue(cardObj) || requiresCatalogue(videoObj) || requiresCatalogue(detail)) ""
+                            else extractFirstEpisodeVid(videoObj, detail)
                         val recFilter = filterRecord(videoObj) ?: filterRecord(detail) ?: cardRecFilter
                         val groupId = numericId(videoObj["recommend_group_id"], detail["recommend_group_id"],
                             recFilter?.get("rec_group_id")) ?: id.takeIf { tab == GuessTab.RECOMMEND }
@@ -573,7 +581,8 @@ class GuessFeedClient internal constructor(
                             GuessImpression(it, recInfo, contentType, showType)
                         }
                         items += GuessCard(Series(id, title, cover, intro), episodeCount, impression, firstVid,
-                            filterInfo = recFilter?.let { Json.stringify(it) })
+                            filterInfo = recFilter?.let { Json.stringify(it) },
+                            studio = Json.optStr(videoObj["copyright"]).trim().ifBlank { Json.optStr(detail["copyright"]).trim() })
                     }
                 }
             }

@@ -68,7 +68,7 @@ internal class ReservationLookup(
                 cover = detail.cover.ifBlank { item.card.cover },
                 summary = detail.summary.ifBlank { item.card.summary },
                 episodeCount = episodes.maxOf { it.index },
-                firstEpisodeVid = first.id,
+                firstEpisodeVid = first.id.takeIf { first.albumId.isEmpty() }.orEmpty(),
             ),
         )
     }
