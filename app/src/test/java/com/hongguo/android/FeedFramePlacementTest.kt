@@ -13,6 +13,37 @@ class FeedFramePlacementTest {
     private val cropped = IntRect(-63, 0, 1144, 2146)
     private val fitted = IntRect(0, 113, 1080, 2033)
 
+    @Test fun framingPreferenceFallsBackToAutoAndRoundTripsKnownModes() {
+        assertEquals(FeedFraming.AUTO, FeedFraming.fromKey(null))
+        assertEquals(FeedFraming.AUTO, FeedFraming.fromKey("unknown"))
+        for (mode in FeedFraming.entries) assertEquals(mode, FeedFraming.fromKey(mode.key))
+    }
+
+    @Test fun explicitFitAndZoomUpdateLiveAndCachedBoundsTogether() {
+        val frame = FeedFramePlacement(page, cropped, source)
+        assertEquals(PlayerAspectMode.FIT, feedAspectMode(1080, 1920, 1080, 2146, FeedFraming.FIT))
+        assertFalse(frame.matchesFeed(true, FeedFraming.FIT))
+        assertEquals(fitted, frame.inPage(page, true, FeedFraming.FIT))
+
+        val tall = IntSize(1080, 2340)
+        val zoom = IntRect(-118, 0, 1198, 2340)
+        assertEquals(PlayerAspectMode.ZOOM, feedAspectMode(1080, 1920, 1080, 2340, FeedFraming.ZOOM))
+        assertTrue(FeedFramePlacement(tall, zoom, source).matchesFeed(true, FeedFraming.ZOOM))
+        assertEquals(zoom, frame.inPage(tall, true, FeedFraming.ZOOM))
+    }
+
+    @Test fun landscapeAndCommentsOnlyDisableAutomaticZoom() {
+        val frame = FeedFramePlacement(page, fitted, source)
+        assertEquals(cropped, frame.inPage(page, false, FeedFraming.ZOOM))
+        assertEquals(PlayerAspectMode.FIT, feedAspectMode(1080, 1920, 1080, 2146, allowAutoZoom = false))
+        assertEquals(PlayerAspectMode.ZOOM, feedAspectMode(1080, 1920, 2240, 1080, FeedFraming.ZOOM, false))
+        val wide = IntSize(2240, 1080)
+        val bounds = frame.inPage(wide, false, FeedFraming.ZOOM)
+        assertEquals(wide.width, bounds.width)
+        assertTrue(bounds.top < 0 && bounds.bottom > wide.height)
+        assertTrue(FeedFramePlacement(wide, bounds, source).matchesFeed(false, FeedFraming.ZOOM))
+    }
+
     @Test fun portraitCropLimitAppliesToTheTotalLossOnEitherAxis() {
         // Scaling 9:16 to a height of 2000 gives 1125px. Exactly 990px (88%) must stay visible.
         assertEquals(PlayerAspectMode.ZOOM, feedAspectMode(720, 1280, 990, 2000))

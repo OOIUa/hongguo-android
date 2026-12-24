@@ -1137,6 +1137,27 @@ internal fun PlaybackSettingsScreen(state: HongguoUiState, model: HongguoViewMod
                 )
             }
         }
+        Surface(shape = cardShape, color = CardSurface, modifier = Modifier.fillMaxWidth().border(1.dp, Line, cardShape)) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                PlaybackOptionGroup(
+                    title = "首页试看画幅",
+                    currentLabel = state.feedFraming.label,
+                    options = FeedFraming.entries,
+                    selected = state.feedFraming,
+                    labelOf = { it.label },
+                    tagOf = { "settings_feed_framing_${it.key}" },
+                    onSelect = model::setFeedFraming,
+                )
+                Text(
+                    when (state.feedFraming) {
+                        FeedFraming.AUTO -> "竖屏试看时，画面裁剪不超过 12% 才会铺满。"
+                        FeedFraming.FIT -> "保留完整画面，四周可能有黑边。"
+                        FeedFraming.ZOOM -> "等比放大至铺满，可能裁掉部分画面。"
+                    } + "不影响正片播放。",
+                    color = Muted, fontSize = 12.sp, lineHeight = 19.sp,
+                )
+            }
+        }
         Surface(
             shape = cardShape,
             color = CardSurface,
@@ -1267,7 +1288,7 @@ internal fun PlaybackSettingsScreen(state: HongguoUiState, model: HongguoViewMod
                     )
                 }
                 LandscapeGestureDiagram(state.playerGestures, Modifier.align(Alignment.CenterHorizontally))
-                PlaybackGestureOptionGroup(
+                PlaybackOptionGroup(
                     title = "左侧上下滑动",
                     currentLabel = state.playerGestures.leftVertical.label,
                     options = LandscapeVerticalGesture.entries,
@@ -1277,7 +1298,7 @@ internal fun PlaybackSettingsScreen(state: HongguoUiState, model: HongguoViewMod
                     onSelect = model::setLandscapeLeftGesture,
                 )
                 HorizontalDivider(color = Line.copy(alpha = 0.55f))
-                PlaybackGestureOptionGroup(
+                PlaybackOptionGroup(
                     title = "中间上下滑动",
                     currentLabel = state.playerGestures.middleVertical.label,
                     options = LandscapeVerticalGesture.entries,
@@ -1288,7 +1309,7 @@ internal fun PlaybackSettingsScreen(state: HongguoUiState, model: HongguoViewMod
                     modifier = Modifier.testTag("settings_gesture_middle"),
                 )
                 HorizontalDivider(color = Line.copy(alpha = 0.55f))
-                PlaybackGestureOptionGroup(
+                PlaybackOptionGroup(
                     title = "右侧上下滑动",
                     currentLabel = state.playerGestures.rightVertical.label,
                     options = LandscapeVerticalGesture.entries,
@@ -1298,7 +1319,7 @@ internal fun PlaybackSettingsScreen(state: HongguoUiState, model: HongguoViewMod
                     onSelect = model::setLandscapeRightGesture,
                 )
                 HorizontalDivider(color = Line.copy(alpha = 0.55f))
-                PlaybackGestureOptionGroup(
+                PlaybackOptionGroup(
                     title = "横向左右滑动",
                     currentLabel = state.playerGestures.horizontal.label,
                     options = LandscapeHorizontalGesture.entries,
@@ -1355,7 +1376,7 @@ private fun LandscapeGestureDiagram(settings: PlayerGestureSettings, modifier: M
 }
 
 @Composable
-private fun <T> PlaybackGestureOptionGroup(
+private fun <T> PlaybackOptionGroup(
     title: String,
     currentLabel: String,
     options: List<T>,

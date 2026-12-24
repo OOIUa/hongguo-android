@@ -32,11 +32,22 @@ import kotlin.math.roundToInt
 internal val VideoSize.displayWidth: Int
     get() = (width * pixelWidthHeightRatio).roundToInt()
 
-/** Allow a centered crop of at most 12% total, measured against the full scaled picture. */
+enum class FeedFraming(val key: String, val label: String) {
+    AUTO("auto", "自动适配"), FIT("fit", "完整显示"), ZOOM("zoom", "等比铺满");
+
+    companion object {
+        fun fromKey(key: String?) = entries.firstOrNull { it.key == key } ?: AUTO
+    }
+}
+
+/** In auto mode allow a centered crop of at most 12% total on portrait pages. */
 internal fun feedAspectMode(
     videoWidth: Int, videoHeight: Int, viewportWidth: Int, viewportHeight: Int,
+    framing: FeedFraming = FeedFraming.AUTO, allowAutoZoom: Boolean = true,
 ): PlayerAspectMode {
-    if (videoWidth <= 0 || videoHeight <= videoWidth || viewportWidth <= 0 || viewportHeight <= viewportWidth) {
+    if (framing == FeedFraming.FIT) return PlayerAspectMode.FIT
+    if (framing == FeedFraming.ZOOM) return PlayerAspectMode.ZOOM
+    if (!allowAutoZoom || videoWidth <= 0 || videoHeight <= videoWidth || viewportWidth <= 0 || viewportHeight <= viewportWidth) {
         return PlayerAspectMode.FIT
     }
     // Compare the two aspect ratios before rounding the rendered size to whole pixels.

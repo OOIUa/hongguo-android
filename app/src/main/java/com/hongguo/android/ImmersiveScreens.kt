@@ -251,13 +251,14 @@ internal fun ImmersiveHome(
                 }
                 val dragging = pager.isScrollInProgress
                 val playingEpisodeId = preview.episode?.id
-                LaunchedEffect(frames, preview.player, preview.cardId, playingEpisodeId, preview.rendered, preview.failed, dragging) {
+                LaunchedEffect(frames, preview.player, preview.cardId, playingEpisodeId, preview.rendered,
+                    preview.failed, dragging, state.feedFraming) {
                     val id = preview.cardId ?: return@LaunchedEffect
                     if (preview.failed) {
                         frames?.forget(id)
                     } else if (preview.rendered && preview.player != null && playingEpisodeId != null) {
                         frames?.capture(model.immersivePlayback, preview.player, id, playingEpisodeId,
-                            preview.detail, model.immersiveHistoryFor(id))
+                            preview.detail, model.immersiveHistoryFor(id), state.feedFraming)
                     }
                 }
                 RecommendationPreloadEffect(state, model) {
@@ -269,9 +270,10 @@ internal fun ImmersiveHome(
                 val commentsCard = settledCard?.takeIf { commentsVisible && it.id == commentsCardId }
                 // Measure the stationary pager once per layout. The scrolling page never owns the surface offset.
                 var pagerBounds by remember { mutableStateOf(Rect.Zero) }
-                val aspectMode = if (wide || commentsVisible) PlayerAspectMode.FIT else feedAspectMode(
+                val aspectMode = feedAspectMode(
                     preview.videoSize.displayWidth, preview.videoSize.height,
                     pagerBounds.width.roundToInt(), pagerBounds.height.roundToInt(),
+                    state.feedFraming, allowAutoZoom = !wide && !commentsVisible,
                 )
                 if (LocalImmersiveSurfaceHosted.current && preview.player != null && commentsCard == null && !pagerBounds.isEmpty) {
                     DisposableEffect(preview.player, pager, settledPage, pagerBounds, aspectMode) {
@@ -314,6 +316,7 @@ internal fun ImmersiveHome(
                         ImmersiveFeedPage(card, page, state.chaseFavorites.any { it.entry.card.id == card.id }, watched, model,
                             preview.takeIf { it.cardId == card.id }, railClearance, drawerOpen,
                             frame = frames?.find(card, watched, playingEpisodeId.takeIf { preview.cardId == card.id }),
+                            framing = state.feedFraming,
                             aspectMode = aspectMode,
                             visible = visible && previewEnabled,
                             openingPlayer = state.selectedCard?.id == card.id && !state.playerReturnsToDetail,
@@ -490,7 +493,8 @@ private fun ImmersiveEpisodeComments(
 @Composable
 private fun ImmersiveFeedPage(card: DramaCard, page: Int, favorite: Boolean, watched: LibraryEntry?,
                               model: HongguoViewModel, preview: FeedPreviewUi?, railClearance: Dp,
-                              commentsVisible: Boolean, frame: RecentFeedFrames.Frame?, aspectMode: PlayerAspectMode, visible: Boolean,
+                              commentsVisible: Boolean, frame: RecentFeedFrames.Frame?, framing: FeedFraming,
+                              aspectMode: PlayerAspectMode, visible: Boolean,
                               openingPlayer: Boolean, modifier: Modifier,
                               onDismissComments: () -> Unit, onOpenComments: () -> Unit) {
     val playing = preview?.player
@@ -499,7 +503,7 @@ private fun ImmersiveFeedPage(card: DramaCard, page: Int, favorite: Boolean, wat
     val sharedPicture = sharedSurface && model.immersivePlayback.surfaceHasFrame
     val viewport = if (sharedSurface && playing != null && commentsVisible) {
         Modifier.onGloballyPositioned {
-            model.immersivePlayback.updateSurfaceViewport(playing, Rect(it.positionInRoot(), it.size.toSize()))
+            model.immersivePlayback.updateSurfaceViewport(playing, Rect(it.positionInRoot(), it.size.toSize()), aspectMode)
         }
     } else Modifier
     val wide = isWideLayout()
@@ -516,7 +520,7 @@ private fun ImmersiveFeedPage(card: DramaCard, page: Int, favorite: Boolean, wat
         if (!openingPlayer && showPoster) {
             if (frame != null && preview?.failed != true) {
                 ReturnFeedFrame(frame, !wide && !commentsVisible,
-                    Modifier.fillMaxSize().testTag("immersive_return_frame_$page"))
+                    Modifier.fillMaxSize().testTag("immersive_return_frame_$page"), framing)
                 if (BuildConfig.DEBUG && visible) LaunchedEffect(card.id, frame.episodeId) {
                     Log.d("FeedPreload", "return_frame card=${card.id} episode=${frame.episodeId} page=$page")
                 }

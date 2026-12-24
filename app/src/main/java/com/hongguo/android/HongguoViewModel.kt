@@ -177,6 +177,7 @@ data class HongguoUiState(
     val sessionSoundEnabled: Boolean = false,
     val preloadNext: Boolean = true,
     val preloadRecommend: Boolean = true,
+    val feedFraming: FeedFraming = FeedFraming.AUTO,
     val autoPictureInPicture: Boolean = false,
     val backgroundPlayback: Boolean = false,
     val portraitHideStatusBar: Boolean = false,
@@ -240,6 +241,7 @@ class HongguoViewModel internal constructor(application: Application, castTransp
         defaultMuted = preferences.getBoolean("default_muted", false),
         preloadNext = preferences.getBoolean("preload_next", true),
         preloadRecommend = preferences.getBoolean("preload_recommend", true),
+        feedFraming = FeedFraming.fromKey(preferences.getString("feed_framing", null)),
         autoPictureInPicture = preferences.getBoolean("auto_picture_in_picture", false),
         backgroundPlayback = preferences.getBoolean("background_playback", false),
         portraitHideStatusBar = preferences.getBoolean("portrait_hide_status_bar", false),
@@ -1015,6 +1017,11 @@ class HongguoViewModel internal constructor(application: Application, castTransp
     fun setSessionSoundEnabled(enabled: Boolean) {
         mutableState.update { if (it.defaultMuted) it.copy(sessionSoundEnabled = enabled) else it }
     }
+    fun setFeedFraming(framing: FeedFraming) {
+        preferences.edit { putString("feed_framing", framing.key) }
+        mutableState.update { it.copy(feedFraming = framing) }
+    }
+
     fun setPreloadRecommend(enabled: Boolean) {
         preferences.edit { putBoolean("preload_recommend", enabled) }
         mutableState.update { it.copy(preloadRecommend = enabled) }

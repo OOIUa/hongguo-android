@@ -154,7 +154,7 @@ internal class RecentFeedFrames(
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     suspend fun capture(
         handoff: ImmersivePlaybackHandoff, player: ExoPlayer, cardId: String, episodeId: String,
-        detail: DramaDetail?, history: LibraryEntry?,
+        detail: DramaDetail?, history: LibraryEntry?, framing: FeedFraming,
     ) {
         val activeGeneration = generation
         val mediaId = player.currentMediaItem?.mediaId ?: return
@@ -174,7 +174,7 @@ internal class RecentFeedFrames(
             if (source.width <= 0 || source.height <= 0) return@repeat
             val placement = FeedFramePlacement.measured(view, surface, source)
             val allowZoom = view.resources.configuration.orientation != Configuration.ORIENTATION_LANDSCAPE
-            if (!placement.matchesFeed(allowZoom)) return@repeat
+            if (!placement.matchesFeed(allowZoom, framing)) return@repeat
             val bitmap = copyVideoFrame(surface.holder.surface, surface.width, surface.height, maxEdge = 640) ?: return@repeat
             if (activeGeneration != generation || handoff.renderedView(cardId, player) !== view ||
                 view.videoSurfaceView !== surface ||
@@ -274,10 +274,11 @@ internal class FeedFramePlacement(
     private val video: IntRect,
     private val source: IntSize = video.size,
 ) {
-    fun matchesFeed(allowZoom: Boolean): Boolean = matches(expectedBounds(playerSize, allowZoom))
+    fun matchesFeed(allowZoom: Boolean, framing: FeedFraming = FeedFraming.AUTO): Boolean =
+        matches(expectedBounds(playerSize, allowZoom, framing))
 
-    fun inPage(pageSize: IntSize, allowZoom: Boolean): IntRect {
-        val expected = expectedBounds(pageSize, allowZoom)
+    fun inPage(pageSize: IntSize, allowZoom: Boolean, framing: FeedFraming = FeedFraming.AUTO): IntRect {
+        val expected = expectedBounds(pageSize, allowZoom, framing)
         return if (pageSize == playerSize && matches(expected)) video else expected
     }
 
@@ -286,8 +287,8 @@ internal class FeedFramePlacement(
         abs(video.top - expected.top) <= 1 && abs(video.right - expected.right) <= 1 &&
         abs(video.bottom - expected.bottom) <= 1
 
-    private fun expectedBounds(target: IntSize, allowZoom: Boolean): IntRect {
-        val zoom = allowZoom && feedAspectMode(source.width, source.height, target.width, target.height) == PlayerAspectMode.ZOOM
+    private fun expectedBounds(target: IntSize, allowZoom: Boolean, framing: FeedFraming): IntRect {
+        val zoom = feedAspectMode(source.width, source.height, target.width, target.height, framing, allowZoom) == PlayerAspectMode.ZOOM
         val ratio = source.width.toFloat() / source.height
         val difference = ratio / (target.width.toFloat() / target.height) - 1f
         // Match Media3's AspectRatioFrameLayout, including its 1% tolerance and pixel truncation.
@@ -311,12 +312,12 @@ internal class FeedFramePlacement(
 
 @Composable
 internal fun ReturnFeedFrame(
-    frame: RecentFeedFrames.Frame, allowZoom: Boolean, modifier: Modifier,
+    frame: RecentFeedFrames.Frame, allowZoom: Boolean, modifier: Modifier, framing: FeedFraming,
 ) {
     val bitmap = remember(frame) { frame.bitmap.asImageBitmap() }
     Canvas(modifier) {
         if (size.isEmpty()) return@Canvas
-        val video = frame.placement.inPage(IntSize(size.width.roundToInt(), size.height.roundToInt()), allowZoom)
+        val video = frame.placement.inPage(IntSize(size.width.roundToInt(), size.height.roundToInt()), allowZoom, framing)
         drawImage(bitmap, dstOffset = video.topLeft, dstSize = video.size)
     }
 }
