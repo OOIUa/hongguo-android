@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
@@ -71,7 +72,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -169,21 +169,9 @@ internal fun DownloadEpisodePicker(
         }
     }
 
-    ModalBottomSheet(
-        onDismissRequest = { if (!busy) onDismiss() },
-        sheetState = sheetState,
-        containerColor = CardSurface,
-        contentColor = Ink,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 14.dp)
-                .testTag("download_picker_sheet"),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
+    @Composable
+    fun PickerOptions() {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             // Header
             Row(
                 Modifier.fillMaxWidth(),
@@ -309,15 +297,35 @@ internal fun DownloadEpisodePicker(
             if (selectableEpisodes.isEmpty()) {
                 Text("本剧所有剧集均已缓存或在下载队列中。", color = Muted, fontSize = 13.sp)
             }
+        }
+    }
 
-            // Episode grid
-            val maxGridHeight = (LocalConfiguration.current.screenHeightDp * 0.38f).dp.coerceIn(180.dp, 320.dp)
+    ModalBottomSheet(
+        onDismissRequest = { if (!busy) onDismiss() },
+        sheetState = sheetState,
+        containerColor = CardSurface,
+        contentColor = Ink,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 14.dp)
+                .testTag("download_picker_sheet"),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            // Reserve the footer first. On short landscape windows the options and episodes
+            // scroll together, including when a warning or a second line of text is displayed.
             LazyVerticalGrid(
                 columns = GridCells.Fixed(5),
-                modifier = Modifier.fillMaxWidth().heightIn(max = maxGridHeight),
+                modifier = Modifier.fillMaxWidth().weight(1f, fill = false).testTag("download_picker_grid"),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    PickerOptions()
+                }
                 gridItems(displayedEpisodes, key = Episode::id) { episode ->
                     val task = existingByEpisode[episode.id]
                     val locked = task != null && task.state in lockedStates

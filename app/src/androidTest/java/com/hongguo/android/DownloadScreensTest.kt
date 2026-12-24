@@ -7,6 +7,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -15,6 +16,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.test.espresso.Espresso.pressBack
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.io.File
@@ -81,6 +83,28 @@ class DownloadScreensTest {
 @RunWith(AndroidJUnit4::class)
 class GroupedDownloadScreensTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test fun longEpisodePickerKeepsItsActionsVisibleWhenScrolled() {
+        val root = Files.createTempDirectory(compose.activity.cacheDir.toPath(), "picker-").toFile()
+        val manager = OfflineDownloadManager(compose.activity, root, enableForegroundService = false)
+        try {
+            val episodes = (1..121).map { Episode("ep$it", it, "第 $it 集") }
+            val detail = DramaDetail("fixture", "横屏缓存选集", "", "", episodes)
+            compose.setContent {
+                HongguoTheme(applyToWindow = false) {
+                    DownloadEpisodePicker(detail, "", manager, onOpenManager = {}, onDismiss = {})
+                }
+            }
+            compose.onNodeWithTag("download_enqueue").assertIsDisplayed()
+            compose.onNodeWithTag("download_picker_grid").performScrollToIndex(30)
+            compose.onNodeWithTag("download_select_episode_30").assertIsDisplayed().performClick()
+            compose.onNodeWithTag("download_enqueue").assertIsDisplayed().assertIsEnabled()
+            compose.onNodeWithTag("download_picker_open_manager").assertIsDisplayed()
+        } finally {
+            runBlocking { manager.close() }
+            root.deleteRecursively()
+        }
+    }
 
     @Test fun groupsDownloadsUnderTheirDramaPostersAndReturnsFromTheEpisodeList() {
         val root = Files.createTempDirectory(compose.activity.cacheDir.toPath(), "grouped-downloads-").toFile()
