@@ -676,7 +676,7 @@ class HongguoViewModel internal constructor(application: Application, castTransp
 
     fun selectHomeFeed(feed: HomeFeed) {
         if (state.value.homeFeed == feed && (state.value.home.loaded || state.value.home.loading)) return
-        mutableState.update { it.copy(homeFeed = feed) }
+        mutableState.update { it.copy(homeFeed = feed, home = FeedState()) }
         refreshHome()
     }
 
@@ -696,6 +696,9 @@ class HongguoViewModel internal constructor(application: Application, castTransp
         val ownerAtRequest = if (guess || channel) accounts.ownerKey else null
         val samePager = guessPager?.let { it.owner == ownerAtRequest } == true
         val continuing = append && (!guess || samePager) && (!channel || channelOwner == ownerAtRequest)
+        // A refresh replaces its pager. Keep the visible cards (never its old offset) only for
+        // the same channel and owner until the replacement first page contains something.
+        val retained = if (channel && !continuing && channelOwner == ownerAtRequest) current.home.items else emptyList()
         if (channel) channelOwner = ownerAtRequest
         if (!continuing) clearRecommendationPreloads(includeSelected = true)
         // A failed first page can leave a playable cached card. Keep it visible through a retry.
@@ -704,7 +707,8 @@ class HongguoViewModel internal constructor(application: Application, castTransp
         val retryEmpty = retry && current.home.items.isEmpty()
         val version = ++homeVersion
         homeJob?.cancel()
-        mutableState.update { it.copy(home = previous.copy(loading = !continuing, loadingMore = continuing, error = null)) }
+        mutableState.update { it.copy(home = previous.copy(items = retained.ifEmpty { previous.items },
+            loading = !continuing, loadingMore = continuing, error = null)) }
         homeJob = viewModelScope.launch {
             var owner = ownerAtRequest
             var firstCard = if (keepFirst) previous.items.first() else null
@@ -712,7 +716,7 @@ class HongguoViewModel internal constructor(application: Application, castTransp
                 if (guess || channel) {
                     awaitRecommendationAccount()
                     owner = accounts.ownerKey
-                    if (owner != ownerAtRequest && previous.items.isNotEmpty()) {
+                    if (owner != ownerAtRequest && (previous.items.isNotEmpty() || retained.isNotEmpty())) {
                         refreshHome()
                         return@launch
                     }
@@ -733,7 +737,7 @@ class HongguoViewModel internal constructor(application: Application, castTransp
                     guessPage(continuing, owner, retryEmpty)
                 } else if (channel) {
                     channelOwner = owner
-                    channelPager.page(current.homeFeed, accounts.recommendationHistoryKey(owner), previous, owner) {
+                    channelPager.page(current.homeFeed, accounts.recommendationHistoryKey(owner), previous, owner, retryEmpty = retry) {
                         accounts.ownerKey == owner
                     }
                 } else {
@@ -750,7 +754,9 @@ class HongguoViewModel internal constructor(application: Application, castTransp
             if (version != homeVersion || !currentCoroutineContext().isActive) return@launch
             if ((guess || channel) && owner != accounts.ownerKey) refreshHome()
             else {
-                mutableState.update { it.copy(home = home) }
+                mutableState.update { it.copy(home = if (home.items.isEmpty() && retained.isNotEmpty()) {
+                    home.copy(items = retained, hasMore = false, error = home.error ?: "暂时没有新剧集，已保留当前内容")
+                } else home) }
                 if (guess && home.error == null && home.items.isNotEmpty()) {
                     persistUnviewedHomeCache(owner, home.items)
                 }

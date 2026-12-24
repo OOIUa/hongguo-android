@@ -31,14 +31,18 @@ internal class HomeChannelPager(
         historyKey: String,
         previous: FeedState,
         owner: String? = null,
+        retryEmpty: Boolean = false,
         isCurrentOwner: () -> Boolean,
     ): DramaPage {
         val history = histories.getValue(feed)
         val last = streams[feed]?.takeIf { it.owner == owner }
-        val pager = if (previous.items.isEmpty() || last == null) {
+        val pager = if (last == null || (previous.items.isEmpty() && !(retryEmpty && last.canRetryEmptyPage))) {
             GuessFeedPager(
                 owner = owner, fetch = fetchFeed, previous = last,
                 history = history, historyKey = historyKey, pullRefresh = last != null,
+                // There is no catalogue fallback. Recycle the oldest first-page candidates only
+                // after seeking fresh works for a full batch window, never while appending.
+                fallbackOldestOnEmpty = true,
                 tab = if (feed == HomeFeed.LIVE_ACTION) GuessTab.LIVE_ACTION else GuessTab.COMIC,
                 isCurrentOwner = isCurrentOwner,
             ).also { streams[feed] = it }

@@ -74,6 +74,49 @@ class HomeChannelPagerTest {
         assertTrue(pager.activeSingleColumn(HomeFeed.LIVE_ACTION))
     }
 
+    @Test fun refreshReusesOldestChannelCardsOnlyWhenAllBatchesRepeat() = runBlocking {
+        for (feed in listOf(HomeFeed.LIVE_ACTION, HomeFeed.COMIC)) {
+            var calls = 0
+            val pager = HomeChannelPager(temporary.newFolder()) { _, cursor ->
+                cursor.offset += 3
+                cursor.session = "session"
+                val ids = if (++calls == 1) listOf(1, 2, 3) else listOf(3, 2, 1)
+                GuessBatch(ids.map(::card), cursor.session, served = 3)
+            }
+            pager.page(feed, "anonymous", FeedState()) { true }
+            val refreshed = pager.page(feed, "anonymous", FeedState()) { true }
+            assertEquals(listOf("1", "2", "3"), refreshed.items.map { it.id })
+            assertEquals(1 + GuessFeedPager.MAX_REQUESTS, calls)
+            val more = pager.page(feed, "anonymous", FeedState(items = refreshed.items)) { true }
+            assertTrue(more.items.isEmpty())
+            assertFalse(more.hasMore)
+        }
+    }
+
+    @Test fun refreshStillPrefersNewWorksOverPreviouslyShownCandidates() = runBlocking {
+        var calls = 0
+        val pager = HomeChannelPager(temporary.newFolder()) { _, _ ->
+            GuessBatch(listOf(card(if (++calls == 3) 2 else 1)), "session")
+        }
+        pager.page(HomeFeed.COMIC, "anonymous", FeedState()) { true }
+        val refreshed = pager.page(HomeFeed.COMIC, "anonymous", FeedState()) { true }
+        assertEquals(listOf("2"), refreshed.items.map { it.id })
+    }
+
+    @Test fun retryAfterEmptyBatchesContinuesOnlyTheSameOwnersChannel() = runBlocking {
+        val pager = HomeChannelPager(temporary.newFolder()) { _, cursor ->
+            cursor.session = "same"
+            cursor.offset++
+            val items = if (cursor.offset > GuessFeedPager.MAX_REQUESTS) listOf(card(8)) else emptyList()
+            GuessBatch(items, cursor.session)
+        }
+        suspend fun page(owner: String, retry: Boolean) =
+            pager.page(HomeFeed.COMIC, owner, FeedState(), owner, retry) { true }
+        assertTrue(page("A", false).items.isEmpty())
+        assertTrue(page("B", true).items.isEmpty())
+        assertEquals(listOf("8"), page("B", true).items.map { it.id })
+    }
+
     @Test fun cancelledRequestDoesNotPersistRecommendationHistory() = runBlocking {
         val directory = temporary.newFolder()
         val pager = HomeChannelPager(directory) { _, _ ->
