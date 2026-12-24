@@ -233,7 +233,7 @@ internal fun ImmersiveHome(
                 }
                 val feedKey = items.first().id
                 val preview = rememberFeedPreview(settledCard, previewEnabled, state.historyOwnerId, state.playbackQuality,
-                    defaultMuted = state.defaultMuted, model = model,
+                    defaultMuted = state.playbackMuted, model = model,
                     feedKey = feedKey) {
                     previewEnabled && commentsCardId == null && !pager.isScrollInProgress &&
                         items.getOrNull(pager.currentPage)?.id == settledCard?.id && model.state.value.homeFeed == state.homeFeed
@@ -417,6 +417,9 @@ internal fun ImmersiveHome(
                 }
             }
 
+            if (items.isNotEmpty() && state.defaultMuted) {
+                PlaybackSoundButton(state.playbackMuted, model::setSessionSoundEnabled, "immersive_sound")
+            }
             IconButton(onClick = { model.selectTab(AppTab.SEARCH) }, modifier = Modifier.testTag("immersive_search")) {
                 Icon(AppIcons.Search, "搜索", tint = Color.White.copy(alpha = 0.92f))
             }

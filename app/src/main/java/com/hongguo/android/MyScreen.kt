@@ -1068,7 +1068,7 @@ internal fun PlaybackSettingsScreen(state: HongguoUiState, model: HongguoViewMod
                 )
                 SettingSwitch(
                     title = "视频默认静音",
-                    subtitle = "应用启动后，自动播放和播放页默认关闭声音",
+                    subtitle = "每次启动时静音，点视频顶部的喇叭或按音量加键可开启本次声音",
                     checked = state.defaultMuted,
                     tag = "settings_default_muted",
                     onChange = model::setDefaultMuted,

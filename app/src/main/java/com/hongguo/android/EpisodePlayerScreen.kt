@@ -439,7 +439,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
         model = model,
         enabled = active,
         playbackSpeed = if (holdActive) holdSpeed else currentSpeed,
-        defaultMuted = state.defaultMuted,
+        defaultMuted = state.playbackMuted,
         queuedNextVideo = if (activeVideo != null) state.queuedNextVideo else null,
         autoPlayNext = state.autoPlayNext && !state.sleepTimer.blocksAutoAdvance,
         keepAliveInBackground = state.backgroundPlayback,
@@ -737,7 +737,9 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                 )
                 val applied = when (kind) {
                     LandscapeGestureKind.BRIGHTNESS -> brightnessController.applyLevel(next)
-                    LandscapeGestureKind.VOLUME -> volumeController.applyLevel(next)
+                    LandscapeGestureKind.VOLUME -> volumeController.applyLevel(next).also {
+                        if (it > verticalGestureStart && state.playbackMuted) model.setSessionSoundEnabled(true)
+                    }
                     LandscapeGestureKind.HORIZONTAL_SEEK, LandscapeGestureKind.SWITCH_EPISODE -> return@vertical false
                 }
                 gestureHud = kind to applied
@@ -1080,9 +1082,13 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
 
         if (!touchLocked) AnimatedVisibility(!chromeHidden && (!landscape || popup == null),
             Modifier.align(Alignment.TopCenter), enter = fadeIn(tween(180)), exit = fadeOut(tween(180))) {
+            val soundButton: @Composable () -> Unit = {
+                if (state.defaultMuted) PlaybackSoundButton(state.playbackMuted, model::setSessionSoundEnabled)
+            }
             if (landscape) {
                 PlayerTopBar(episodeIndex = visibleEpisode.index.takeUnless { switching }, episodeCount = detail.episodes.size,
                     episodeCountLabel = detail.episodeCountLabel(),
+                    soundButton = soundButton,
                     statusBarInsets = WindowInsets(0, 0, 0, 0),
                     onBack = onPlayerBack,
                     onShowEpisodes = { showEpisodes = true },
@@ -1097,6 +1103,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
             } else {
                 PortraitPlayerTopBar(
                     episodeIndex = visibleEpisode.index.takeUnless { switching },
+                    soundButton = soundButton,
                     sleepBadge = state.sleepTimer.badgeText,
                     backgroundPlayback = state.backgroundPlayback,
                     onBack = onPlayerBack,
@@ -1409,7 +1416,9 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                     onLevelChange = { control, level ->
                         controlLevel = when (control) {
                             PlayerLevelControl.BRIGHTNESS -> brightnessController.applyLevel(level)
-                            PlayerLevelControl.VOLUME -> volumeController.applyLevel(level)
+                            PlayerLevelControl.VOLUME -> volumeController.applyLevel(level).also {
+                                if (it > controlLevel && state.playbackMuted) model.setSessionSoundEnabled(true)
+                            }
                         }
                     },
                     onHoldEnd = { control, didDrag, wasOpenAtDown ->
@@ -1852,6 +1861,7 @@ internal fun PlayerTopBar(
     onMore: (() -> Unit)? = null,
     episodeCountLabel: String = "共 $episodeCount 集",
     onCast: (() -> Unit)? = null,
+    soundButton: @Composable () -> Unit = {},
 ) {
     val safeInsets = statusBarInsets.union(cutoutInsets).only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
     Column(modifier.fillMaxWidth().testTag("player_top_bar")
@@ -1883,6 +1893,7 @@ internal fun PlayerTopBar(
                 Spacer(Modifier.width(8.dp))
                 PlayerSystemStatusIndicator()
             }
+            soundButton()
             if (onCast != null) CastButton(onCast)
             if (onPictureInPicture != null) IconButton(onClick = onPictureInPicture,
                 modifier = Modifier.testTag("player_pip").semantics { contentDescription = "小窗播放" }) {

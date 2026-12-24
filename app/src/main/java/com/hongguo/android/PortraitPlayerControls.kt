@@ -51,6 +51,14 @@ private val PlayerTitleStyle = TextStyle(
     shadow = Shadow(color = Color.Black.copy(alpha = .65f), blurRadius = 8f),
 )
 
+@Composable
+internal fun PlaybackSoundButton(muted: Boolean, onSoundEnabled: (Boolean) -> Unit, tag: String = "player_sound") {
+    IconButton(onClick = { onSoundEnabled(muted) }, modifier = Modifier.testTag(tag)) {
+        Icon(if (muted) AppIcons.VolumeOff else AppIcons.VolumeUp,
+            if (muted) "开启声音" else "静音", Modifier.size(24.dp), tint = Color.White)
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun PortraitPlayerTopBar(
@@ -60,6 +68,7 @@ internal fun PortraitPlayerTopBar(
     onBack: () -> Unit,
     onSleepBadge: () -> Unit,
     onMore: () -> Unit,
+    soundButton: @Composable () -> Unit = {},
 ) {
     val safeInsets = WindowInsets.statusBarsIgnoringVisibility.union(WindowInsets.displayCutout)
         .only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
@@ -94,6 +103,7 @@ internal fun PortraitPlayerTopBar(
                 }
             }
         }
+        soundButton()
         IconButton(
             onClick = onMore,
             modifier = Modifier.testTag("player_more").semantics {

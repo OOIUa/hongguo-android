@@ -4,10 +4,12 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
+import android.view.KeyEvent
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.activity.viewModels
 import androidx.compose.foundation.background
 import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.Image
@@ -81,8 +83,17 @@ private val GlassRailWidth = 60.dp
 private val GlassRailMargin = 8.dp
 
 class MainActivity : ComponentActivity() {
+    private val model by viewModels<HongguoViewModel>()
     private val pendingOpenReservations = mutableStateOf(false)
     private val pendingOpenDownloads = mutableStateOf(false)
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_UP && event.repeatCount == 0 && model.state.value.canUnmuteWithVolumeUp) {
+            model.setSessionSoundEnabled(true)
+        }
+        // Leave the actual media volume and system UI to Android.
+        return super.onKeyDown(keyCode, event)
+    }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -105,7 +116,6 @@ class MainActivity : ComponentActivity() {
         }
         applyThemeWindow(storedThemePalette())
         setContent {
-            val model: HongguoViewModel = viewModel()
             LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
                 model.clearRecommendationPreloads(includeSelected = true)
             }

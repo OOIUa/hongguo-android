@@ -412,6 +412,7 @@ internal fun rememberVideoPlayback(
     val latestWantedPlaying = rememberUpdatedState(wantedPlaying)
     val updateWantedPlaying = rememberUpdatedState<(Boolean) -> Unit> { wantedPlaying = it }
     val latestSpeed = rememberUpdatedState(playbackSpeed)
+    val latestMuted = rememberUpdatedState(defaultMuted)
     val latestEnabled = rememberUpdatedState(enabled)
     val latestKeepAlive = rememberUpdatedState(keepAliveInBackground)
     val latestSeeking = rememberUpdatedState(seeking)
@@ -568,7 +569,7 @@ internal fun rememberVideoPlayback(
                     .setTargetBufferBytes(16 * 1024 * 1024)
                     .setPrioritizeTimeOverSizeThresholds(true).build())
                 created = active
-                active.volume = if (defaultMuted) 0f else 1f
+                active.volume = if (latestMuted.value) 0f else 1f
                 if (transferred != null) {
                     val slot = transferred.slot
                     slots.current = ActiveMediaSlot(video, slot.handle, slot.pinnedPath, slot.sourceMediaId)

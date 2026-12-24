@@ -173,6 +173,8 @@ data class HongguoUiState(
     val playerReturnsToDetail: Boolean = true,
     val autoPlayNext: Boolean = true,
     val defaultMuted: Boolean = false,
+    /** Shared by the preview and full player for this launch only. */
+    val sessionSoundEnabled: Boolean = false,
     val preloadNext: Boolean = true,
     val preloadRecommend: Boolean = true,
     val autoPictureInPicture: Boolean = false,
@@ -207,6 +209,9 @@ data class HongguoUiState(
     /** 实际播放速率：会话锁定值优先于默认设置。 */
     val effectivePlaybackSpeed: Float get() = sessionPlaybackSpeed ?: playbackSpeed
     val holdPlaybackSpeed: Float get() = maxOf(2f, effectivePlaybackSpeed)
+    val playbackMuted: Boolean get() = defaultMuted && !sessionSoundEnabled
+    internal val canUnmuteWithVolumeUp: Boolean get() = playbackMuted && (playerOpen ||
+        (tab == AppTab.HOME && themeStyle == AppThemeStyle.IMMERSIVE && selectedCard == null && home.items.isNotEmpty()))
 }
 
 /** A library click can outlive its account's list. Only currently visible positions can be resumed. */
@@ -1010,7 +1015,11 @@ class HongguoViewModel internal constructor(application: Application, castTransp
     }
     fun setDefaultMuted(enabled: Boolean) {
         preferences.edit().putBoolean("default_muted", enabled).apply()
-        mutableState.update { it.copy(defaultMuted = enabled) }
+        mutableState.update { it.copy(defaultMuted = enabled, sessionSoundEnabled = false) }
+    }
+
+    fun setSessionSoundEnabled(enabled: Boolean) {
+        mutableState.update { if (it.defaultMuted) it.copy(sessionSoundEnabled = enabled) else it }
     }
     fun setPreloadRecommend(enabled: Boolean) {
         preferences.edit { putBoolean("preload_recommend", enabled) }
