@@ -46,6 +46,38 @@ class CloudFavoritesTest {
         assertEquals(listOf(LIST, DETAIL), paths())
     }
 
+    @Test fun favoritesUsePublishedChaptersEvenWhenDeclaredTotalsAreHigher() {
+        replies[LIST] = """{"code":0,"data":{"video_shelf_info":[
+            {"series_id":"701","collect_time":30},{"series_id":"702","collect_time":20},{"series_id":"703","collect_time":10}]}}"""
+        replies[DETAIL] = """{"code":0,"data":[
+            {"book_id":"701","chapter_number":51,"drama_chapter_number":300,"final_chapter_number":300},
+            {"book_id":"702","chapter_number":"167","drama_chapter_number":300,"episode_cnt":300},
+            {"book_id":"703","chapter_number":86,"drama_chapter_number":89,"serial_count":90,"final_chapter_number":90}]}"""
+        val rows = client().favorites(credentials)
+        assertEquals(listOf("全 51 集", "全 167 集", "全 86 集"), rows.map { it.series.badge })
+        assertEquals(listOf(LIST, DETAIL), paths())
+    }
+
+    @Test fun invalidChapterCountsFallBackToEpisodeCountsButNotPlannedTotals() {
+        replies[LIST] = """{"code":0,"data":{"video_shelf_info":[
+            {"series_id":"701"},{"series_id":"702"},{"series_id":"703"},{"series_id":"704"}]}}"""
+        replies[DETAIL] = """{"code":0,"data":[
+            {"book_id":"701","chapter_number":0,"episode_count":"38"},
+            {"book_id":"702","chapter_number":"invalid","episode_cnt":42},
+            {"book_id":"703","chapter_number":-1,"drama_chapter_number":300},
+            {"book_id":"704","drama_chapter_number":300}]}"""
+        assertEquals(listOf("全 38 集", "全 42 集", "", ""), client().favorites(credentials).map { it.series.badge })
+    }
+
+    @Test fun legacyFavoritesReadPublishedChaptersFromTheVideoOrOuterRow() {
+        replies[LIST] = """{"code":0,"data":{"video_shelf_info":[]}}"""
+        replies[INFO] = """{"code":0,"data":{"video_shelf_info":[
+            {"video_data":{"series_id":"701","title":"甲","cover":"https://p.example.invalid/a","chapter_number":"51","episode_count":300}},
+            {"video_data":{"series_id":"702","title":"乙","cover":"https://p.example.invalid/b","episode_cnt":300},"chapter_number":115}]}}"""
+        assertEquals(listOf("全 51 集", "全 115 集"), client().favorites(credentials).map { it.series.badge })
+        assertEquals(listOf(LIST, INFO), paths())
+    }
+
     @Test fun emptyLightListTrustsANullLegacyShelfAsEmpty() {
         replies[LIST] = """{"code":0,"data":{"video_shelf_info":[],"max_bookshelf_cnt":10000}}"""
         assertTrue(client().favorites(credentials).isEmpty())

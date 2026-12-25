@@ -504,9 +504,14 @@ class CloudAccountClient internal constructor(
             if(rows.length()>0 && result.isEmpty()) throw IOException("账户收藏条目格式已变化")
             return result.sortedByDescending { it.collectedAt }.distinctBy { it.series.id }
         }
-        private fun episodeBadge(row: JSONObject): String {
-            val count=listOf("episode_cnt","episode_count","drama_chapter_number").map { row.optInt(it) }.firstOrNull { it>0 } ?: 0
-            return if(count>0) "全 $count 集" else ""
+        private fun episodeBadge(vararg rows: JSONObject): String {
+            fun JSONObject.count(key: String) = str(key).toIntOrNull()?.takeIf { it > 0 }
+            // #162: drama_chapter_number can be 300 even after a series ends at 167.
+            // Check both levels of legacy shelf rows for the published count first.
+            val count = rows.firstNotNullOfOrNull { it.count("chapter_number") }
+                ?: rows.firstNotNullOfOrNull { it.count("episode_cnt") ?: it.count("episode_count") }
+                ?: return ""
+            return "全 $count 集"
         }
         internal fun parseLikes(raw: JSONObject): List<CloudLike> {
             val rows=raw.optJSONObject("data")?.optJSONArray("mixed_data_list") ?: return emptyList()
@@ -550,10 +555,9 @@ class CloudAccountClient internal constructor(
                 val title=row.str("series_title").ifBlank { video.str("title") }.ifBlank { row.str("book_name") }
                 if(!id.matches(Regex("[0-9]{1,30}")) || title.isBlank()) return@mapNotNull null
                 val cover=row.str("series_cover_url").ifBlank { video.str("cover") }.ifBlank { video.str("cover_url") }.ifBlank { video.str("thumb_url") }.ifBlank { row.str("thumb_url") }
-                val count=video.optInt("episode_cnt",video.optInt("episode_count",row.optInt("episode_cnt")))
                 val tags=runCatching { JSONArray(row.str("category_schema")).objects().map { it.str("name") }.filter(String::isNotBlank).take(5).joinToString(" · ") }.getOrDefault("").ifBlank { video.str("category") }
                 val stamp=row.optLong("collect_time").coerceAtLeast(0).let { if(it in 1..9999999999L) it*1000 else it }
-                CloudFavorite(Series(id,title,cleanUrl(cover),row.str("series_intro").ifBlank { video.str("video_desc") }.ifBlank { row.str("abstract") },if(count>0) "全 $count 集" else "",tags),stamp)
+                CloudFavorite(Series(id,title,cleanUrl(cover),row.str("series_intro").ifBlank { video.str("video_desc") }.ifBlank { row.str("abstract") },episodeBadge(video, row),tags),stamp)
             }
             if(rows.length()>0 && result.isEmpty()) throw IOException("账户收藏条目格式已变化")
             return result.sortedByDescending { it.collectedAt }.distinctBy { it.series.id }

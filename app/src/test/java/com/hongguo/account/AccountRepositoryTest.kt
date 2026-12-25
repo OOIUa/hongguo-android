@@ -1278,6 +1278,21 @@ class AccountRepositoryTest {
         assertEquals(1, api.setFavoriteCalls)
     }
 
+    @Test fun favoriteRefreshCorrectsAnInflatedCachedCountAndKeepsItWhenDetailsAreMissing() = runTest {
+        val cached = LibraryEntry(card.copy(episodeCount = 300), updatedAt = 1700000000123L)
+        val store = signedStore(AccountCache(favorites = listOf(cached)))
+        val api = Gateway().apply {
+            favoritesValue = listOf(CloudFavorite(series.copy(badge = "全 167 集"), cached.updatedAt))
+        }
+        val repo = repository(store, api); runCurrent()
+        val corrected = cached.copy(card = card.copy(episodeCount = 167))
+        assertEquals(corrected, repo.state.value.favorites.single())
+        api.favoritesValue = listOf(CloudFavorite(Series(card.id, "剧集 ${card.id}"), cached.updatedAt))
+        repo.refresh(); runCurrent()
+        assertEquals(corrected, store.value.accounts.getValue(uid).favorites.single())
+        assertEquals(0, api.setFavoriteCalls)
+    }
+
     @Test fun oldFavoriteListReadCannotOverrideAConfirmedNewShelf() = runTest {
         val store = signedStore(); val api = Gateway()
         val repo = repository(store, api); runCurrent()
