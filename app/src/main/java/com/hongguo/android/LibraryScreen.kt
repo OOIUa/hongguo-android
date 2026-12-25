@@ -18,8 +18,11 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
@@ -28,6 +31,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.SnackbarDuration
@@ -40,6 +44,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -58,13 +63,16 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.hongguo.account.AccountSessionStatus
 import com.hongguo.account.AccountState
 import com.hongguo.account.AccountViewModel
+import com.hongguo.account.protocol.FavoriteFolder
 import java.util.Locale
 import kotlinx.coroutines.launch
 
@@ -86,8 +94,11 @@ internal fun CinemaChaseScreen(
     val history = activeTab == AppTab.HISTORY
     val kind = if (history) "history" else "favorites"
     val order = state.libraryTabOrder
+    val account by accountModel.state.collectAsStateWithLifecycle()
+    val owner = accountModel.ownerKey
+    val folderFilter = rememberFavoriteFolderFilter(owner, account, state.historyOwnerId)
     val canManage = when (activeTab) {
-        AppTab.FAVORITES -> state.chaseFavorites.isNotEmpty()
+        AppTab.FAVORITES -> folderFilter.current == null && state.chaseFavorites.isNotEmpty()
         AppTab.HISTORY -> state.history.isNotEmpty()
         AppTab.FOLLOWING -> state.following.isNotEmpty()
         else -> false
@@ -98,8 +109,6 @@ internal fun CinemaChaseScreen(
     var managing by rememberSaveable(activeTab, state.historyOwnerId) { mutableStateOf(false) }
     var confirmClear by rememberSaveable(kind, state.historyOwnerId) { mutableStateOf(false) }
     var showTabOrderSheet by rememberSaveable { mutableStateOf(false) }
-    val account by accountModel.state.collectAsStateWithLifecycle()
-    val owner = accountModel.ownerKey
     var accountAction by rememberSaveable(activeTab) { mutableStateOf<Pair<String, String>?>(null) }
     LaunchedEffect(canManage) { if (!canManage) managing = false }
     LaunchedEffect(owner) {
@@ -287,6 +296,7 @@ internal fun CinemaChaseScreen(
                     account = account,
                     accountModel = accountModel,
                     owner = owner,
+                    folderFilter = folderFilter,
                     history = pageHistory,
                     managing = managing && pageTab == activeTab,
                     columns = columns,
@@ -315,13 +325,101 @@ internal fun CinemaChaseScreen(
     }
 }
 
+/** Each shelf owns its selection. A saved selection is scoped to the verified session even
+ * when two accounts use the same folder ID and the pager recreates its page. */
+internal class FavoriteFolderFilter(
+    val folders: List<FavoriteFolder>,
+    val current: FavoriteFolder?,
+    val unavailable: Boolean,
+    val select: (String?) -> Unit,
+)
+
 @Composable
-private fun CinemaChasePage(
+internal fun rememberFavoriteFolderFilter(
+    owner: String?, account: AccountState, shelfOwner: String? = account.profile?.id,
+): FavoriteFolderFilter {
+    val profile = account.profile?.id
+    val active = owner != null && profile != null && shelfOwner == profile && account.sessionStatus == AccountSessionStatus.LOGGED_IN
+    val folders = if (active) account.favoriteFolders else emptyList()
+    return key(owner, profile, active) {
+        var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
+        val selected = folders.firstOrNull { it.id == selectedId }
+        LaunchedEffect(selectedId, selected, account.busy) {
+            if (!account.busy && selected == null) selectedId = null
+        }
+        FavoriteFolderFilter(folders, selected, active && account.foldersUnavailable) { selectedId = it }
+    }
+}
+
+internal fun FavoriteFolder.emptyMessage() = when {
+    partial -> "这个收藏夹的作品尚未同步完整"
+    seriesIds.isEmpty() -> "这个收藏夹是空的"
+    else -> "这个收藏夹暂无可显示的作品"
+}
+
+@Composable
+internal fun FavoriteFolderBar(
+    filter: FavoriteFolderFilter,
+    allCount: Int,
+    visibleCloudIds: Set<String>,
+    horizontalPadding: Dp,
+    onSelected: () -> Unit = {},
+) {
+    val current = filter.current
+    if (filter.folders.isNotEmpty()) {
+        LazyRow(
+            Modifier.fillMaxWidth().testTag("favorite_folders"),
+            contentPadding = PaddingValues(horizontal = horizontalPadding),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            item(key = "all") {
+                FilterChip(
+                    selected = current == null,
+                    onClick = { filter.select(null); onSelected() },
+                    label = { Text("全部收藏 $allCount") },
+                    modifier = Modifier.testTag("favorite_folder_all"),
+                )
+            }
+            items(filter.folders, key = { it.id }) { folder ->
+                val visible = folder.seriesIds.count { it in visibleCloudIds }
+                FilterChip(
+                    selected = current?.id == folder.id,
+                    onClick = { filter.select(folder.id); onSelected() },
+                    label = {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Text(folder.name, Modifier.widthIn(max = 160.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(if (folder.partial) "可见 $visible" else visible.toString(), fontSize = 12.sp)
+                        }
+                    },
+                    modifier = Modifier.testTag("favorite_folder_" + folder.id),
+                )
+            }
+        }
+    }
+    val notice = when {
+        filter.unavailable && filter.folders.isEmpty() -> "收藏夹暂时无法同步，仍可查看全部收藏"
+        filter.unavailable -> "收藏夹暂时无法同步，已保留上次记录"
+        current?.detailUnavailable == true -> "这个收藏夹暂时无法完整刷新，仅显示已同步的作品"
+        current?.partial == true -> "仅显示已同步到片单的作品"
+        else -> null
+    }
+    if (notice != null) {
+        Text(notice, Modifier.padding(horizontal = horizontalPadding, vertical = 4.dp), color = Muted, fontSize = 12.sp)
+    }
+    if (current != null) {
+        Text("请在「全部收藏」中管理收藏", Modifier.padding(horizontal = horizontalPadding, vertical = 4.dp),
+            color = Muted, fontSize = 12.sp)
+    }
+}
+
+@Composable
+internal fun CinemaChasePage(
     state: HongguoUiState,
     model: HongguoViewModel,
     account: AccountState,
     accountModel: AccountViewModel,
     owner: String?,
+    folderFilter: FavoriteFolderFilter,
     history: Boolean,
     managing: Boolean,
     columns: Int,
@@ -333,11 +431,25 @@ private fun CinemaChasePage(
 ) {
     val kind = if (history) "history" else "favorites"
     val itemPrefix = if (history) "history" else "favorite"
-    val activeEntries = if (history) state.history else state.chaseFavorites.map { it.entry }
+    val folder = folderFilter.current.takeUnless { history }
+    val favorites = remember(state.chaseFavorites, folder) {
+        if (folder == null) state.chaseFavorites
+        else state.chaseFavorites.filter { it.inAccount && it.entry.card.id in folder.seriesIds }
+    }
+    val activeEntries = if (history) state.history else favorites.map { it.entry }
     val followingById = remember(state.following) { state.following.associateBy { it.card.id } }
     val error = state.libraryError ?: if (history) state.historyError else state.chaseFavoritesError
 
     Column(Modifier.fillMaxSize()) {
+        if (!history && (folderFilter.folders.isNotEmpty() || folderFilter.unavailable)) {
+            val folderScope = rememberCoroutineScope()
+            val cloudIds = remember(state.chaseFavorites) {
+                state.chaseFavorites.filter { it.inAccount }.mapTo(hashSetOf()) { it.entry.card.id }
+            }
+            FavoriteFolderBar(folderFilter, state.chaseFavorites.size, cloudIds, horizontalPadding = 16.dp) {
+                folderScope.launch { listState.scrollToItem(0) }
+            }
+        }
         accountAction?.takeIf { owner == null || it.first == owner }?.let { (_, id) ->
             val busy = id in account.favoriteBusyIds
             val uncertain = id in account.favoriteUncertainIds
@@ -388,7 +500,8 @@ private fun CinemaChasePage(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
-                        text = if (history) "全部看过（${activeEntries.size}）" else "全部收藏（${activeEntries.size}）",
+                        text = (if (history) "全部看过" else folder?.name ?: "全部收藏") + "（" + activeEntries.size + "）",
+                        modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                         color = Muted,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
@@ -405,7 +518,11 @@ private fun CinemaChasePage(
 
             if (activeEntries.isEmpty() && error == null) {
                 item(key = "empty") {
-                    if (!history && account.busy && state.historyOwnerId != null) {
+                    if (folder != null) {
+                        Box(Modifier.padding(horizontal = 16.dp)) {
+                            EmptyPrompt(title = folder.emptyMessage(), subtitle = "切换到全部收藏可查看其他作品。")
+                        }
+                    } else if (!history && account.busy && state.historyOwnerId != null) {
                         Box(Modifier.padding(horizontal = 16.dp)) {
                             AccountNotice("正在同步收藏…", tag = "chase_favorites_loading")
                         }
@@ -440,7 +557,7 @@ private fun CinemaChasePage(
                             following = follow,
                             history = history,
                             account = account,
-                            managing = managing,
+                            managing = managing && folder == null,
                             itemTag = "${itemPrefix}_item_$index",
                             removeTag = "${itemPrefix}_remove_$index",
                             modifier = Modifier.weight(1f),
@@ -449,7 +566,7 @@ private fun CinemaChasePage(
                                 if (history) {
                                     model.removeHistory(card.id)
                                 } else {
-                                    if (state.chaseFavorites[index].inAccount && owner != null) {
+                                    if (favorites[index].inAccount && owner != null) {
                                         accountModel.consumeMessage()
                                         onAccountAction(owner to card.id)
                                     }

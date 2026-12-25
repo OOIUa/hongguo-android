@@ -8,6 +8,7 @@ import com.hongguo.account.protocol.AccountCredentials
 import com.hongguo.account.protocol.AccountCredentialSource
 import com.hongguo.account.protocol.CloudProfile
 import com.hongguo.account.protocol.DeviceRegister
+import com.hongguo.account.protocol.FavoriteFolder
 import com.hongguo.account.protocol.ProfileRules
 import com.hongguo.account.protocol.WebsiteProfile
 import com.hongguo.account.protocol.validBusinessAccountId
@@ -240,6 +241,10 @@ internal object AccountDiskCodec {
         "smsRetryAt" to value.smsRetryAt,
         "accounts" to value.accounts.mapValues { (_, cache) -> mapOf(
             "library" to library(cache),
+            "favoriteFolders" to cache.favoriteFolders.map { folder ->
+                mapOf("id" to folder.id, "name" to folder.name, "ids" to folder.seriesIds.toList(),
+                    "partial" to folder.partial, "detailUnavailable" to folder.detailUnavailable)
+            },
             "hiddenFavoriteIds" to cache.hiddenFavoriteIds.filter(::validContentId),
             "reservations" to Json.parse(LibraryCodec.encode(LibrarySnapshot(history = cache.reservations))),
             "online" to cache.reservationOnlineIds.toList(),
@@ -273,6 +278,13 @@ internal object AccountDiskCodec {
             val likes = cache["likes"]?.let { LibraryCodec.decode(Json.stringify(it)).history }.orEmpty()
             AccountCache(
                 history = library.history, favorites = library.favorites, likes = likes, reservations = reservations,
+                favoriteFolders = list(cache["favoriteFolders"]).take(500).mapNotNull { value ->
+                    val folder = map(value)
+                    val id = (folder["id"] as? String)?.takeIf(::validContentId) ?: return@mapNotNull null
+                    val name = (folder["name"] as? String)?.trim()?.takeIf { it.length in 1..128 } ?: return@mapNotNull null
+                    FavoriteFolder(id, name, list(folder["ids"]).filterIsInstance<String>().filter(::validContentId).toSet(),
+                        partial = folder["partial"] == true, detailUnavailable = folder["detailUnavailable"] == true)
+                }.distinctBy { it.id },
                 hiddenFavoriteIds = list(cache["hiddenFavoriteIds"]).filterIsInstance<String>().filter(::validContentId).toSet(),
                 reservationOnlineIds = list(cache["online"]).filterIsInstance<String>().filter(::validContentId).toSet(),
                 // Absent in data saved by versions before 0.7.25.

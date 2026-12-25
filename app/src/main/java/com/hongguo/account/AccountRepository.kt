@@ -7,6 +7,7 @@ import com.hongguo.account.protocol.AccountProtocolException
 import com.hongguo.account.protocol.AccountVerificationStage
 import com.hongguo.account.protocol.CloudAccountClient
 import com.hongguo.account.protocol.CloudFavorite
+import com.hongguo.account.protocol.FavoriteFolder
 import com.hongguo.account.protocol.CloudLike
 import com.hongguo.account.protocol.CloudStats
 import com.hongguo.account.protocol.CloudProfile
@@ -60,6 +61,7 @@ internal interface AccountGateway {
     fun profile(credentials: AccountCredentials, onWebsite: (WebsiteProfile) -> Unit = {}): CloudProfile
     fun history(credentials: AccountCredentials): List<CloudProgress>
     fun favorites(credentials: AccountCredentials): List<CloudFavorite>
+    fun favoriteFolders(credentials: AccountCredentials, ownerId: String, shelf: List<CloudFavorite>): List<FavoriteFolder> = emptyList()
     /** Lightweight shelf check used before/after favorite writes; defaults to [favorites] for test doubles. */
     fun favoriteShelf(credentials: AccountCredentials): List<CloudFavorite> = favorites(credentials)
     fun reservations(credentials: AccountCredentials, online: Boolean): List<CloudReservation>
@@ -97,6 +99,8 @@ private class LiveAccountGateway(http: OkHttpClient) : AccountGateway {
     override fun profile(credentials: AccountCredentials, onWebsite: (WebsiteProfile) -> Unit) = client.profile(credentials, onWebsite)
     override fun history(credentials: AccountCredentials) = client.history(credentials)
     override fun favorites(credentials: AccountCredentials) = client.favorites(credentials)
+    override fun favoriteFolders(credentials: AccountCredentials, ownerId: String, shelf: List<CloudFavorite>) =
+        client.favoriteFolders(credentials, ownerId, shelf)
     override fun favoriteShelf(credentials: AccountCredentials) = client.favoriteShelf(credentials)
     override fun reservations(credentials: AccountCredentials, online: Boolean) = client.reservations(credentials, online)
     override fun reservationsForConfirmation(credentials: AccountCredentials, online: Boolean) =
@@ -333,6 +337,7 @@ class AccountRepository internal constructor(
         // Keep the actual shelf and the write guard intact. A local choice only affects this account's display.
         val visible = if (c.hiddenFavoriteIds.isEmpty()) c.favorites else c.favorites.filterNot { it.card.id in c.hiddenFavoriteIds }
         mutableState.value = state.copy(profile = disk.profile, history = c.history, favorites = visible, likes = c.likes,
+            favoriteFolders = c.favoriteFolders,
             reservations = c.reservations, reservationOnlineIds = c.reservationOnlineIds,
             reservationReleaseTexts = c.reservationReleaseTexts, syncEnabled = c.syncEnabled,
             hiddenFavoriteIds = c.hiddenFavoriteIds, favoriteUncertainIds = c.favoriteAttempts.keys - c.hiddenFavoriteIds,
@@ -640,6 +645,7 @@ class AccountRepository internal constructor(
         if (!current(g)) return
         state { it.copy(busy = true) }
         var anySuccess = false
+        var folderRead: Pair<Long, List<CloudFavorite>>? = null
         for (section in AccountSection.entries) {
             if (!current(g)) return
             try {
@@ -660,11 +666,16 @@ class AccountRepository internal constructor(
                     }
                     AccountSection.FAVORITES -> {
                         val readRevision = synchronized(lock) { favoriteRevision }
-                        val rows = runInterruptible(io) { gateway.favorites(credentials) }.map(::favoriteEntry)
+                        val shelf = runInterruptible(io) { gateway.favorites(credentials) }
+                        val rows = shelf.map(::favoriteEntry)
                         synchronized(lock) {
                             // A list read started before/during a confirmed write must not restore the old shelf.
                             if (generation == g && favoriteRevision == readRevision && mutableState.value.favoriteBusyIds.isEmpty()) {
-                                cacheChange(g) { it.copy(favorites = normalizeFavorites(rows, it.favorites)) }
+                                val saved = cacheChange(g) { cache ->
+                                    val normalized = normalizeFavorites(rows, cache.favorites)
+                                    cache.copy(favorites = normalized, favoriteFolders = cache.favoriteFolders.onShelf(normalized))
+                                }
+                                if (saved) folderRead = readRevision to shelf
                             }
                         }
                         if (current(g)) state { it.copy(favoritesError = null) }
@@ -702,11 +713,37 @@ class AccountRepository internal constructor(
         val stats = try { runInterruptible(io) { gateway.stats(credentials) } }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { null }
+        // Publish all regular lists before the optional directory request. A delayed result
+        // cannot repopulate an old account or overwrite a newer confirmed favorite change.
+        folderRead?.let { (revision, shelf) ->
+            fun stillCurrent() = generation == g && favoriteRevision == revision && mutableState.value.favoriteBusyIds.isEmpty()
+            val owner = synchronized(lock) { disk.profile?.id?.takeIf { stillCurrent() } } ?: return@let
+            val folders = try { runInterruptible(io) { gateway.favoriteFolders(credentials, owner, shelf) } }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { null }
+            synchronized(lock) {
+                if (stillCurrent()) {
+                    val cache = cacheLocked()
+                    val previous = cache.favoriteFolders.associateBy { it.id }
+                    val next = folders?.map { row ->
+                        if (!row.detailUnavailable) row
+                        else row.copy(seriesIds = row.seriesIds + previous[row.id]?.seriesIds.orEmpty())
+                    }?.onShelf(cache.favorites)
+                    val saved = next != null && (next == cache.favoriteFolders || cacheChange(g) { it.copy(favoriteFolders = next) })
+                    state { it.copy(foldersUnavailable = !saved) }
+                }
+            }
+        }
         if (current(g)) {
             if (stats != null) state { it.copy(stats = stats) }
             if (anySuccess) cacheChange(g) { it.copy(lastSyncAt = now()) }
             state { it.copy(busy = false) }
         }
+    }
+
+    private fun List<FavoriteFolder>.onShelf(shelf: List<LibraryEntry>): List<FavoriteFolder> {
+        val ids = shelf.mapTo(hashSetOf()) { it.card.id }
+        return map { it.copy(seriesIds = it.seriesIds.intersect(ids), partial = it.partial || !ids.containsAll(it.seriesIds)) }
     }
 
     fun selectSection(section: AccountSection) = state { it.copy(selectedSection = section) }
@@ -765,6 +802,19 @@ class AccountRepository internal constructor(
         }
     }
 
+    /** Keep the directory, but forget membership once the shelf confirms a removal. A later
+     * re-add does not imply the old grouping. Compare before the local 200-entry limit. */
+    private fun AccountCache.withCheckedShelf(
+        rows: List<LibraryEntry>, selected: DramaCard? = null, restoredAt: Long? = null,
+    ): AccountCache {
+        val normalized = normalizeFavorites(rows, favorites, selected, restoredAt)
+        if (favoriteFolders.isEmpty()) return copy(favorites = normalized)
+        val ids = rows.mapTo(hashSetOf()) { it.card.id }
+        return copy(favorites = normalized, favoriteFolders = favoriteFolders.map { folder ->
+            folder.copy(seriesIds = folder.seriesIds.intersect(ids))
+        })
+    }
+
     fun setFavorite(card: DramaCard, add: Boolean, expectedOwner: String? = ownerKey) {
         val g: Long
         val credentials: AccountCredentials
@@ -787,8 +837,7 @@ class AccountRepository internal constructor(
                 // An explicit re-add first reconciles the old removal. If the server still has it, no write is needed.
                 if (!cacheChange(g) { cache ->
                     val restoring = add && card.id in cache.hiddenFavoriteIds
-                    val shelf = cache.copy(favorites = normalizeFavorites(before, cache.favorites, card,
-                        restoredAt = if (restoring) now() else null))
+                    val shelf = cache.withCheckedShelf(before, card, restoredAt = if (restoring) now() else null)
                     if (restoring) shelf.copy(
                         hiddenFavoriteIds = cache.hiddenFavoriteIds - card.id, favoriteAttempts = cache.favoriteAttempts - card.id,
                     ) else shelf
@@ -812,10 +861,10 @@ class AccountRepository internal constructor(
                     if (!current(g)) return@launch
                 }
                 if (after.any { it.card.id == card.id } == add) {
-                    if (!cacheChange(g) { it.copy(favorites = normalizeFavorites(after, it.favorites, card), favoriteAttempts = it.favoriteAttempts - card.id) }) return@launch
+                    if (!cacheChange(g) { it.withCheckedShelf(after, card).copy(favoriteAttempts = it.favoriteAttempts - card.id) }) return@launch
                     state { it.copy(message = if (add) "已收藏" else "已取消收藏") }
                 } else {
-                    if (!cacheChange(g) { it.copy(favorites = normalizeFavorites(after, it.favorites, card)) }) return@launch
+                    if (!cacheChange(g) { it.withCheckedShelf(after, card) }) return@launch
                     reportFavoriteFailure(g, card.id, !add, if (add) "云端未确认本次收藏变化，请点击「核对」刷新状态。不会自动重试。"
                         else "已提交取消请求，云端仍显示已收藏。")
                 }
@@ -1002,7 +1051,7 @@ class AccountRepository internal constructor(
                 val rows = runInterruptible(io) { gateway.favoriteShelf(pair.second) }.map(::favoriteEntry)
                 if (!current(pair.first)) return@launch
                 val added = rows.any { it.card.id == seriesId }
-                if (!cacheChange(pair.first) { it.copy(favorites = normalizeFavorites(rows, it.favorites), favoriteAttempts = it.favoriteAttempts - seriesId) }) return@launch
+                if (!cacheChange(pair.first) { it.withCheckedShelf(rows).copy(favoriteAttempts = it.favoriteAttempts - seriesId) }) return@launch
                 if (removing && added) {
                     reportFavoriteFailure(pair.first, seriesId, true, "已核对，云端仍收藏着这部剧。")
                 } else {

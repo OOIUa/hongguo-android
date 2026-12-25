@@ -9,6 +9,7 @@ import com.hongguo.account.protocol.CloudFavorite
 import com.hongguo.account.protocol.CloudProfile
 import com.hongguo.account.protocol.CloudProgress
 import com.hongguo.account.protocol.CloudReservation
+import com.hongguo.account.protocol.FavoriteFolder
 import com.hongguo.account.protocol.GuessBatch
 import com.hongguo.account.protocol.GuessCursor
 import com.hongguo.account.protocol.GuessCard
@@ -94,6 +95,13 @@ class AccountRepositoryTest {
         var writeError: Exception? = null
         var uploadError: Exception? = null
         var favoritesValue = emptyList<CloudFavorite>()
+        var folderValue: List<FavoriteFolder>? = emptyList()
+        var beforeFolderReturn: (() -> Unit)? = null
+        override fun favoriteFolders(credentials: AccountCredentials, ownerId: String, shelf: List<CloudFavorite>): List<FavoriteFolder> {
+            assertEquals(profileValue.id, ownerId)
+            beforeFolderReturn?.invoke()
+            return folderValue ?: throw java.io.IOException("unavailable")
+        }
         var historyValue = emptyList<CloudProgress>()
         var reservationsValue = emptyList<CloudReservation>()
         var setFavoriteCalls = 0
@@ -1123,6 +1131,54 @@ class AccountRepositoryTest {
         assertNull(repo.state.value.favoriteRemovalIssue)
     }
 
+    @Test fun confirmedRemovalClearsEveryOldMembershipBeforeReaddingWithoutReadingFoldersAgain() = runTest {
+        val store = signedStore()
+        val other = CloudFavorite(Series("7300000000000000002", "另一部"), 1699999999999)
+        val original = listOf(CloudFavorite(series, 1700000000000), other)
+        val folders = listOf(
+            FavoriteFolder("32", "喜欢", setOf(card.id, other.series.id)),
+            FavoriteFolder("33", "周末", setOf(card.id), partial = true),
+        )
+        val api = Gateway().apply {
+            favoritesValue = original
+            folderValue = folders
+            applyFavorite = false
+        }
+        val repo = repository(store, api)
+        runCurrent()
+        assertEquals(folders, repo.state.value.favoriteFolders)
+        api.beforeFolderReturn = { fail("Write confirmation must not fetch folders") }
+        api.beforeFavoriteWrite = { api.favoritesValue = listOf(other) }
+        repo.setFavorite(card, false)
+        runCurrent()
+        val expected = listOf(folders[0].copy(seriesIds = setOf(other.series.id)), folders[1].copy(seriesIds = emptySet()))
+        assertEquals(expected, repo.state.value.favoriteFolders)
+        assertEquals(expected, store.value.accounts.getValue(uid).favoriteFolders)
+        api.beforeFavoriteWrite = { api.favoritesValue = original }
+        repo.setFavorite(card, true)
+        runCurrent()
+        assertEquals(2, api.setFavoriteCalls)
+        assertTrue(repo.state.value.favorites.any { it.card.id == card.id })
+        assertEquals(expected, repo.state.value.favoriteFolders)
+    }
+
+    @Test fun preflightNoticesAnExternalRemovalBeforeReaddingToTheShelf() = runTest {
+        val folder = FavoriteFolder("32", "喜欢", setOf(card.id))
+        val api = Gateway().apply {
+            favoritesValue = listOf(CloudFavorite(series, 1700000000000))
+            folderValue = listOf(folder)
+        }
+        val repo = repository(signedStore(), api)
+        runCurrent()
+        assertEquals(listOf(folder), repo.state.value.favoriteFolders)
+        api.favoritesValue = emptyList()
+        repo.setFavorite(card, true)
+        runCurrent()
+        assertEquals(1, api.setFavoriteCalls)
+        assertEquals(card.id, repo.state.value.favorites.single().card.id)
+        assertEquals(listOf(folder.copy(seriesIds = emptySet())), repo.state.value.favoriteFolders)
+    }
+
     @Test fun hiddenRemovalSurvivesRefreshAndRestartUntilExplicitlyFavoritedAgain() = runTest {
         for (stillOnShelf in listOf(true, false)) {
             val store = signedStore(); val api = Gateway().apply { applyFavorite = false }
@@ -1171,13 +1227,16 @@ class AccountRepositoryTest {
     }
 
     @Test fun recheckingAnEventuallyRemovedFavoriteClosesThePromptWithoutAnotherWrite() = runTest {
-        val api = Gateway().apply { applyFavorite = false }
+        val folder = FavoriteFolder("32", "喜欢", setOf(card.id))
+        val api = Gateway().apply { applyFavorite = false; folderValue = listOf(folder) }
         val repo = attemptRemoval(signedStore(), api)
         val issue = requireNotNull(repo.state.value.favoriteRemovalIssue)
+        assertEquals(listOf(folder), repo.state.value.favoriteFolders)
         api.favoritesValue = emptyList()
         repo.resolveFavorite(card.id, issue); runCurrent()
         assertNull(repo.state.value.favoriteRemovalIssue)
         assertTrue(repo.state.value.favorites.isEmpty())
+        assertEquals(listOf(folder.copy(seriesIds = emptySet())), repo.state.value.favoriteFolders)
         assertTrue(repo.state.value.favoriteUncertainIds.isEmpty())
         assertTrue(repo.state.value.hiddenFavoriteIds.isEmpty())
         assertEquals(1, api.setFavoriteCalls)
@@ -1291,6 +1350,87 @@ class AccountRepositoryTest {
         repo.refresh(); runCurrent()
         assertEquals(corrected, store.value.accounts.getValue(uid).favorites.single())
         assertEquals(0, api.setFavoriteCalls)
+    }
+
+    @Test fun readsAnEmptyFolderEvenWithoutAnyFavoritesAndPreservesItOffline() = runTest {
+        val folder = FavoriteFolder("32", "周末", emptySet())
+        val api = Gateway().apply { folderValue = listOf(folder) }
+        val repo = repository(signedStore(), api)
+        runCurrent()
+        assertTrue(repo.state.value.favorites.isEmpty())
+        assertEquals(listOf(folder), repo.state.value.favoriteFolders)
+        api.folderValue = null
+        repo.refresh(); runCurrent()
+        assertTrue(repo.state.value.foldersUnavailable)
+        assertEquals(listOf(folder), repo.state.value.favoriteFolders)
+        api.folderValue = emptyList()
+        repo.refresh(); runCurrent()
+        assertFalse(repo.state.value.foldersUnavailable)
+        assertTrue(repo.state.value.favoriteFolders.isEmpty())
+    }
+
+    @Test fun aFailedDetailReadKeepsOnlyPriorMembersStillOnTheShelfAndAConfirmedEmptyClearsThem() = runTest {
+        val folder = FavoriteFolder("32", "周末", setOf(card.id))
+        val store = signedStore()
+        val api = Gateway().apply {
+            favoritesValue = listOf(CloudFavorite(series, 1700000000000))
+            folderValue = listOf(folder)
+        }
+        val repo = repository(store, api)
+        runCurrent()
+        val unavailable = folder.copy(seriesIds = emptySet(), partial = true, detailUnavailable = true)
+        api.folderValue = listOf(unavailable)
+        repo.refresh(); runCurrent()
+        assertEquals(setOf(card.id), repo.state.value.favoriteFolders.single().seriesIds)
+        assertTrue(repo.state.value.favoriteFolders.single().partial)
+        val restored = AccountDiskCodec.decode(AccountDiskCodec.encode(store.value)).accounts.getValue(uid)
+        assertEquals(repo.state.value.favoriteFolders, restored.favoriteFolders)
+        api.folderValue = listOf(folder.copy(seriesIds = emptySet()))
+        repo.refresh(); runCurrent()
+        assertEquals(folder.copy(seriesIds = emptySet()), repo.state.value.favoriteFolders.single())
+        assertEquals(1, repo.state.value.favorites.size)
+    }
+
+    @Test fun foldersSurviveOfflineRefreshAndAreNeverShownToGuestsOrWrittenToTheServer() = runTest {
+        val folder = FavoriteFolder("32", "喜欢", setOf(card.id))
+        val store = signedStore()
+        val api = Gateway().apply {
+            favoritesValue = listOf(CloudFavorite(series, 1700000000000))
+            folderValue = listOf(folder)
+        }
+        val repo = repository(store, api)
+        runCurrent()
+        assertEquals(listOf(folder), repo.state.value.favoriteFolders)
+        assertEquals(listOf(folder), AccountDiskCodec.decode(AccountDiskCodec.encode(store.value)).accounts.getValue(uid).favoriteFolders)
+        api.folderValue = null
+        repo.refresh(); runCurrent()
+        assertEquals(listOf(folder), repo.state.value.favoriteFolders)
+        assertTrue(repo.state.value.foldersUnavailable)
+        assertNull(repo.state.value.favoritesError)
+        assertEquals(card.id, repo.state.value.favorites.single().card.id)
+        repo.logout(); runCurrent()
+        assertTrue(repo.state.value.favoriteFolders.isEmpty())
+        assertEquals(0, api.setFavoriteCalls)
+    }
+
+    @Test fun optionalFoldersNeverDelayTheShelfOrReturnAfterLogout() = runTest {
+        val store = signedStore()
+        val api = Gateway().apply {
+            favoritesValue = listOf(CloudFavorite(series, 1700000000000))
+            folderValue = listOf(FavoriteFolder("32", "喜欢", setOf(card.id)))
+        }
+        val repo = repository(store, api)
+        var reached = false
+        api.beforeFolderReturn = {
+            assertEquals(card.id, repo.state.value.favorites.single().card.id)
+            reached = true
+            repo.logout()
+        }
+        runCurrent()
+        assertTrue(reached)
+        assertNull(repo.state.value.profile)
+        assertTrue(repo.state.value.favoriteFolders.isEmpty())
+        assertTrue(repo.state.value.favorites.isEmpty())
     }
 
     @Test fun oldFavoriteListReadCannotOverrideAConfirmedNewShelf() = runTest {

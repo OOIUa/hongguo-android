@@ -5,6 +5,8 @@ import android.content.res.Configuration
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
@@ -12,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -24,7 +27,12 @@ import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.hongguo.account.AccountSection
+import com.hongguo.account.AccountSessionStatus
+import com.hongguo.account.AccountState
 import com.hongguo.account.AccountViewModel
+import com.hongguo.account.protocol.CloudProfile
+import com.hongguo.account.protocol.FavoriteFolder
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -96,6 +104,87 @@ class LibraryFlowTest {
 @RunWith(AndroidJUnit4::class)
 class ChaseFavoritesUiTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test fun syncedFolderFiltersOnlyTheActiveAccountsShelfAndResetsOnAccountChange() {
+        val provider = ViewModelProvider(compose.activity)
+        val model = compose.runOnIdle { provider[HongguoViewModel::class.java] }
+        val account = compose.runOnIdle { provider[AccountViewModel::class.java] }
+        val local = LibraryEntry(DramaCard("301", "本机收藏", "", 10, ""), updatedAt = 3)
+        val cloud = LibraryEntry(DramaCard("302", "分组内作品", "", 20, ""), updatedAt = 2)
+        val folder = FavoriteFolder("12", "周末", setOf("301", "302"))
+        val active = mutableStateOf("101")
+        val history = mutableStateOf(false)
+        compose.setContent {
+            val state = HongguoUiState(historyOwnerId = active.value, chaseFavorites = LibraryCodec.mergedFavorites(
+                listOf(local), if (active.value == "101") listOf(cloud) else emptyList()))
+            val synced = AccountState(profile = CloudProfile("101", "测试"), sessionStatus = AccountSessionStatus.LOGGED_IN,
+                favorites = listOf(cloud), favoriteFolders = listOf(folder))
+            HongguoTheme(applyToWindow = false) {
+                val filter = rememberFavoriteFolderFilter(active.value, synced, state.historyOwnerId)
+                CinemaChasePage(state, model, synced, account, owner = active.value, folderFilter = filter,
+                    history = history.value, managing = true,
+                    columns = 3, historyById = emptyMap(), listState = rememberLazyListState(), accountAction = null,
+                    onAccountAction = {}, onConfirmClearFavorites = {})
+            }
+        }
+        compose.onNodeWithTag("favorite_folder_all").assertTextContains("全部收藏 2")
+        compose.onNodeWithTag("favorite_folder_12").assertTextContains("1").performClick()
+        compose.onNodeWithText("周末（1）").assertExists()
+        compose.onNodeWithText("本机收藏").assertDoesNotExist()
+        compose.onNodeWithTag("favorite_item_0").assertTextContains("分组内作品")
+        compose.onNodeWithTag("favorite_remove_0").assertDoesNotExist()
+        compose.onNodeWithText("请在「全部收藏」中管理收藏").assertExists()
+        compose.onNodeWithTag("favorite_folder_all").performClick()
+        compose.onNodeWithText("全部收藏（2）").assertExists()
+        compose.onNodeWithTag("favorite_remove_0").assertExists()
+        compose.onNodeWithTag("favorite_folder_12").performClick()
+        compose.runOnIdle { history.value = true }
+        compose.onNodeWithTag("favorite_folders").assertDoesNotExist()
+        compose.runOnIdle { history.value = false; active.value = "102" }
+        compose.onNodeWithTag("favorite_folders").assertDoesNotExist()
+        compose.onNodeWithText("全部收藏（1）").assertExists()
+        compose.onNodeWithText("本机收藏").assertExists()
+    }
+
+    @Test fun cloudShelfFiltersBySessionAndDistinguishesEmptyAndPartialFolders() {
+        val account = compose.runOnIdle { ViewModelProvider(compose.activity)[AccountViewModel::class.java] }
+        val first = LibraryEntry(DramaCard("301", "全部可见", "", 10, ""))
+        val second = LibraryEntry(DramaCard("302", "周末可见", "", 20, ""))
+        val folder = FavoriteFolder("12", "周末", setOf("302", "999"))
+        val state = mutableStateOf(AccountState(profile = CloudProfile("101", "测试"),
+            sessionStatus = AccountSessionStatus.LOGGED_IN, favorites = listOf(first, second),
+            favoriteFolders = listOf(folder)))
+        compose.setContent {
+            val current = state.value
+            val filter = rememberFavoriteFolderFilter(current.profile?.id, current)
+            HongguoTheme(applyToWindow = false) {
+                LazyColumn {
+                    cloudLibraryItems(current, account, {}, { fail("Read-only folder") }, filter)
+                }
+            }
+        }
+        compose.onNodeWithTag("favorite_folder_all").assertIsSelected()
+        compose.onNodeWithTag("account_favorite_remove_302").assertExists()
+        compose.onNodeWithTag("favorite_folder_12").assertTextContains("1").performClick()
+        compose.onNodeWithTag("account_entry_301").assertDoesNotExist()
+        compose.onNodeWithTag("account_entry_302").assertExists()
+        compose.onNodeWithTag("account_favorite_remove_302").assertDoesNotExist()
+        val empty = folder.copy(seriesIds = emptySet())
+        compose.runOnIdle { state.value = state.value.copy(favoriteFolders = listOf(empty)) }
+        compose.onNodeWithTag("favorite_folder_12").assertTextContains("0")
+        compose.onNodeWithText("这个收藏夹是空的").assertExists()
+        compose.runOnIdle { state.value = state.value.copy(favoriteFolders = listOf(empty.copy(partial = true))) }
+        compose.onNodeWithTag("favorite_folder_12").assertTextContains("可见 0")
+        compose.onNodeWithText("这个收藏夹的作品尚未同步完整").assertExists()
+        compose.onNodeWithText("这个收藏夹是空的").assertDoesNotExist()
+        compose.runOnIdle { state.value = state.value.copy(profile = CloudProfile("102", "其他账号")) }
+        compose.onNodeWithTag("favorite_folder_all").assertIsSelected()
+        compose.onNodeWithTag("account_entry_301").assertExists()
+        compose.runOnIdle { state.value = state.value.copy(selectedSection = AccountSection.LIKES) }
+        compose.onNodeWithTag("favorite_folders").assertDoesNotExist()
+        compose.runOnIdle { state.value = state.value.copy(selectedSection = AccountSection.RESERVATIONS) }
+        compose.onNodeWithTag("favorite_folders").assertDoesNotExist()
+    }
 
     @Test fun portraitHistoryPlacesThreePostersPerRowAndKeepsProgressAndRemoval() {
         val provider = ViewModelProvider(compose.activity)

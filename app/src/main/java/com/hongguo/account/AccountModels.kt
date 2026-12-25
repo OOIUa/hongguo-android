@@ -3,6 +3,7 @@ package com.hongguo.account
 import com.hongguo.account.protocol.AccountCredentials
 import com.hongguo.account.protocol.CloudProfile
 import com.hongguo.account.protocol.CloudStats
+import com.hongguo.account.protocol.FavoriteFolder
 import com.hongguo.account.protocol.WebsiteProfile
 import com.hongguo.android.DramaCard
 import com.hongguo.android.LibraryEntry
@@ -32,6 +33,8 @@ data class AccountState(
     val phoneMasked: String = "",
     val history: List<LibraryEntry> = emptyList(),
     val favorites: List<LibraryEntry> = emptyList(),
+    val favoriteFolders: List<FavoriteFolder> = emptyList(),
+    val foldersUnavailable: Boolean = false,
     val likes: List<LibraryEntry> = emptyList(),
     val stats: CloudStats? = null,
     val reservations: List<LibraryEntry> = emptyList(),
@@ -82,6 +85,7 @@ internal data class FavoriteAttempt(val add: Boolean, val startedAt: Long)
 internal data class AccountCache(
     val history: List<LibraryEntry> = emptyList(),
     val favorites: List<LibraryEntry> = emptyList(),
+    val favoriteFolders: List<FavoriteFolder> = emptyList(),
     val likes: List<LibraryEntry> = emptyList(),
     val reservations: List<LibraryEntry> = emptyList(),
     val reservationOnlineIds: Set<String> = emptySet(),

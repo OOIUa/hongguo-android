@@ -102,6 +102,7 @@ internal fun AccountScreen(
     val state by accountModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val ownerKey = accountModel.ownerKey
+    val folderFilter = rememberFavoriteFolderFilter(ownerKey, state)
     val sessionKey = accountModel.sessionKey
     val sessionStatus = state.sessionStatus
     val signedIn = sessionStatus == AccountSessionStatus.LOGGED_IN && state.profile != null
@@ -220,6 +221,7 @@ internal fun AccountScreen(
                 accountModel = accountModel,
                 onOpenLibrary = onOpenLibrary,
                 onRemove = { removeTarget = it },
+                folderFilter = folderFilter,
                 showHeaderRefresh = false,
                 horizontalPadding = 16.dp,
             )

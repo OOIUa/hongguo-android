@@ -330,6 +330,14 @@ class CloudAccountClient internal constructor(
         return light
     }
 
+    /** Only the verified current profile can be the target of a folder detail read. */
+    internal fun favoriteFolders(credentials: AccountCredentials, ownerId: String, shelf: List<CloudFavorite>): List<FavoriteFolder> {
+        require(validBusinessAccountId(ownerId))
+        return FavoriteFolderReader(ownerId, shelf) { path, request ->
+            json(credentials, path, body = request.toString().toByteArray(), gzip = true)
+        }.read()
+    }
+
     fun favorites(credentials: AccountCredentials): List<CloudFavorite> {
         val shelf = favoriteShelf(credentials)
         val missing = shelf.take(FAVORITE_DETAIL_LIMIT)

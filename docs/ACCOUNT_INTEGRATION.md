@@ -36,6 +36,27 @@ Android Keystore AES-GCM 保护账号文件，AtomicFile 原子落盘，Android 
 - 收藏卡的已发布集数优先读取 `chapter_number`，缺失或无效时再读取 `episode_cnt`、`episode_count`。实测《墨战》目录共 167 集，`drama_chapter_number` 仍为 300，因此不用该字段推断已发布集数。正常刷新可校正此前缓存的数值。
 - 各列表独立处理错误，网络失败保留同一账号上次成功读取的数据；旧账号迟到结果不能进入新账号。
 
+### 自定义收藏夹（只读）
+
+2026-12-25 在 OPPO PCGM00（Android 11、官方红果 7.4.9.32）核对了「我的 → 收藏 → 收藏夹」中的空夹和非空私密夹。网络层只记录连接时间、方向、协议和长度。路径来自客户端请求日志，字段和类型来自客户端的请求、响应模型。验证记录不含凭据、账号 ID、真实收藏夹名称和作品 ID。2026-12-14 已确认目录请求使用 gzip JSON。独立版两条读取路径都发送 gzip JSON。
+
+| 操作 | 请求路径 | 官方客户端观察到的参数 |
+| --- | --- | --- |
+| 目录 | `POST /reading/distribution/bookshelf_folder/list/v1/` | `count=-1, has_detail=false, offset=0, preview_items_limit=-1` |
+| 目录预览 | 同上 | `count=20, has_detail=true, offset=0, preview_items_limit=4` |
+| 成员 | `POST /reading/distribution/bookshelf_folder/detail/v1/` | `folder_id, target_id, limit=-1, has_detail=false, offset=0` |
+| 分页详情 | 同上 | `folder_id, target_id, limit=20, has_detail=true`，本次 `offset` 依次为 0、20 |
+
+- 目录数据位于 `data.folders`，另有 `folder_count`、`has_more` 和 `next_offset`。详情的 `data` 直接对应单个收藏夹。两种响应通过数字 `folder_id` 匹配，保留 64 位精度。详情中的 `target_id` 请求字段为数字字符串，独立版取已验证的当前账号业务 ID。
+- 空夹在目录中缺省成员数组，详情中是空数组。两处 `item_count=0`、`has_more=false`、`has_all_items=false`。空夹和空目录分别处理，账号没有已收藏作品时仍读取目录。
+- 在官方端新建私密夹并选入 23 部已收藏漫剧。轻量目录和轻量详情各返回全部 23 个成员 ID，目录预览只返回前 4 个。三种响应的 `has_all_items` 和夹内 `has_more` 均为 false，需用去重后的成员数核对 `item_count`。
+- 添加后和重新打开后，详细页均先返回 20 条（`has_more=true, next_offset=20`），再返回 3 条（`has_more=false, next_offset=0`）。两页的 `item_count` 都是 23，合并顺序与轻量结果一致，页间无重复。复验时 23 条的 `book_type` 均为 2，`item_id` 均与 `video_detail.video_data.series_id` 相同。
+- 独立版先刷新普通片单，目录已有完整成员时免查详情。否则按收藏夹 ID 单独查成员。轻量结果不足且没有后续游标时，从头读取完整分页，重新统计成员。只按 `items[].item_id` 匹配当前云收藏中的作品，排除纯帖子。沿用每账号 200 部收藏的本地上限，超出范围或未读全时显示可见数量。
+- 目录不完整时保留同一账号上次的目录。单夹详情失败、翻页时总数改变、游标不前进或末页去重后数量不足时，保留该夹仍在收藏中的缓存记录并标记未读全。一次刷新合计最多读取 50 页。切换账号或收藏发生变化后丢弃旧响应。
+- 「片单 → 收藏」和账号云片单都支持分组筛选。分组内只读，须切换「全部收藏」才能管理收藏。确认取消后清除旧分组关系，重新收藏不恢复旧分组。没有创建、修改或删除云端收藏夹的请求。
+
+测试结束后只删除了官方端临时私密夹，回读目录和「全部」确认原夹、收藏数量、作品及顺序均未变。独立版按实测结构使用合成 ID 验证解析、分页及失败恢复，未用真实账号在独立版端到端核对。
+
 ## 写回与同步
 
 片单合并展示本机和当前账号的收藏。未登录时收藏保存在本机，登录后新增收藏写入账号。云端写入前读取列表，写入仅提交一次，随后回读。响应不确定时保留待核对状态，「核对云端」只读取列表，不自动重放收藏写入。
