@@ -3,7 +3,7 @@ package com.hongguo.android
 
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
-import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
@@ -34,7 +34,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class PlayerAspectModeTest {
-    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+    @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
     @Test fun moreMenuResizesTheSamePlayerAndKeepsZoomAcrossEpisodes() =
         exerciseMode(PlayerAspectMode.ZOOM, RESIZE_MODE_ZOOM, landscape = false)
@@ -45,22 +45,79 @@ class PlayerAspectModeTest {
     @Test fun portraitFillStretchesTheWholeFrameAcrossEpisodes() =
         exerciseMode(PlayerAspectMode.FILL, RESIZE_MODE_FILL, landscape = false)
 
-    private fun exerciseMode(mode: PlayerAspectMode, resizeMode: Int, landscape: Boolean) {
+    @Test fun leavingFullscreenRestoresPortraitWithoutLosingLandscapeZoom() = withPlayer(landscape = false) {
+        val player = checkPicture("1", RESIZE_MODE_FIT)
+        fun fullScreen(enabled: Boolean, expected: Int) {
+            compose.onNodeWithTag(if (enabled) "player_full_screen" else "player_exit_full_screen")
+                .assertIsDisplayed().performClick()
+            awaitOrientation(enabled)
+            assertSame(player, checkPicture("1", expected))
+        }
+        fun choose(current: String, next: String) {
+            compose.onNodeWithTag("player_more").performClick()
+            compose.onNodeWithTag("player_aspect_$current").performScrollTo().assertIsSelected()
+            compose.onNodeWithTag("player_aspect_$next").performScrollTo().performClick().assertIsSelected()
+            closeMore()
+        }
+
+        fullScreen(true, RESIZE_MODE_FIT)
+        choose("fit", "zoom")
+        assertSame(player, checkPicture("1", RESIZE_MODE_ZOOM))
+        fullScreen(false, RESIZE_MODE_FIT)
+        choose("fit", "fill")
+        assertSame(player, checkPicture("1", RESIZE_MODE_FILL))
+        fullScreen(true, RESIZE_MODE_ZOOM)
+        fullScreen(false, RESIZE_MODE_FILL)
+        assertRestored(portrait = PlayerAspectMode.FILL, landscape = PlayerAspectMode.ZOOM)
+    }
+
+    private fun exerciseMode(mode: PlayerAspectMode, resizeMode: Int, landscape: Boolean) = withPlayer(landscape) { nextEpisode ->
+        val player = checkPicture("1", RESIZE_MODE_FIT)
+        val more = compose.onNodeWithTag("player_more")
+        val fit = compose.onNodeWithTag("player_aspect_fit")
+        val choice = compose.onNodeWithTag("player_aspect_${mode.key}")
+        more.assertIsDisplayed().performClick()
+        fit.performScrollTo().assertIsDisplayed().assertIsSelected()
+        choice.performScrollTo().assertIsDisplayed().performClick().assertIsSelected()
+        assertSame(player, checkPicture("1", resizeMode))
+        if (landscape) assertRestored(landscape = mode) else assertRestored(portrait = mode)
+        closeMore()
+
+        nextEpisode()
+        assertSame(player, checkPicture("2", resizeMode))
+        more.assertIsDisplayed().performClick()
+        choice.performScrollTo().assertIsDisplayed().assertIsSelected()
+        fit.performScrollTo().assertIsDisplayed().performClick().assertIsSelected()
+        assertSame(player, checkPicture("2", RESIZE_MODE_FIT))
+        assertRestored()
+    }
+
+    private fun closeMore() {
+        compose.onNodeWithContentDescription("关闭").performScrollTo().performClick()
+        compose.onNodeWithTag("player_more_sheet").assertDoesNotExist()
+    }
+
+    private fun awaitOrientation(landscape: Boolean) {
+        val expected = if (landscape) Configuration.ORIENTATION_LANDSCAPE else Configuration.ORIENTATION_PORTRAIT
+        compose.waitUntil(8_000) { compose.activity.resources.configuration.orientation == expected }
+        compose.waitForIdle()
+    }
+
+    private fun withPlayer(landscape: Boolean, block: (nextEpisode: () -> Unit) -> Unit) {
         val originalOrientation = compose.activity.requestedOrientation
         val preferences = compose.activity.getSharedPreferences(ThemePreferences.FILE, 0)
-        val key = "player_aspect_mode"
-        val previous = preferences.getString(key, null)
+        val previous = listOf("player_aspect_mode", "player_aspect_mode_portrait").associateWith {
+            preferences.getString(it, null)
+        }
         val file = File.createTempFile("player-aspect", ".mp4", compose.activity.cacheDir)
         try {
             compose.activityRule.scenario.onActivity {
                 it.requestedOrientation = if (landscape) ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
                     else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
             }
-            val expected = if (landscape) Configuration.ORIENTATION_LANDSCAPE else Configuration.ORIENTATION_PORTRAIT
-            compose.waitUntil(8_000) { compose.activity.resources.configuration.orientation == expected }
+            awaitOrientation(landscape)
             writeDownloadFixtureMp4(file)
-            preferences.edit().remove(key).apply()
-            val model = compose.runOnIdle { ViewModelProvider(compose.activity)[HongguoViewModel::class.java] }
+            preferences.edit().apply { previous.keys.forEach { remove(it) } }.apply()
             val episodes = (1..2).map { Episode("aspect-$it", it, "第 $it 集") }
             val state = mutableStateOf(HongguoUiState(
                 detail = DramaDetail("aspect", "画面比例测试", "", "", episodes),
@@ -68,37 +125,26 @@ class PlayerAspectModeTest {
                 video = PreparedVideo(episodes.first().id, file.absolutePath, 1),
                 firstFrameRendered = true, danmaku = DanmakuSettings(enabled = false),
             ))
-            compose.setContent {
-                HongguoTheme(applyToWindow = false) {
-                    val mode = model.state.collectAsState().value.playerAspectMode
-                    EpisodePlayerScreen(state.value.copy(playerAspectMode = mode), model)
+            compose.activityRule.scenario.onActivity { activity ->
+                val model = ViewModelProvider(activity)["aspect-test", HongguoViewModel::class.java]
+                activity.setContent {
+                    HongguoTheme(applyToWindow = false) {
+                        val settings = model.state.collectAsState().value
+                        EpisodePlayerScreen(state.value.copy(
+                            portraitAspectMode = settings.portraitAspectMode,
+                            landscapeAspectMode = settings.landscapeAspectMode,
+                        ), model)
+                    }
                 }
             }
-
-            val player = checkPicture("1", RESIZE_MODE_FIT)
-            val more = compose.onNodeWithTag("player_more")
-            val fit = compose.onNodeWithTag("player_aspect_fit")
-            val choice = compose.onNodeWithTag("player_aspect_${mode.key}")
-            more.assertIsDisplayed().performClick()
-            fit.performScrollTo().assertIsDisplayed().assertIsSelected()
-            choice.performScrollTo().assertIsDisplayed().performClick().assertIsSelected()
-            assertSame(player, checkPicture("1", resizeMode))
-            assertRestored(mode)
-            compose.onNodeWithContentDescription("关闭").performScrollTo().performClick()
-            compose.onNodeWithTag("player_more_sheet").assertDoesNotExist()
-
-            compose.runOnIdle {
-                state.value = state.value.copy(episodePosition = 1, episodeTransitionToken = 1,
-                    video = PreparedVideo(episodes.last().id, file.absolutePath, 2))
+            block {
+                compose.runOnIdle {
+                    state.value = state.value.copy(episodePosition = 1, episodeTransitionToken = 1,
+                        video = PreparedVideo(episodes.last().id, file.absolutePath, 2))
+                }
             }
-            assertSame(player, checkPicture("2", resizeMode))
-            more.assertIsDisplayed().performClick()
-            choice.performScrollTo().assertIsDisplayed().assertIsSelected()
-            fit.performScrollTo().assertIsDisplayed().performClick().assertIsSelected()
-            assertSame(player, checkPicture("2", RESIZE_MODE_FIT))
-            assertRestored(PlayerAspectMode.FIT)
         } finally {
-            preferences.edit().putString(key, previous).apply()
+            preferences.edit().apply { previous.forEach { (key, value) -> putString(key, value) } }.apply()
             file.delete()
             compose.activityRule.scenario.onActivity { it.requestedOrientation = originalOrientation }
         }
@@ -134,12 +180,16 @@ class PlayerAspectModeTest {
         }
     }
 
-    private fun assertRestored(expected: PlayerAspectMode) = compose.runOnIdle {
+    private fun assertRestored(
+        portrait: PlayerAspectMode = PlayerAspectMode.FIT,
+        landscape: PlayerAspectMode = PlayerAspectMode.FIT,
+    ) = compose.runOnIdle {
         val store = ViewModelStore()
         try {
             val factory = ViewModelProvider.AndroidViewModelFactory(compose.activity.application)
             val reopened = ViewModelProvider(store, factory)[HongguoViewModel::class.java]
-            assertEquals(expected, reopened.state.value.playerAspectMode)
+            assertEquals(portrait, reopened.state.value.portraitAspectMode)
+            assertEquals(landscape, reopened.state.value.landscapeAspectMode)
         } finally { store.clear() }
     }
 }

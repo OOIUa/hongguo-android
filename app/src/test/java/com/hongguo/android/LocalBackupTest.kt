@@ -20,6 +20,20 @@ class LocalBackupTest {
         assertEquals(empty, LocalBackup.read(empty.encode().inputStream()))
     }
 
+    @Test fun aspectChoicesRoundTripIndependentlyAndLegacyZoomOnlyAppliesInLandscape() {
+        val source = backup.copy(settings = BackupSettings(HongguoUiState(
+            landscapeAspectMode = PlayerAspectMode.ZOOM, portraitAspectMode = PlayerAspectMode.FILL,
+        )))
+        val bytes = source.encode()
+        assertEquals(source, LocalBackup.read(bytes.inputStream()))
+        val root = Json.parseObject(bytes.decodeToString())
+        val encoded = requireNotNull(Json.optObj(root["settings"]))
+        assertEquals("zoom", encoded["aspect"])
+        assertEquals("fill", encoded.remove("portraitAspect"))
+        val legacy = LocalBackup.read(Json.stringify(root).byteInputStream())
+        assertEquals(source.copy(settings = source.settings.copy(portraitAspect = PlayerAspectMode.FIT)), legacy)
+    }
+
     @Test fun excludesPathsUrlSecretsAccountAndSearchMetadata() {
         val local = row.copy(card = card.copy(cover = "content://hidden/phone/path"))
         val other = row.copy(card = card.copy(cover = "https://example.com/cover.jpg?token=hidden#secret"))
@@ -47,6 +61,9 @@ class LocalBackupTest {
             Json.stringify(root + ("version" to 2)),
             Json.stringify(root + ("reservations" to listOf(mapOf("id" to "1")))),
             Json.stringify(root + ("library" to mapOf("history" to listOf("not a row")))),
+            Json.stringify(root + ("settings" to (settings.encode() + ("portraitAspect" to "unknown")))),
+            Json.stringify(root + ("settings" to (settings.encode() + ("portraitAspect" to null)))),
+            Json.stringify(root + ("settings" to (settings.encode() - "portraitAspect" + ("unexpected" to true)))),
             json.replace("720p", "unrecognized"),
             json.replace("https://example.com/cover.jpg", "file:///data/private.png"),
             json.replace(row.episodeId, "../bad-path"),

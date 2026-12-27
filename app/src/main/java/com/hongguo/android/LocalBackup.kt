@@ -53,7 +53,8 @@ internal data class BackupSettings(
     val popup: PlaybackSpeedStyle,
     val speed: Float,
     val quality: String,
-    val aspect: PlayerAspectMode,
+    val landscapeAspect: PlayerAspectMode,
+    val portraitAspect: PlayerAspectMode,
     val framing: FeedFraming,
     val autoNext: Boolean,
     val muted: Boolean,
@@ -63,7 +64,8 @@ internal data class BackupSettings(
 ) {
     constructor(state: HongguoUiState) : this(
         state.themeStyle, state.themeMode ?: ThemeMode.SYSTEM, state.playbackSpeedStyle,
-        state.playbackSpeed, state.playbackQuality, state.playerAspectMode, state.feedFraming,
+        state.playbackSpeed, state.playbackQuality, state.landscapeAspectMode, state.portraitAspectMode,
+        state.feedFraming,
         state.autoPlayNext, state.defaultMuted, state.landscapeStatusAlwaysVisible,
         state.danmaku.enabled, state.danmaku.mergeDuplicates,
     )
@@ -74,7 +76,8 @@ internal data class BackupSettings(
         model.setPlaybackSpeedStyle(popup)
         model.setPlaybackSpeed(speed)
         model.setDefaultPlaybackQuality(quality)
-        model.setPlayerAspectMode(aspect)
+        model.setPlayerAspectMode(landscapeAspect, landscape = true)
+        model.setPlayerAspectMode(portraitAspect, landscape = false)
         model.setFeedFraming(framing)
         model.setAutoPlayNext(autoNext)
         model.setDefaultMuted(muted)
@@ -84,7 +87,8 @@ internal data class BackupSettings(
 
     fun encode() = mapOf(
         "theme" to theme.key, "mode" to mode.key, "popup" to popup.key, "speed100" to (speed * 100).roundToLong(),
-        "quality" to quality, "aspect" to aspect.key, "framing" to framing.key, "autoNext" to autoNext,
+        "quality" to quality, "aspect" to landscapeAspect.key, "portraitAspect" to portraitAspect.key,
+        "framing" to framing.key, "autoNext" to autoNext,
         "muted" to muted, "landscapeStatus" to landscapeStatus,
         "danmaku" to danmaku, "mergeDanmaku" to mergeDanmaku,
     )
@@ -97,6 +101,7 @@ internal data class BackupSettings(
             requireNotNull(normalizedPlaybackSpeed((row["speed100"] as Long) / 100f)),
             PlaybackQualities.first { it == row["quality"] },
             PlayerAspectMode.entries.first { it.key == row["aspect"] },
+            PlayerAspectMode.entries.first { it.key == row["portraitAspect"] },
             FeedFraming.entries.first { it.key == row["framing"] },
             row["autoNext"] as Boolean, row["muted"] as Boolean, row["landscapeStatus"] as Boolean,
             row["danmaku"] as Boolean, row["mergeDanmaku"] as Boolean,
@@ -166,8 +171,10 @@ internal data class LocalBackup(
             require(root["format"] == FORMAT && root["version"] == VERSION)
             val library = LibraryCodec.decodeChecked(Json.stringify(root["library"]))
             val reservations = LocalReservationFile.decode(Json.stringify(mapOf("entries" to root["reservations"])))
-            val backup = LocalBackup(library, reservations.entries,
-                BackupSettings.decode(root["settings"] as Map<*, *>), root["createdAt"] as Long)
+            // Older backups have one shared aspect. Keep it for landscape only, just like app upgrades.
+            val settings = requireNotNull(Json.optObj(root["settings"]))
+            if ("portraitAspect" !in settings) settings["portraitAspect"] = PlayerAspectMode.FIT.key
+            val backup = LocalBackup(library, reservations.entries, BackupSettings.decode(settings), root["createdAt"] as Long)
             // The local codecs tolerate legacy and damaged rows. Refuse lossy or unexpected input here.
             require(backup.createdAt > 0 && backup.payload() == root)
             return backup

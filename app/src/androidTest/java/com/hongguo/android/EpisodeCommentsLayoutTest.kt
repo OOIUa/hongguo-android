@@ -386,7 +386,8 @@ class EpisodeCommentsLayoutTest {
         val state = HongguoUiState(
             detail = detail,
             playerOpen = true,
-            playerAspectMode = PlayerAspectMode.ZOOM,
+            portraitAspectMode = PlayerAspectMode.ZOOM,
+            landscapeAspectMode = PlayerAspectMode.ZOOM,
             firstFrameRendered = true,
             video = PreparedVideo(episode.id, media.absolutePath, 1),
             danmaku = DanmakuSettings(enabled = false),

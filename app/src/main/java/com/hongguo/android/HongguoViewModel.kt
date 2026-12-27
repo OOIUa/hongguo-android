@@ -50,6 +50,9 @@ internal val libraryPersistence = CoroutineScope(SupervisorJob() + Dispatchers.I
 
 private const val PERIODIC_CHECKPOINT_INTERVAL_MS = 10_000L
 private const val PERIODIC_CLOUD_REPORT_INTERVAL_MS = 15_000L
+// Keep the old shared choice for landscape so portrait starts with an uncropped frame.
+private const val PREF_LANDSCAPE_ASPECT = "player_aspect_mode"
+private const val PREF_PORTRAIT_ASPECT = "player_aspect_mode_portrait"
 
 internal fun isPeriodicSaveDue(lastAtMs: Long, nowMs: Long, intervalMs: Long): Boolean =
     lastAtMs == 0L || nowMs < lastAtMs || nowMs - lastAtMs >= intervalMs
@@ -191,7 +194,8 @@ data class HongguoUiState(
     /** 长按手势锁定的倍速，仅在本次播放会话内有效，不随 [playbackSpeed] 持久化。 */
     val sessionPlaybackSpeed: Float? = null,
     val playbackQuality: String = "",
-    val playerAspectMode: PlayerAspectMode = PlayerAspectMode.FIT,
+    val portraitAspectMode: PlayerAspectMode = PlayerAspectMode.FIT,
+    val landscapeAspectMode: PlayerAspectMode = PlayerAspectMode.FIT,
     val resumePlayWhenReady: Boolean = true,
     /** 弹幕 rendering preferences; the per-episode comments themselves live in the player layer. */
     val danmaku: DanmakuSettings = DanmakuSettings(),
@@ -213,6 +217,9 @@ data class HongguoUiState(
     val effectivePlaybackSpeed: Float get() = sessionPlaybackSpeed ?: playbackSpeed
     val holdPlaybackSpeed: Float get() = maxOf(2f, effectivePlaybackSpeed)
     val playbackMuted: Boolean get() = defaultMuted && !sessionSoundEnabled
+    fun playerAspectMode(landscape: Boolean): PlayerAspectMode =
+        if (landscape) landscapeAspectMode else portraitAspectMode
+
     internal val canUnmuteWithVolumeUp: Boolean get() = playbackMuted && (playerOpen ||
         (tab == AppTab.HOME && themeStyle == AppThemeStyle.IMMERSIVE && selectedCard == null && home.items.isNotEmpty()))
 }
@@ -255,7 +262,8 @@ class HongguoViewModel internal constructor(application: Application, castTransp
             finishCurrentEpisodeAfterCountdown = preferences.getBoolean("sleep_timer_finish_episode", true),
         ),
         playbackQuality = preferences.getString("playback_quality", "").orEmpty().takeIf { it in PlaybackQualities } ?: "",
-        playerAspectMode = PlayerAspectMode.fromKey(preferences.getString("player_aspect_mode", null)),
+        portraitAspectMode = PlayerAspectMode.fromKey(preferences.getString(PREF_PORTRAIT_ASPECT, null)),
+        landscapeAspectMode = PlayerAspectMode.fromKey(preferences.getString(PREF_LANDSCAPE_ASPECT, null)),
         playbackSpeed = runCatching { normalizedPlaybackSpeed(preferences.getFloat("playback_speed", 1f)) }
             .getOrNull() ?: 1f,
         danmaku = DanmakuSettings(
@@ -1355,10 +1363,12 @@ class HongguoViewModel internal constructor(application: Application, castTransp
     }
     fun consumeThemeHint() = mutableState.update { it.copy(themeHint = null) }
 
-    fun setPlayerAspectMode(mode: PlayerAspectMode) {
-        if (state.value.playerAspectMode == mode) return
-        preferences.edit { putString("player_aspect_mode", mode.key) }
-        mutableState.update { it.copy(playerAspectMode = mode) }
+    fun setPlayerAspectMode(mode: PlayerAspectMode, landscape: Boolean) {
+        if (state.value.playerAspectMode(landscape) == mode) return
+        preferences.edit { putString(if (landscape) PREF_LANDSCAPE_ASPECT else PREF_PORTRAIT_ASPECT, mode.key) }
+        mutableState.update {
+            if (landscape) it.copy(landscapeAspectMode = mode) else it.copy(portraitAspectMode = mode)
+        }
     }
 
     fun setPlaybackSpeed(speed: Float) {

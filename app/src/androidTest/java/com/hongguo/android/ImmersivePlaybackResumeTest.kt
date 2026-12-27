@@ -4,6 +4,7 @@ package com.hongguo.android
 import android.app.Instrumentation
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.res.Configuration
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
@@ -133,6 +134,7 @@ class ImmersivePlaybackResumeTest {
         val streamCache = File(requireNotNull(Config.str("runtime.data_dir", null)), "stream-cache").apply { mkdirs() }
         val model = compose.runOnIdle { ViewModelProvider(compose.activity)[HongguoViewModel::class.java] }
         val preferences = model.state.value
+        val landscape = compose.activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         val quality = preferences.playbackQuality.takeIf { it.isNotEmpty() }?.let { "$it.exact" } ?: "best.resolution"
         val files = listOf(first, second).map { streamCache.resolve("${it.id}_$quality.play.mp4") }
         var stopWatchingSurface = {}
@@ -145,7 +147,7 @@ class ImmersivePlaybackResumeTest {
                 model.setAutoPlayNext(false)
                 model.setDefaultMuted(true)
                 model.setPlaybackSpeed(1.25f)
-                model.setPlayerAspectMode(PlayerAspectMode.ZOOM)
+                model.setPlayerAspectMode(PlayerAspectMode.ZOOM, landscape)
                 model.setPreloadNext(false)
                 model.setDanmakuEnabled(false)
                 // Simulate losing the original preview source while this recommendation list is still open.
@@ -277,7 +279,7 @@ class ImmersivePlaybackResumeTest {
                 model.removeHistory(card.id)
                 model.setThemeStyle(preferences.themeStyle)
                 model.setPlaybackSpeed(preferences.playbackSpeed)
-                model.setPlayerAspectMode(preferences.playerAspectMode)
+                model.setPlayerAspectMode(preferences.playerAspectMode(landscape), landscape)
                 model.setAutoPlayNext(preferences.autoPlayNext)
                 model.setDefaultMuted(preferences.defaultMuted)
                 model.setSessionSoundEnabled(preferences.sessionSoundEnabled)

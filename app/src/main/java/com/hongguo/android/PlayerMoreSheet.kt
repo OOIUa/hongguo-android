@@ -86,7 +86,7 @@ internal fun PlayerMoreContent(
     isPortrait: Boolean = true,
     subview: PlayerMoreSubview,
     onSubviewChange: (PlayerMoreSubview) -> Unit,
-    onSelectAspectMode: (PlayerAspectMode) -> Unit,
+    onSelectAspectMode: (mode: PlayerAspectMode, landscape: Boolean) -> Unit,
     onSelectQuality: (String) -> Unit,
     onSelectSpeed: (Float) -> Unit,
     onToggleBackgroundPlayback: () -> Unit,
@@ -175,7 +175,7 @@ private fun MoreMainView(
     isPortrait: Boolean,
     onOpenTimer: () -> Unit,
     onOpenDanmaku: () -> Unit,
-    onSelectAspectMode: (PlayerAspectMode) -> Unit,
+    onSelectAspectMode: (mode: PlayerAspectMode, landscape: Boolean) -> Unit,
     onSelectQuality: (String) -> Unit,
     onSelectSpeed: (Float) -> Unit,
     onToggleBackgroundPlayback: () -> Unit,
@@ -374,14 +374,15 @@ private fun MoreMainView(
         }
     }
 
-    MoreSegmentCard("画面比例", state.playerAspectMode.hint) {
+    val aspectMode = state.playerAspectMode(landscape = !isPortrait)
+    MoreSegmentCard(if (isPortrait) "竖屏画面比例" else "横屏画面比例", aspectMode.hint) {
         PlayerAspectMode.entries.forEach { mode ->
             MoreSegmentItem(
                 text = mode.label,
-                selected = state.playerAspectMode == mode,
+                selected = aspectMode == mode,
                 tag = "player_aspect_${mode.key}",
                 modifier = Modifier.weight(1f),
-                onClick = { onSelectAspectMode(mode) },
+                onClick = { onSelectAspectMode(mode, !isPortrait) },
             )
         }
     }

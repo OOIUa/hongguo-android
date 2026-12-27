@@ -877,7 +877,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
         },
     ) { resizingForComments ->
         // Keep the whole frame visible in the reduced comment and picture-in-picture windows.
-        val aspectMode = if (inPip || resizingForComments) PlayerAspectMode.FIT else state.playerAspectMode
+        val aspectMode = if (inPip || resizingForComments) PlayerAspectMode.FIT else state.playerAspectMode(landscape)
         // One persistent surface across the drama; moves with the active page during manual drags and stays
         // completely untouched during automatic sequential连播.
         if (playback.player != null) {
