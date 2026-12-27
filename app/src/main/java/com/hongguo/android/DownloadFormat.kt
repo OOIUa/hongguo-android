@@ -25,6 +25,7 @@ private val threeGpAudio = setOf(MediaFormat.MIMETYPE_AUDIO_AAC, MediaFormat.MIM
 /** Writes 3GPP into application-owned staging. The caller publishes the file once this returns. */
 internal fun remuxForDownload(source: File, target: File, format: DownloadFormat, checkCancelled: () -> Unit) {
     require(format == DownloadFormat.THREE_GP)
+    if (Build.VERSION.SDK_INT < 26) throw unsupportedThreeGp()
     require(source.canonicalFile != target.canonicalFile && (!target.exists() || target.isFile && target.length() == 0L))
     val extractor = MediaExtractor()
     var muxer: MediaMuxer? = null

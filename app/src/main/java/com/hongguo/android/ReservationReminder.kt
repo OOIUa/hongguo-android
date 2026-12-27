@@ -47,6 +47,7 @@ private fun Context.reminderAccess(createChannel: Boolean = false): ReminderAcce
     ) return ReminderAccess.REQUEST_PERMISSION
     val manager = getSystemService(NotificationManager::class.java) ?: return ReminderAccess.APP_BLOCKED
     if (!manager.areNotificationsEnabled()) return ReminderAccess.APP_BLOCKED
+    if (Build.VERSION.SDK_INT < 26) return ReminderAccess.ALLOWED
     var channel = manager.getNotificationChannel(CHANNEL_ID)
     if (createChannel && channel == null) {
         manager.createNotificationChannel(
@@ -89,12 +90,15 @@ internal fun ReservationReminderControl(model: AccountViewModel) {
         finishRequest(true)
     }
     fun openSettings() {
-        val intent = if (access == ReminderAccess.CHANNEL_BLOCKED) {
+        val intent = if (Build.VERSION.SDK_INT < 26) {
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:${context.packageName}".toUri())
+        } else if (access == ReminderAccess.CHANNEL_BLOCKED) {
             Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_CHANNEL_ID, CHANNEL_ID)
         } else Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
         pending = true
         try {
-            settings.launch(intent.putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+            if (Build.VERSION.SDK_INT >= 26) intent.putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            settings.launch(intent)
         } catch (_: RuntimeException) {
             try {
                 settings.launch(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:${context.packageName}".toUri()))
@@ -157,7 +161,7 @@ internal class ReservationReminder(context: Context) {
                 flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             }
             val title = card.title.filterNot(Char::isISOControl).trim().take(80)
-            val notification = Notification.Builder(app, CHANNEL_ID)
+            val notification = app.notificationBuilder(CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_launcher_monochrome)
                 .setContentTitle(if (title.isEmpty()) "你预约的剧已上线" else "《$title》已上线")
                 .setContentText("点击查看我的预约")

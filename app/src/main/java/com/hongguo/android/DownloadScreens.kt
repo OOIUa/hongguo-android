@@ -1923,7 +1923,7 @@ internal fun DownloadSettingsScreen(manager: OfflineDownloadManager, onBack: () 
             text = {
                 Column(Modifier.selectableGroup()) {
                     formatError?.let { Text(it, color = StatusWarn, fontSize = 13.sp) }
-                    DownloadFormat.entries.forEach { format ->
+                    DownloadFormat.entries.filter { it == DownloadFormat.MP4 || android.os.Build.VERSION.SDK_INT >= 26 }.forEach { format ->
                         val selected = settings.format == format
                         Row(
                             modifier = Modifier

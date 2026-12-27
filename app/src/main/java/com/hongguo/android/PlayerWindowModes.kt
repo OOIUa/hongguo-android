@@ -120,7 +120,8 @@ internal fun rememberPlayerPictureInPicture(
     val activity = LocalActivity.current as? ComponentActivity
     val context = LocalContext.current
     val supported = remember(activity) {
-        activity != null && activity.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+        Build.VERSION.SDK_INT >= 26 && activity != null &&
+            activity.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
     }
     val pip = remember(activity) { PlayerPictureInPicture(supported) }
     val toggle by rememberUpdatedState(onTogglePlay)
@@ -132,7 +133,7 @@ internal fun rememberPlayerPictureInPicture(
     if (videoWidth > 0 && videoHeight > 0) { lastSize[0] = videoWidth; lastSize[1] = videoHeight }
     val shownWidth = lastSize[0]
     val shownHeight = lastSize[1]
-    if (activity == null || !supported) return pip
+    if (Build.VERSION.SDK_INT < 26 || activity == null || !supported) return pip
 
     fun params(autoEnter: Boolean): PictureInPictureParams {
         val (width, height) = pictureInPictureRatio(shownWidth, shownHeight)

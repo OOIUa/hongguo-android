@@ -251,7 +251,7 @@ class BackgroundPlaybackService : Service() {
         val contentPending = PendingIntent.getActivity(
             this, 0, launchIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val builder = Notification.Builder(this, CHANNEL_ID)
+        val builder = notificationBuilder(CHANNEL_ID, silent = true)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(title)
             .setContentText(subtitle)
@@ -314,6 +314,7 @@ class BackgroundPlaybackService : Service() {
     }
 
     private fun ensureChannel() {
+        if (Build.VERSION.SDK_INT < 26) return
         val manager = getSystemService(NotificationManager::class.java) ?: return
         if (manager.getNotificationChannel(CHANNEL_ID) != null) return
         val channel = NotificationChannel(
@@ -377,7 +378,7 @@ class BackgroundPlaybackService : Service() {
             pendingStart = status
             val app = context.applicationContext
             val intent = Intent(app, BackgroundPlaybackService::class.java).setAction(ACTION_SYNC)
-            runCatching { app.startForegroundService(intent) }.onFailure { pendingStart = null }
+            runCatching { androidx.core.content.ContextCompat.startForegroundService(app, intent) }.onFailure { pendingStart = null }
         }
 
         fun stop() {

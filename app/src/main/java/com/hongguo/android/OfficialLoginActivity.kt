@@ -158,7 +158,7 @@ class OfficialLoginActivity : ComponentActivity() {
             mediaPlaybackRequiresUserGesture = true
             cacheMode = WebSettings.LOAD_NO_CACHE
             saveFormData = false
-            safeBrowsingEnabled = true
+            if (Build.VERSION.SDK_INT >= 26) safeBrowsingEnabled = true
             userAgentString = com.hongguo.account.protocol.WebLogin.USER_AGENT
             useWideViewPort = true
             loadWithOverviewMode = true
@@ -167,7 +167,7 @@ class OfficialLoginActivity : ComponentActivity() {
             displayZoomControls = false
         }
         view.isSaveEnabled = false
-        view.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+        if (Build.VERSION.SDK_INT >= 26) view.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         view.webChromeClient = object : WebChromeClient() {
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
                 progress.progress = newProgress

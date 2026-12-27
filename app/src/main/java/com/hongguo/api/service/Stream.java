@@ -213,8 +213,11 @@ public final class Stream {
         if (hit == null) return false;
         try {
             copy(Paths.get(hit), target, progress);
-        } catch (java.nio.file.NoSuchFileException evicted) {
-            return false;
+        } catch (IOException failure) {
+            // Desugared NIO on Android 7 can report eviction as FileNotFoundException.
+            // Never hide a cancelled copy or a failure writing to the target directory.
+            if (!(failure instanceof java.io.InterruptedIOException) && Files.notExists(Paths.get(hit))) return false;
+            throw failure;
         }
         checkCancelled(progress);
         try { validateMp4(target, true, publicDuration); }

@@ -1099,17 +1099,16 @@ internal fun PlaybackSettingsScreen(state: HongguoUiState, model: HongguoViewMod
                     color = Line.copy(alpha = 0.55f),
                     modifier = Modifier.padding(horizontal = 16.dp),
                 )
-                SettingSwitch(
-                    title = "返回桌面时自动进入画中画",
-                    subtitle = "播放时按主页键或用手势返回桌面，可在小窗中继续观看",
-                    checked = state.autoPictureInPicture,
-                    tag = "settings_auto_pip",
-                    onChange = model::setAutoPictureInPicture,
-                )
-                HorizontalDivider(
-                    color = Line.copy(alpha = 0.55f),
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                )
+                if (android.os.Build.VERSION.SDK_INT >= 26) {
+                    SettingSwitch(
+                        title = "返回桌面时自动进入画中画",
+                        subtitle = "播放时按主页键或用手势返回桌面，可在小窗中继续观看",
+                        checked = state.autoPictureInPicture,
+                        tag = "settings_auto_pip",
+                        onChange = model::setAutoPictureInPicture,
+                    )
+                    HorizontalDivider(color = Line.copy(alpha = 0.55f), modifier = Modifier.padding(horizontal = 16.dp))
+                }
                 SettingSwitch(
                     title = "后台播放（息屏听剧）",
                     subtitle = "切出应用或锁屏时继续播放音频，并显示锁屏与通知栏播控",

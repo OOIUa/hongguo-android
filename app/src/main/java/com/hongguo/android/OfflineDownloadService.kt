@@ -117,7 +117,7 @@ class OfflineDownloadService : Service() {
         val contentPending = PendingIntent.getActivity(
             this, 4901, launchIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val builder = Notification.Builder(this, CHANNEL_ID)
+        val builder = notificationBuilder(CHANNEL_ID, silent = true)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(state.title)
             .setContentText(state.subtitle)
@@ -159,6 +159,7 @@ class OfflineDownloadService : Service() {
     }
 
     private fun ensureChannel() {
+        if (Build.VERSION.SDK_INT < 26) return
         val manager = getSystemService(NotificationManager::class.java) ?: return
         if (manager.getNotificationChannel(CHANNEL_ID) != null) return
         val channel = NotificationChannel(
@@ -201,7 +202,7 @@ class OfflineDownloadService : Service() {
                 if (pendingStart != null) return@post
                 pendingStart = state
                 val intent = Intent(app, OfflineDownloadService::class.java).setAction(ACTION_SYNC)
-                runCatching { app.startForegroundService(intent) }.onFailure { pendingStart = null }
+                runCatching { androidx.core.content.ContextCompat.startForegroundService(app, intent) }.onFailure { pendingStart = null }
             }
         }
 

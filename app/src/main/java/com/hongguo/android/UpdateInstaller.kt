@@ -154,10 +154,13 @@ class UpdateInstaller(context: Context) {
         }
     }
 
-    fun hasInstallPermission(): Boolean = try { app.packageManager.canRequestPackageInstalls() } catch (_: Exception) { false }
+    // Android 7 uses the system installer's global unknown-sources prompt.
+    fun hasInstallPermission(): Boolean = Build.VERSION.SDK_INT < 26 ||
+        try { app.packageManager.canRequestPackageInstalls() } catch (_: Exception) { false }
 
-    fun permissionIntent(): Intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-        Uri.parse("package:${app.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    fun permissionIntent(): Intent = (if (Build.VERSION.SDK_INT >= 26)
+        Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${app.packageName}"))
+    else Intent(Settings.ACTION_SECURITY_SETTINGS)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
     private fun updatesDirectory(): File {
         val cache = app.cacheDir.canonicalFile
