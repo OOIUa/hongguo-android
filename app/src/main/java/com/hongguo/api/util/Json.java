@@ -42,7 +42,7 @@ public final class Json {
         Parser p = new Parser(text);
         p.skipWs();
         if (p.eof()) return null;
-        Object v = p.parseValue();
+        Object v = p.parseValue(0);
         p.skipWs();
         if (!p.eof()) {
             throw new JsonException("JSON 尾部有多余内容，位置 " + p.pos);
@@ -71,6 +71,9 @@ public final class Json {
 
         boolean eof() { return pos >= s.length(); }
 
+        /** 嵌套深度上限：防止异常 payload 造成栈溢出。 */
+        static final int MAX_DEPTH = 64;
+
         void skipWs() {
             while (pos < s.length()) {
                 char c = s.charAt(pos);
@@ -79,13 +82,16 @@ public final class Json {
             }
         }
 
-        Object parseValue() {
+        Object parseValue(int depth) {
+            if (depth > MAX_DEPTH) {
+                throw new JsonException("JSON 嵌套层级超过上限 " + MAX_DEPTH + "，位置 " + pos);
+            }
             skipWs();
             if (eof()) throw new JsonException("JSON 意外结束");
             char c = s.charAt(pos);
             switch (c) {
-                case '{': return parseObj();
-                case '[': return parseArr();
+                case '{': return parseObj(depth + 1);
+                case '[': return parseArr(depth + 1);
                 case '"': return parseString();
                 case 't':
                     expect("true");
@@ -108,7 +114,7 @@ public final class Json {
             pos += lit.length();
         }
 
-        private Map<String, Object> parseObj() {
+        private Map<String, Object> parseObj(int depth) {
             Map<String, Object> m = new LinkedHashMap<>();
             pos++; // {
             skipWs();
@@ -124,7 +130,7 @@ public final class Json {
                     throw new JsonException("位置 " + pos + " 处期望 ':'");
                 }
                 pos++;
-                m.put(k, parseValue());
+                m.put(k, parseValue(depth));
                 skipWs();
                 if (eof()) throw new JsonException("对象未闭合");
                 char c = s.charAt(pos);
@@ -134,13 +140,13 @@ public final class Json {
             }
         }
 
-        private List<Object> parseArr() {
+        private List<Object> parseArr(int depth) {
             List<Object> list = new ArrayList<>();
             pos++; // [
             skipWs();
             if (!eof() && s.charAt(pos) == ']') { pos++; return list; }
             for (;;) {
-                list.add(parseValue());
+                list.add(parseValue(depth));
                 skipWs();
                 if (eof()) throw new JsonException("数组未闭合");
                 char c = s.charAt(pos);
