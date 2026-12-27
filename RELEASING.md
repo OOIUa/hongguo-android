@@ -5,9 +5,9 @@
 - GitHub 仓库：[OOIUa/hongguo-android](https://github.com/OOIUa/hongguo-android)。
 - 首个支持在线更新的版本：`0.3.0`，`versionCode=3`，tag 为 `v0.3.0`。
 - 当前正式版为 `0.9.3`，`versionCode=64`。支持从 0.9.3-beta.7（63）及更早的同签名版本直接覆盖升级。
-- 当前预发行版为 `0.9.4-beta.4`，`versionCode=68`。发布为 GitHub Pre-release，正式版更新入口保持 `0.9.3`。
+- 当前预发行版为 `0.9.4-beta.5`，`versionCode=69`。发布为 GitHub Pre-release，正式版更新入口保持 `0.9.3`。
 - 账号功能仍处于测试阶段。发行说明需简要说明官网验证、固定批次片单及可选进度上报的使用范围，实际登录与同步结果需用本人账号核对。
-- 应用 ID：`com.hongguo.android`；当前最低系统为 API 26。
+- 应用 ID：`com.hongguo.android`；自 0.9.4-beta.5 起最低系统为 API 24。
 - 支持 Beta 的手机版默认只检查正式版。用户在「我的 → 关于软件」开启「参与 Beta 版本更新」后，客户端额外检查同仓库最新发布且附有 `update.json` 的预发行版，并提示 `versionCode` 最高的兼容更新。Beta 检查失败时仍可发现正式版。 [正式版更新清单](https://github.com/OOIUa/hongguo-android/releases/latest/download/update.json)
 - 自动检查开关开启时，每次重新启动应用在后台检查一次（0.7.1 起移除 24 小时间隔），有兼容新版才提醒；“我的”提供手动检查入口。下载与系统安装均需用户操作，更新窗口支持直连、三条加速线路及自动切换。
 
@@ -54,7 +54,7 @@
 | `apkUrl` | 本仓库 `releases/download/<tag>/<APK文件名>` 下的 HTTPS 地址，不带账号、query 或 fragment |
 | `sha256` | 最终 APK 文件的 64 位十六进制 SHA-256 |
 | `sizeBytes` | 最终 APK 的真实字节数，最大 150 MiB（157286400 字节） |
-| `minSdk` | 与 APK 的最低 Android API 一致；当前为 26 |
+| `minSdk` | 与 APK 的最低 Android API 一致，当前 Beta 为 24 |
 | `notes` | 字符串形式的更新说明 |
 | `publishedAt` | 可选发布时间字符串，建议使用 UTC ISO 8601 |
 
