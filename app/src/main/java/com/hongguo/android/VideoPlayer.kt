@@ -77,7 +77,7 @@ internal fun createVideoPlayer(
     options: PlaybackOptions = PlaybackOptions.read(context.getSharedPreferences(ThemePreferences.FILE, Context.MODE_PRIVATE)),
 ): ExoPlayer {
     val app = context.applicationContext
-    // Keep Media3's PCM conversion and Sonic speed control. Each sink owns its gain history,
+    // Both speed engines keep Media3's PCM conversion. Each sink owns its gain history,
     // including when the same player moves from a preview to the episode screen.
     val renderers = object : DefaultRenderersFactory(app) {
         override fun buildAudioSink(
@@ -92,6 +92,8 @@ internal fun createVideoPlayer(
             audioTrackProvider,
         )
     }.setEnableDecoderFallback(true)
+        .setMediaCodecSelector(options.decoder.selector())
+        .setEnableAudioTrackPlaybackParams(options.speedEngine == SpeedEngine.SYSTEM)
     val audioAttributes = AudioAttributes.Builder()
         .setUsage(C.USAGE_MEDIA)
         .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)

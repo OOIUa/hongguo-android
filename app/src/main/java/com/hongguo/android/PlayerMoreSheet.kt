@@ -105,6 +105,7 @@ internal fun PlayerMoreContent(
     downloadedCount: Int = 0,
     onOpenDownload: (() -> Unit)? = null,
     onCast: (() -> Unit)? = null,
+    onOpenSystemPlayer: (() -> Unit)? = null,
 ) {
     Column(
         modifier = modifier
@@ -131,6 +132,7 @@ internal fun PlayerMoreContent(
                 onCleanScreen = onCleanScreen,
                 downloadedCount = downloadedCount,
                 onOpenDownload = onOpenDownload,
+                onOpenSystemPlayer = onOpenSystemPlayer,
                 onCast = onCast,
                 onDismiss = onDismiss,
             )
@@ -182,6 +184,7 @@ private fun MoreMainView(
     onCleanScreen: () -> Unit,
     downloadedCount: Int,
     onOpenDownload: (() -> Unit)?,
+    onOpenSystemPlayer: (() -> Unit)?,
     onCast: (() -> Unit)?,
     onDismiss: () -> Unit,
 ) {
@@ -352,6 +355,22 @@ private fun MoreMainView(
                     Icon(AppIcons.ChevronRight, contentDescription = null, tint = Color.White.copy(alpha = 0.55f), modifier = Modifier.size(16.dp))
                 }
             }
+        }
+    }
+
+    if (onOpenSystemPlayer != null) {
+        Row(
+            Modifier.fillMaxWidth().testTag("player_more_system_player")
+                .clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = 0.08f))
+                .clickable(role = Role.Button) { onDismiss(); onOpenSystemPlayer() }
+                .padding(horizontal = 12.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(AppIcons.PlayFilled, null, Modifier.size(18.dp), tint = MoreSheetAccent)
+            Text("系统播放器", Modifier.weight(1f), color = Color.White, fontSize = 13.sp)
+            Text("仅本集 · 切到后台暂停", color = Color.White.copy(alpha = 0.65f), fontSize = 11.sp)
+            Icon(AppIcons.ChevronRight, null, Modifier.size(16.dp), tint = Color.White.copy(alpha = 0.55f))
         }
     }
 

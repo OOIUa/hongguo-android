@@ -331,6 +331,16 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                          onCommentsLogin: () -> Unit) {
     if (detail.episodes.isEmpty()) return
     val selected = state.episodePosition.coerceIn(detail.episodes.indices)
+    val currentVideo = state.video
+    var handoff by remember(currentVideo?.requestId) { mutableStateOf<SystemPlayerHandoff?>(null) }
+    val transfer = handoff
+    // Keep only one decoder, audio owner and PiP controller mounted for this episode.
+    if (transfer?.system == true && currentVideo != null) {
+        if (active) SystemEpisodePlayer(currentVideo, detail.episodes[selected].index, transfer, state, model) {
+            handoff = it
+        }
+        return
+    }
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val pager = rememberPagerState(initialPage = selected, pageCount = { detail.episodes.size })
     val latestSelected = rememberUpdatedState(selected)
@@ -434,8 +444,8 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
     }
     val playback = rememberVideoPlayback(
         video = activeVideo,
-        initialPositionMs = state.resumePositionMs,
-        initialPlayWhenReady = state.resumePlayWhenReady,
+        initialPositionMs = transfer?.positionMs ?: state.resumePositionMs,
+        initialPlayWhenReady = transfer?.play ?: state.resumePlayWhenReady,
         model = model,
         enabled = active,
         playbackSpeed = if (holdActive) holdSpeed else currentSpeed,
@@ -445,6 +455,16 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
         keepAliveInBackground = state.backgroundPlayback,
         seeking = seeking,
     )
+    val openSystemPlayer: (() -> Unit)? = if (active && activeVideo != null) {
+        {
+            val player = playback.player?.takeIf { !it.isReleased && playback.matchesRequest(activeVideo.requestId) }
+            val ended = player?.playbackState == Player.STATE_ENDED
+            val position = if (ended) 0L else player?.currentPosition ?: state.resumePositionMs
+            val play = ended || (player?.playWhenReady ?: state.resumePlayWhenReady)
+            player?.pause()
+            handoff = SystemPlayerHandoff(position.coerceAtLeast(0), play)
+        }
+    } else null
     val toggleSpeedLock: () -> Boolean = {
         if (active && doubleSpeedHeld && !sheetOpen && activeVideo != null &&
             playback.player?.isPlaying == true && model.state.value.video?.requestId == activeVideo.requestId
@@ -1349,6 +1369,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                 onSleepTimerFinishEpisodeChange = { model.setSleepTimerFinishCurrentEpisode(it) },
                 onChangeDanmaku = model::setDanmaku,
                 downloadedCount = downloadedEpisodeIds.size,
+                onOpenSystemPlayer = openSystemPlayer,
                 onOpenDownload = { showDownloadPicker = true },
                 onDismiss = { showMore = false; moreSubview = PlayerMoreSubview.MAIN },
             )
@@ -1494,6 +1515,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                     onSleepTimerFinishEpisodeChange = { model.setSleepTimerFinishCurrentEpisode(it) },
                     onChangeDanmaku = model::setDanmaku,
                     downloadedCount = downloadedEpisodeIds.size,
+                    onOpenSystemPlayer = openSystemPlayer,
                     onOpenDownload = { showDownloadPicker = true },
                     onDismiss = { showMore = false; moreSubview = PlayerMoreSubview.MAIN },
                 )
@@ -2020,7 +2042,7 @@ private fun EpisodePlaceholder(index: Int) {
     )
 }
 
-private fun playerTime(positionMs: Long): String {
+internal fun playerTime(positionMs: Long): String {
     val seconds = positionMs.coerceAtLeast(0) / 1000
     return String.format(Locale.ROOT, "%02d:%02d", seconds / 60, seconds % 60)
 }

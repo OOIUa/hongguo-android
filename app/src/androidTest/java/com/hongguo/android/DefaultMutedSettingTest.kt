@@ -21,7 +21,7 @@ import org.junit.runner.RunWith
 class DefaultMutedSettingTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
-    @Test fun sharedPlaybackChoiceIsPersistent() {
+    @Test fun sharedPlaybackDecoderAndClockAreIndependentAndPersistent() {
         val prefs = compose.activity.getSharedPreferences(ThemePreferences.FILE, 0)
         val previous = PlaybackOptions.read(prefs)
         try {
@@ -33,8 +33,10 @@ class DefaultMutedSettingTest {
                 }
             }
             compose.onNodeWithTag("settings_play_alongside_apps").performScrollTo().assertIsOff().performClick().assertIsOn()
+            compose.onNodeWithTag("settings_decoder_SOFTWARE").performScrollTo().performClick()
+            compose.onNodeWithTag("settings_speed_engine_SYSTEM").performScrollTo().performClick()
             compose.runOnIdle {
-                val expected = PlaybackOptions(alongsideApps = true)
+                val expected = PlaybackOptions(true, VideoDecoderMode.SOFTWARE, SpeedEngine.SYSTEM)
                 assertEquals(expected, model.state.value.playbackOptions)
                 assertEquals(expected, PlaybackOptions.read(prefs))
             }

@@ -4,6 +4,7 @@ import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.media.MediaMuxer
+import android.media.MediaPlayer
 import android.net.Uri
 import android.os.SystemClock
 import android.view.SurfaceView
@@ -27,6 +28,8 @@ import com.hongguo.android.createVideoPlayer
 import com.hongguo.android.PreparedVideo
 import com.hongguo.android.ProgressiveVideoDataSource
 import com.hongguo.android.RecentFeedPreviews
+import com.hongguo.android.SystemMediaInput
+import com.hongguo.android.writeDownloadFixtureMp4
 import com.hongguo.android.cast.CastMediaServer
 import com.hongguo.android.previewWarmOffset
 import com.hongguo.android.videoSourceHandleFor
@@ -326,6 +329,39 @@ class ProgressivePlaybackTest {
             source.close()
             session.close()
             origin.close()
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun systemPlayerReadsPreparedSessionWithoutOwningIt() {
+        val root = File(activity.activity.cacheDir, "system-player-${System.nanoTime()}").apply { mkdirs() }
+        try {
+            val file = File(root, "origin.mp4")
+            writeDownloadFixtureMp4(file, videoFrames = 24)
+            RangeOrigin(file.readBytes(), Long.MAX_VALUE).use { origin ->
+                openSession(origin, File(root, "cache.play.mp4")).use { session ->
+                    val source = SystemMediaInput(session)
+                    val player = MediaPlayer()
+                    try {
+                        player.setDataSource(source)
+                        player.prepare()
+                        assertTrue(player.duration >= 2_000)
+                        assertEquals(128, player.videoWidth)
+                        assertEquals(96, player.videoHeight)
+                    } finally {
+                        source.close()
+                        player.release()
+                    }
+                    source.close()
+                    val header = ByteArray(16)
+                    assertTrue(runCatching { source.readAt(0, header, 0, 16) }.exceptionOrNull() is IOException)
+                    session.newReader().use { next ->
+                        assertEquals(16, next.read(0, header, 0, 16))
+                        assertArrayEquals(origin.bytes.copyOf(16), header)
+                    }
+                }
+            }
+        } finally {
             root.deleteRecursively()
         }
     }

@@ -1156,6 +1156,27 @@ internal fun PlaybackSettingsScreen(state: HongguoUiState, model: HongguoViewMod
             }
         }
         Surface(shape = cardShape, color = CardSurface, modifier = Modifier.fillMaxWidth().border(1.dp, Line, cardShape)) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                val options = state.playbackOptions
+                PlaybackOptionGroup(
+                    title = "视频解码", currentLabel = options.decoder.label,
+                    options = VideoDecoderMode.entries, selected = options.decoder,
+                    labelOf = { it.label }, tagOf = { "settings_decoder_${it.name}" },
+                    onSelect = { model.setPlaybackOptions(options.copy(decoder = it)) },
+                )
+                Text("默认按系统顺序选择。画面卡顿时可试软解，耗电可能增加。首选解码器不可用时自动尝试其他解码器。",
+                    color = Muted, fontSize = 12.sp, lineHeight = 19.sp)
+                PlaybackOptionGroup(
+                    title = "倍速处理", currentLabel = options.speedEngine.label,
+                    options = SpeedEngine.entries, selected = options.speedEngine,
+                    labelOf = { it.label }, tagOf = { "settings_speed_engine_${it.name}" },
+                    onSelect = { model.setPlaybackOptions(options.copy(speedEngine = it)) },
+                )
+                Text("倍速时遇到音画不同步，可切换到系统 AudioTrack 处理音频。解码和倍速处理设置在下次打开视频时生效。",
+                    color = Muted, fontSize = 12.sp, lineHeight = 19.sp)
+            }
+        }
+        Surface(shape = cardShape, color = CardSurface, modifier = Modifier.fillMaxWidth().border(1.dp, Line, cardShape)) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 PlaybackOptionGroup(
                     title = "首页试看画幅",
