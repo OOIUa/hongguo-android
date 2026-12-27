@@ -9,6 +9,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -55,6 +56,7 @@ class PlayerMoreDanmakuTest {
                     compose.onNodeWithTag("player_$it").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
                 }
                 for (button in controls.drop(1)) assertEquals(controls.first().center.y, button.center.y, 1f)
+                compose.onNodeWithTag("player_speed").assertTextEquals("1×")
 
                 compose.onNodeWithContentDescription("开启弹幕").performTouchInput { click() }
                 compose.onNodeWithContentDescription("关闭弹幕").assertIsDisplayed()

@@ -97,21 +97,26 @@ private fun danmakuSectionGap(compact: Boolean) = when {
 }
 
 @Composable
-internal fun DanmakuControl(enabled: Boolean, settingsOpen: Boolean, onToggle: () -> Unit, onSettings: () -> Unit) {
+internal fun DanmakuControl(
+    enabled: Boolean,
+    onToggle: () -> Unit,
+    settingsOpen: Boolean = false,
+    onSettings: (() -> Unit)? = null,
+) {
     val toggleLabel = if (enabled) "关闭弹幕" else "开启弹幕"
-    Box(Modifier.size(44.dp).playerControlBackground(enabled)
+    Box(Modifier.size(48.dp)
         .testTag("player_danmaku")
-        .clickable(onClickLabel = toggleLabel, onClick = onToggle)
+        .clickable(role = Role.Button, onClickLabel = toggleLabel, onClick = onToggle)
         .semantics { contentDescription = toggleLabel },
         contentAlignment = Alignment.Center) {
-        DanmakuGlyph(enabled, if (enabled) PlayerOverlayAccent else Color.White, Modifier.size(26.dp))
+        DanmakuGlyph(enabled, if (enabled) CoralGlow else Color.White, Modifier.size(24.dp))
     }
-    Box(Modifier.size(44.dp).playerControlBackground(settingsOpen)
+    if (onSettings != null) Box(Modifier.size(48.dp)
         .testTag("player_danmaku_settings")
-        .clickable(onClickLabel = "弹幕设置", onClick = onSettings)
+        .clickable(role = Role.Button, onClickLabel = "弹幕设置", onClick = onSettings)
         .semantics { contentDescription = "弹幕设置" },
         contentAlignment = Alignment.Center) {
-        DanmakuGlyph(true, if (settingsOpen) PlayerOverlayAccent else Color.White, Modifier.size(26.dp), settings = true)
+        DanmakuGlyph(true, if (settingsOpen) CoralGlow else Color.White, Modifier.size(24.dp), settings = true)
     }
 }
 

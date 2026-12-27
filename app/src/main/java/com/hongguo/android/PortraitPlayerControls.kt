@@ -183,27 +183,22 @@ internal fun PortraitPlayerBottomBar(
                     }
                 }
             }
-            if (!offline) {
-                val label = if (danmakuEnabled) "关闭弹幕" else "开启弹幕"
-                Box(
-                    Modifier.size(48.dp).testTag("player_danmaku")
-                        .clickable(role = Role.Button, onClickLabel = label, onClick = onToggleDanmaku)
-                        .semantics { contentDescription = label },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    DanmakuGlyph(danmakuEnabled, if (danmakuEnabled) CoralGlow else Color.White, Modifier.size(24.dp))
-                }
-            }
-            Box(
-                Modifier.widthIn(min = 52.dp).heightIn(min = 48.dp).testTag("player_speed")
-                    .clickable(role = Role.Button, onClickLabel = "播放速度", onClick = onSpeed)
-                    .semantics { contentDescription = "播放速度，当前$speedLabel" }
-                    .padding(horizontal = 6.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(speedLabel, color = if (showSpeed) CoralGlow else Color.White,
-                    fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-            }
+            if (!offline) DanmakuControl(enabled = danmakuEnabled, onToggle = onToggleDanmaku)
+            PlaybackSpeedButton(speedLabel, showSpeed, onSpeed)
         }
+    }
+}
+
+@Composable
+internal fun PlaybackSpeedButton(speedLabel: String, showSpeed: Boolean, onSpeed: () -> Unit) {
+    Box(
+        Modifier.widthIn(min = 52.dp).heightIn(min = 48.dp).testTag("player_speed")
+            .clickable(role = Role.Button, onClickLabel = "播放速度", onClick = onSpeed)
+            .semantics { contentDescription = "播放速度，当前$speedLabel" }
+            .padding(horizontal = 6.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(speedLabel, color = if (showSpeed) CoralGlow else Color.White,
+            fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }

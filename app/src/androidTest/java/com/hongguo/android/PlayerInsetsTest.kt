@@ -13,6 +13,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
@@ -30,6 +31,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.filters.SdkSuppress
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -40,6 +42,27 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class PlayerInsetsTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @SdkSuppress(minSdkVersion = 26)
+    @Test fun portraitPlayedTrackStaysOrangeWithoutDragging() {
+        compose.setContent {
+            MaterialTheme {
+                Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+                    ThinPortraitSeekBar(
+                        value = .5f, bufferedFraction = .8f, onValueChange = {}, onValueChangeFinished = {},
+                        enabled = true, modifier = Modifier.testTag("portrait_progress"),
+                    )
+                }
+            }
+        }
+        val image = compose.onNodeWithTag("portrait_progress").captureToImage().toPixelMap()
+        val played = image[image.width / 4, image.height / 2]
+        val buffered = image[image.width * 2 / 3, image.height / 2]
+        assertEquals(CoralGlow.red, played.red, .02f)
+        assertEquals(CoralGlow.green, played.green, .02f)
+        assertEquals(CoralGlow.blue, played.blue, .02f)
+        assertEquals(buffered.red, buffered.green, .02f)
+    }
 
     @Test fun portraitTopControlsStaySafeWhenStatusBarsHideAndReappear() = assertStableSystemInsets(
         ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, Configuration.ORIENTATION_PORTRAIT,

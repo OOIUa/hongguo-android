@@ -812,18 +812,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                 Icon(AppIcons.ExpandLess, null, tint = tint, modifier = Modifier.size(16.dp))
             }
         }
-        Box(
-            Modifier.height(44.dp).widthIn(min = if (compact) 52.dp else 94.dp)
-                .playerControlBackground(showSpeed)
-                .testTag("player_speed")
-                .clickable(onClickLabel = "播放速度") { popup = if (showSpeed) null else PlayerPopup.SPEED }
-                .semantics { contentDescription = "播放速度，当前$speedLabel" }
-                .padding(horizontal = if (compact) 5.dp else 7.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(if (compact) speedLabel else "倍速 $speedLabel", color = if (showSpeed) PlayerOverlayAccent else Color.White,
-                fontSize = if (compact) 13.sp else 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-        }
+        PlaybackSpeedButton(speedLabel, showSpeed) { popup = if (showSpeed) null else PlayerPopup.SPEED }
     }
 
     EpisodePlayerLayout(

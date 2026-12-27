@@ -138,7 +138,7 @@ internal fun RoundedPlayIcon(
     }
 }
 
-/** A quiet white track under the title, with a larger handle and accent while dragging. */
+/** Keep progress orange at rest. Dragging enlarges the track and white handle. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ThinPortraitSeekBar(
@@ -170,7 +170,7 @@ internal fun ThinPortraitSeekBar(
                     cornerRadius = corners,
                 )
                 drawRoundRect(
-                    if (dragging) CoralGlow else Color.White.copy(alpha = if (enabled) .94f else .35f),
+                    if (enabled) CoralGlow else CoralGlow.copy(alpha = .35f),
                     size = Size(size.width * slider.value.coerceIn(0f, 1f), size.height),
                     cornerRadius = corners,
                 )
