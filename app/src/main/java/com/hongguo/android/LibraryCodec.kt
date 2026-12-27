@@ -325,7 +325,7 @@ object LibraryCodec {
     }
 
     /** Bound recursion before invoking the shared JSON parser on potentially damaged disk data. */
-    private fun safeNesting(json: String): Boolean {
+    internal fun safeNesting(json: String): Boolean {
         var quoted = false
         var escaped = false
         var depth = 0

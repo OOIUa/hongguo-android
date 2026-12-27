@@ -743,7 +743,7 @@ internal fun SystemSettingsScreen(
                 )
                 SettingsHubRow(
                     title = "存储设置",
-                    subtitle = "查看缓存占用与清理缓存",
+                    subtitle = "本机备份与恢复、查看与清理缓存",
                     pill = cacheBytes?.let(CacheStorage::formatBytes) ?: "计算中…",
                     icon = AppIcons.Storage,
                     iconBg = StatusOkSoft,
@@ -1513,6 +1513,7 @@ internal fun StorageSettingsScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         PageHeader("存储设置", "返回软件设置", "storage_back", onBack)
+        LocalBackupPanel(model.localBackup)
         Surface(
             shape = cardShape,
             color = CardSurface,

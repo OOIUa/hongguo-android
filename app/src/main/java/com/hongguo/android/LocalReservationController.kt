@@ -55,6 +55,20 @@ internal class LocalReservationController(
         }
     }
 
+    internal suspend fun entriesForBackup(): List<LocalReservation> = lock.withLock {
+        check(load())
+        mutable.value.entries
+    }
+
+    /** Keep device reminder settings and outstanding lookup identities. Restore is local only. */
+    internal suspend fun restoreMissing(incoming: List<LocalReservation>): Int = lock.withLock {
+        check(load())
+        val current = mutable.value
+        val entries = current.entries.addMissingFrom(incoming)
+        if (entries != current.entries) check(save(current.copy(entries = entries)))
+        entries.size - current.entries.size
+    }
+
     fun reserve(record: LocalReservation, validSession: () -> Boolean) = scope.launch {
         lock.withLock {
             if (!load()) {

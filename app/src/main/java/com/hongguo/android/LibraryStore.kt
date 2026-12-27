@@ -77,6 +77,25 @@ class LibraryStore internal constructor(
     fun clearFavorites() = change(LibraryCodec::clearFavorites)
     fun refreshCard(card: DramaCard) = change { LibraryCodec.refreshCard(it, card) }
 
+    /** Backups must never use a signed-in profile's history or the combined display list. */
+    internal fun deviceForBackup(): LibrarySnapshot = synchronized(LOCK) {
+        check(snapshotKey == SNAPSHOT_KEY)
+        if (!loaded) reloadLocked()
+        mutableState.value.also { check(it.storageError == null) }
+    }
+
+    internal fun restoreMissing(incoming: LibrarySnapshot): Pair<Int, Int> = synchronized(LOCK) {
+        val current = deviceForBackup()
+        val next = current.addMissingFrom(incoming)
+        if (next != current) {
+            val json = LibraryCodec.encodeNormalized(next)
+            LibraryCodec.decodeChecked(json) // Ensure the merged file is still within the reader's limits.
+            check(preferences.edit().putString(snapshotKey, json).commit())
+            mutableState.value = next
+        }
+        (next.favorites.size - current.favorites.size) to (next.history.size - current.history.size)
+    }
+
     private fun change(transform: (LibrarySnapshot) -> LibrarySnapshot) {
         synchronized(LOCK) {
             if (!loaded) reloadLocked()

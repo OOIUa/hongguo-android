@@ -231,6 +231,7 @@ class HongguoViewModel internal constructor(application: Application, castTransp
     internal val watchStats get() = getApplication<HongguoApplication>().watchStats
     internal val watchTimeTracker get() = getApplication<HongguoApplication>().watchTimeTracker
     private val library = LibraryStore(application, loadImmediately = false)
+    internal val localBackup by lazy { LocalBackupController(this, library) }
     private val accounts = (application as HongguoApplication).accountRepository
     internal val episodeCommentAccount get() = accounts.state
     internal val episodeCommentOwner get() = accounts.ownerKey

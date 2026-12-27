@@ -107,4 +107,26 @@ class LibraryStoreTest {
         deferred.toggleFavorite(DramaCard("2", "新剧", "", 20, ""))
         assertEquals(setOf("1", "2"), deferred.state.value.favorites.map { it.card.id }.toSet())
     }
+
+    @Test fun backupReadsAndWritesOnlyDeviceDataAndRejectsDamagedStores() {
+        val guest = LibraryEntry(DramaCard("1", "本机", "", 3, ""), "5", 2, 3000)
+        val snapshot = LibrarySnapshot(listOf(guest), listOf(guest))
+        val prefs = Preferences(null)
+        val device = LibraryStore(prefs, loadImmediately = false)
+        val account = device.forHistoryOwner("a")
+        account.recordPlayback(guest.card, "6", 3, 500)
+        val signedInHistory = account.state.value
+        assertEquals(LibrarySnapshot(), device.deviceForBackup())
+        assertThrows(IllegalStateException::class.java) { account.deviceForBackup() }
+        assertThrows(IllegalStateException::class.java) { account.restoreMissing(snapshot) }
+        assertEquals(1 to 1, device.restoreMissing(snapshot))
+        assertEquals(snapshot, LibraryStore(prefs).deviceForBackup())
+        val writes = prefs.writes
+        assertEquals(0 to 0, device.restoreMissing(snapshot))
+        assertEquals(writes, prefs.writes)
+        assertEquals(signedInHistory, LibraryStore(prefs).forHistoryOwner("a").state.value)
+        val damaged = LibraryStore(Preferences("{oops"))
+        assertThrows(IllegalStateException::class.java) { damaged.deviceForBackup() }
+        assertThrows(IllegalStateException::class.java) { damaged.restoreMissing(snapshot) }
+    }
 }

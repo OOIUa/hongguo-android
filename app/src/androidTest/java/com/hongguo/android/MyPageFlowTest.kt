@@ -2,6 +2,8 @@ package com.hongguo.android
 
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextContains
@@ -52,6 +54,8 @@ class MyPageFlowTest {
         assertEquals(history, model.state.value.history)
         compose.onNodeWithTag("my_settings").performScrollTo().performClick()
         compose.onNodeWithTag("settings_storage").performScrollTo().performClick()
+        compose.onNodeWithTag("storage_backup_export").performScrollTo().assertIsEnabled()
+        compose.onNodeWithTag("storage_backup_import").performScrollTo().assertIsEnabled()
         compose.onNodeWithTag("storage_clear_watch_stats").performScrollTo().assertExists()
     }
 
@@ -147,6 +151,32 @@ class MyPageFlowTest {
 @RunWith(AndroidJUnit4::class)
 class MyPageShortcutsTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test fun backupRequiresConfirmationAndOnlyReplacesSettingsByExplicitChoice() {
+        val backup = LocalBackup(LibrarySnapshot(), emptyList(), BackupSettings(HongguoUiState()))
+        val preview = mutableStateOf<BackupPreview?>(BackupPreview(backup, 0, 0, 0))
+        val applied = mutableListOf<Boolean>()
+        compose.setContent {
+            HongguoTheme(applyToWindow = false) {
+                preview.value?.let { BackupConfirmation(it, { preview.value = null }) { replace -> applied.add(replace) } }
+            }
+        }
+        compose.onNodeWithTag("confirm_backup_import").assertIsNotEnabled()
+        compose.onNodeWithTag("backup_restore_settings").performScrollTo().assertIsOff().performClick().assertIsOn()
+        compose.onNodeWithTag("confirm_backup_import").assertIsEnabled()
+        compose.onNodeWithText("取消").performClick()
+        compose.runOnIdle {
+            assertTrue(applied.isEmpty())
+            val record = LocalReservation("1", DramaCard("1", "预约", "", 0, ""))
+            preview.value = BackupPreview(backup.copy(reservations = listOf(record)), 0, 0, 1)
+        }
+        compose.onNodeWithTag("backup_restore_settings").performScrollTo().assertIsOff()
+        compose.onNodeWithTag("confirm_backup_import").performClick()
+        assertEquals(listOf(false), applied)
+        compose.onNodeWithTag("backup_restore_settings").performScrollTo().performClick()
+        compose.onNodeWithTag("confirm_backup_import").performClick()
+        assertEquals(listOf(false, true), applied)
+    }
 
     @Test fun clearWatchStatsRequiresConfirmationAndCanBeCancelled() {
         var clears = 0

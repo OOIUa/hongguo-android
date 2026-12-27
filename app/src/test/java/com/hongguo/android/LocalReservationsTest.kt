@@ -49,6 +49,23 @@ class LocalReservationsTest {
         assertThrows(Exception::class.java) { LocalReservationFile.decode("""{"entries":[{}]}""") }
     }
 
+    @Test fun backupRestoreSkipsNetworkAndNotificationsAndPreservesReminderChoice() = runTest {
+        val controller = controller { error("Restoring a file must not trigger a lookup") }
+        storage.disk = storage.disk.copy(remindersEnabled = true)
+        val addition = record.copy(card = onlineCard, online = true)
+        assertTrue(controller.entriesForBackup().isEmpty())
+        storage.full = true
+        assertTrue(runCatching { controller.restoreMissing(listOf(addition)) }.isFailure)
+        assertTrue(controller.entriesForBackup().isEmpty())
+        storage.full = false
+        assertEquals(1, controller.restoreMissing(listOf(addition)))
+        assertEquals(0, controller.restoreMissing(listOf(record)))
+        assertEquals(listOf(addition), controller.entriesForBackup())
+        assertTrue(storage.disk.remindersEnabled)
+        assertTrue(sent.isEmpty())
+        assertTrue(dismissed.isEmpty())
+    }
+
     @Test fun guestListSurvivesLogoutAndHidesAnyCachedAccountRecords() {
         val state = AccountState(reservations = listOf(LibraryEntry(onlineCard)), reservationOnlineIds = setOf("123"),
             reservationItemIds = mapOf("123" to id), reservationsError = "账号错误")
