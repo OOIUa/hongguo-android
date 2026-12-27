@@ -5,6 +5,7 @@ import android.content.res.Configuration
 import android.view.ViewConfiguration
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.AccessibilityManager
 import androidx.compose.ui.platform.LocalAccessibilityManager
@@ -45,6 +46,7 @@ class LandscapePlayerLockTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
     private lateinit var media: File
     private lateinit var player: Player
+    private val pinStatus = mutableStateOf(false)
     private val accessibility = object : AccessibilityManager {
         override fun calculateRecommendedTimeoutMillis(originalTimeoutMillis: Long, containsIcons: Boolean,
                 containsText: Boolean, containsControls: Boolean): Long =
@@ -64,7 +66,9 @@ class LandscapePlayerLockTest {
             val model = ViewModelProvider(activity)[HongguoViewModel::class.java]
             activity.setContent {
                 CompositionLocalProvider(LocalAccessibilityManager provides accessibility) {
-                    HongguoTheme(applyToWindow = false) { EpisodePlayerScreen(state, model) }
+                    HongguoTheme(applyToWindow = false) {
+                        EpisodePlayerScreen(state.copy(landscapeStatusAlwaysVisible = pinStatus.value), model)
+                    }
                 }
             }
         }
@@ -181,6 +185,33 @@ class LandscapePlayerLockTest {
         }
     }
 
+    @Test fun pinnedStatusStaysInTheSameCornerWhenControlsHideOrLock() {
+        rotate(landscape = true)
+        compose.runOnIdle { pinStatus.value = true }
+        val status = compose.onNodeWithTag("player_system_status")
+        val bounds = status.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val more = compose.onNodeWithTag("player_more").fetchSemanticsNode().boundsInRoot
+        assertTrue("Status must not cover the more button", bounds.left >= more.right)
+        fun assertPinned() {
+            val current = status.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            assertEquals(bounds.right, current.right, 1f)
+            assertEquals(bounds.center.y, current.center.y, 1f)
+            compose.onNodeWithTag("player_clock", useUnmergedTree = true).assertIsDisplayed()
+        }
+        compose.mainClock.advanceTimeBy(6_500)
+        compose.onNodeWithTag("player_top_bar").assertDoesNotExist()
+        assertPinned()
+        compose.onNodeWithTag("player_toggle").performTouchInput { click(center) }
+        compose.mainClock.advanceTimeBy(ViewConfiguration.getDoubleTapTimeout() + 250L)
+        compose.onNodeWithTag("player_touch_lock").performTouchInput { click() }
+        assertOnlyUnlockIsOffered()
+        assertPinned()
+        awaitHiddenUnlock()
+        assertPinned()
+        rotate(landscape = false)
+        status.assertDoesNotExist()
+    }
+
     @Test fun landscapeDoubleTapTogglesPlaybackWithoutRevealingHiddenControls() {
         rotate(landscape = true)
         val toggle = compose.onNodeWithTag("player_toggle")
@@ -189,6 +220,7 @@ class LandscapePlayerLockTest {
         val resume = compose.onNodeWithTag("player_resume")
         fun assertControlsHidden() {
             topBar.assertDoesNotExist()
+            compose.onNodeWithTag("player_system_status").assertDoesNotExist()
             seek.assertDoesNotExist()
             resume.assertDoesNotExist()
         }

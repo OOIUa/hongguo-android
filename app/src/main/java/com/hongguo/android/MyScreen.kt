@@ -1128,6 +1128,17 @@ internal fun PlaybackSettingsScreen(state: HongguoUiState, model: HongguoViewMod
                     modifier = Modifier.padding(horizontal = 16.dp),
                 )
                 SettingSwitch(
+                    title = "横屏常显时间和电量",
+                    subtitle = "横屏播放时固定在右上角，清屏或锁定播放器后仍可查看",
+                    checked = state.landscapeStatusAlwaysVisible,
+                    tag = "settings_landscape_status_always_visible",
+                    onChange = model::setLandscapeStatusAlwaysVisible,
+                )
+                HorizontalDivider(
+                    color = Line.copy(alpha = 0.55f),
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+                SettingSwitch(
                     title = "竖屏视频模糊背景",
                     subtitle = "按原始比例播放时，用模糊画面填充上下留白，关闭后显示纯黑背景",
                     checked = state.portraitVideoBackdrop,

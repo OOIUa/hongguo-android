@@ -539,6 +539,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
         FullScreenControlsMillis, containsIcons = true, containsText = true, containsControls = true,
     ) ?: FullScreenControlsMillis
     val chromeHidden = cleanScreen || holdActive || inPip || touchLocked || showComments
+    val pinStatus = state.landscapeStatusAlwaysVisible && active && landscape && !inPip && !showComments
     val levelControlsVisible = landscape && active && !chromeHidden && !playerPanelOpen && !seeking && !verticalGestureActive
     LaunchedEffect(levelControlsVisible) {
         if (!levelControlsVisible) {
@@ -936,6 +937,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                                 // 播放页是满屏绘制（含状态栏区域），顶栏和状态栏大约占到 80dp，
                                 // 弹幕带从它下方起步：竖屏横向视频时正好落进上方黑边里，竖屏竖视频则贴着标题下方。
                                 val headerPad = when {
+                                    pinStatus -> WindowInsets.displayCutout.asPaddingValues().calculateTopPadding() + 54.dp
                                     landscape -> 5.dp
                                     showComments -> WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding() + 5.dp
                                     else -> 80.dp
@@ -1080,8 +1082,10 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
             }
         }
 
-        if (!touchLocked) AnimatedVisibility(!chromeHidden && (!landscape || popup == null),
-            Modifier.align(Alignment.TopCenter), enter = fadeIn(tween(180)), exit = fadeOut(tween(180))) {
+        PlayerHeader(
+            landscape = landscape, controlsVisible = !chromeHidden && (!landscape || popup == null),
+            touchLocked = touchLocked, pinStatus = pinStatus,
+        ) {
             val soundButton: @Composable () -> Unit = {
                 if (state.defaultMuted) PlaybackSoundButton(state.playbackMuted, model::setSessionSoundEnabled)
             }
@@ -1097,7 +1101,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                     onPictureInPicture = if (pip.supported && activeVideo != null) {
                         { if (!pip.enter()) Toast.makeText(context, "系统未允许小窗播放，可在系统设置中为本应用开启画中画", Toast.LENGTH_LONG).show() }
                     } else null,
-                    showSystemStatus = true,
+                    showSystemStatus = !pinStatus,
                     onCast = onCast,
                     onMore = { moreSubview = PlayerMoreSubview.MAIN; showMore = true })
             } else {
@@ -1834,6 +1838,38 @@ internal fun EpisodeChooser(detail: DramaDetail, selected: Int, modifier: Modifi
     }
 }
 
+/** A pinned badge has its own space and stays mounted when the rest of the controls disappear. */
+@Composable
+private fun BoxScope.PlayerHeader(
+    landscape: Boolean,
+    controlsVisible: Boolean,
+    touchLocked: Boolean,
+    pinStatus: Boolean,
+    controls: @Composable () -> Unit,
+) {
+    val shade by animateFloatAsState(
+        if (landscape && controlsVisible) .48f else 0f, tween(180), label = "playerHeaderShade",
+    )
+    Row(
+        Modifier.align(Alignment.TopCenter).fillMaxWidth()
+            .then(if (shade > 0f) Modifier.background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = shade), Color.Transparent))) else Modifier)
+            .then(if (pinStatus) Modifier.windowInsetsPadding(
+                WindowInsets.displayCutout.only(WindowInsetsSides.End + WindowInsetsSides.Top),
+            ) else Modifier),
+        horizontalArrangement = Arrangement.End,
+    ) {
+        if (!touchLocked) AnimatedVisibility(
+            visible = controlsVisible, modifier = Modifier.weight(1f),
+            enter = fadeIn(tween(180)), exit = fadeOut(tween(180)),
+        ) { controls() }
+        if (pinStatus) {
+            Box(Modifier.padding(top = 6.dp, end = 14.dp).heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
+                PlayerSystemStatusIndicator(Modifier.background(Color.Black.copy(alpha = .58f), CircleShape))
+            }
+        }
+    }
+}
+
 /** Stable safe area: transient system bars must never move these controls into the status bar. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -1865,7 +1901,6 @@ internal fun PlayerTopBar(
 ) {
     val safeInsets = statusBarInsets.union(cutoutInsets).only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
     Column(modifier.fillMaxWidth().testTag("player_top_bar")
-        .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = .48f), Color.Transparent)))
         .windowInsetsPadding(safeInsets).padding(start = 9.dp, end = 14.dp, top = if (title != null) 6.dp else 9.dp, bottom = 24.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack, modifier = Modifier.testTag("player_back")

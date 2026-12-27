@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.hongguo.android.danmaku.DanmakuSettings
 import org.junit.Assert.assertEquals
@@ -17,6 +18,37 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class PlaybackDisplaySettingsTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test fun pinnedLandscapeStatusDefaultsOffAndSurvivesReopening() {
+        val app = compose.activity.application
+        val preferences = app.getSharedPreferences(ThemePreferences.FILE, 0)
+        val key = "landscape_status_always_visible"
+        val previous = if (preferences.contains(key)) preferences.getBoolean(key, false) else null
+        try {
+            preferences.edit().remove(key).apply()
+            val model = compose.runOnIdle { ViewModelProvider(compose.activity)[HongguoViewModel::class.java] }
+            compose.setContent {
+                HongguoTheme(applyToWindow = false) {
+                    PlaybackSettingsScreen(model.state.collectAsState().value, model, onBack = {})
+                }
+            }
+            val toggle = compose.onNodeWithTag("settings_landscape_status_always_visible")
+            toggle.performScrollTo().assertIsOff().performClick().assertIsOn()
+            compose.runOnIdle {
+                val store = ViewModelStore()
+                try {
+                    val reopened = ViewModelProvider(store, ViewModelProvider.AndroidViewModelFactory(app))[HongguoViewModel::class.java]
+                    assertEquals(true, reopened.state.value.landscapeStatusAlwaysVisible)
+                } finally { store.clear() }
+            }
+            toggle.performClick().assertIsOff()
+            assertEquals(false, preferences.getBoolean(key, true))
+        } finally {
+            val edit = preferences.edit()
+            if (previous == null) edit.remove(key) else edit.putBoolean(key, previous)
+            edit.apply()
+        }
+    }
 
     @Test fun framingRadioGroupPersistsEachSelection() {
         val preferences = compose.activity.getSharedPreferences(ThemePreferences.FILE, 0)
