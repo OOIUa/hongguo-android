@@ -1073,6 +1073,14 @@ internal fun PlaybackSettingsScreen(state: HongguoUiState, model: HongguoViewMod
                     tag = "settings_default_muted",
                     onChange = model::setDefaultMuted,
                 )
+                HorizontalDivider(color = Line.copy(alpha = 0.55f), modifier = Modifier.padding(horizontal = 16.dp))
+                SettingSwitch(
+                    title = "与其他应用同时播放",
+                    subtitle = "播放视频时不主动抢占音频焦点，其他应用能否继续播放取决于系统和对方设置",
+                    checked = state.playbackOptions.alongsideApps,
+                    tag = "settings_play_alongside_apps",
+                    onChange = { model.setPlaybackOptions(state.playbackOptions.copy(alongsideApps = it)) },
+                )
                 HorizontalDivider(
                     color = Line.copy(alpha = 0.55f),
                     modifier = Modifier.padding(horizontal = 16.dp),

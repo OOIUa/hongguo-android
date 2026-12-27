@@ -74,6 +74,7 @@ internal fun createVideoPlayer(
     context: Context,
     loadControl: DefaultLoadControl,
     audioTrackProvider: DefaultAudioSink.AudioTrackProvider = DefaultAudioSink.AudioTrackProvider.DEFAULT,
+    options: PlaybackOptions = PlaybackOptions.read(context.getSharedPreferences(ThemePreferences.FILE, Context.MODE_PRIVATE)),
 ): ExoPlayer {
     val app = context.applicationContext
     // Keep Media3's PCM conversion and Sonic speed control. Each sink owns its gain history,
@@ -98,7 +99,7 @@ internal fun createVideoPlayer(
         .build()
     return ExoPlayer.Builder(app, renderers)
         .setLoadControl(loadControl)
-        .setAudioAttributes(audioAttributes, true)
+        .setAudioAttributes(audioAttributes, !options.alongsideApps)
         .setHandleAudioBecomingNoisy(true)
         .build()
 }

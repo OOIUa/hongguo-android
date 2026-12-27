@@ -21,6 +21,26 @@ import org.junit.runner.RunWith
 class DefaultMutedSettingTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
+    @Test fun sharedPlaybackChoiceIsPersistent() {
+        val prefs = compose.activity.getSharedPreferences(ThemePreferences.FILE, 0)
+        val previous = PlaybackOptions.read(prefs)
+        try {
+            PlaybackOptions().save(prefs)
+            val model = compose.runOnIdle { ViewModelProvider(compose.activity)[HongguoViewModel::class.java] }
+            compose.setContent {
+                HongguoTheme(applyToWindow = false) {
+                    PlaybackSettingsScreen(model.state.collectAsState().value, model, onBack = {})
+                }
+            }
+            compose.onNodeWithTag("settings_play_alongside_apps").performScrollTo().assertIsOff().performClick().assertIsOn()
+            compose.runOnIdle {
+                val expected = PlaybackOptions(alongsideApps = true)
+                assertEquals(expected, model.state.value.playbackOptions)
+                assertEquals(expected, PlaybackOptions.read(prefs))
+            }
+        } finally { previous.save(prefs) }
+    }
+
     @Test fun missingPreferenceDefaultsOffAndChoiceSurvivesReopening() {
         val app = compose.activity.application
         val preferences = app.getSharedPreferences(ThemePreferences.FILE, 0)

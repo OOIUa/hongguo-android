@@ -173,6 +173,7 @@ data class HongguoUiState(
     val playerReturnsToDetail: Boolean = true,
     val autoPlayNext: Boolean = true,
     val defaultMuted: Boolean = false,
+    val playbackOptions: PlaybackOptions = PlaybackOptions(),
     /** Shared by the preview and full player for this launch only. */
     val sessionSoundEnabled: Boolean = false,
     val preloadNext: Boolean = true,
@@ -241,6 +242,7 @@ class HongguoViewModel internal constructor(application: Application, castTransp
         searchHistory = loadSearchHistory(preferences),
         autoPlayNext = preferences.getBoolean("auto_play_next", true),
         defaultMuted = preferences.getBoolean("default_muted", false),
+        playbackOptions = PlaybackOptions.read(preferences),
         preloadNext = preferences.getBoolean("preload_next", true),
         preloadRecommend = preferences.getBoolean("preload_recommend", true),
         feedFraming = FeedFraming.fromKey(preferences.getString("feed_framing", null)),
@@ -1032,6 +1034,11 @@ class HongguoViewModel internal constructor(application: Application, castTransp
         // VideoPlayer removes the playlist item. A manual swipe may still use the prepared stream.
         if (enabled && state.value.preloadNext) prefetchNext()
     }
+    fun setPlaybackOptions(options: PlaybackOptions) {
+        options.save(preferences)
+        mutableState.update { it.copy(playbackOptions = options) }
+    }
+
     fun setDefaultMuted(enabled: Boolean) {
         preferences.edit().putBoolean("default_muted", enabled).apply()
         mutableState.update { it.copy(defaultMuted = enabled, sessionSoundEnabled = false) }
