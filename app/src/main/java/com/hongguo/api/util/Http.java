@@ -213,7 +213,10 @@ public final class Http {
             ByteArrayOutputStream bos = new ByteArrayOutputStream(8192);
             byte[] buf = new byte[16384];
             int n;
-            while ((n = in.read(buf)) > 0) {
+            // 部分流（gzip、分块传输、连接复用）会先返回 0 再返回有效数据，
+            // 用 > 0 判结束会截断响应；0 表示本轮无数据，继续读即可。
+            while ((n = in.read(buf)) != -1) {
+                if (n == 0) continue;
                 if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException("请求已取消");
                 if (System.nanoTime() > deadline) throw new SocketTimeoutException("网络请求超时");
                 if (bos.size() > 8 * 1024 * 1024 - n) throw new IOException("响应超过大小限制");
