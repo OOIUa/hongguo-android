@@ -59,7 +59,7 @@ internal object CommentProtocol {
  * Pulls the platform's official time-anchored comments (弹幕) for one episode, one 30-second
  * window per request. All requests are serialized and throttled because the endpoint is
  * gateway-policed; a risk-control reply carries a server-dictated cooldown that is honored
- * before retrying. Empty or censored replies degrade to an empty window instead of failing.
+ * before retrying. Only a valid response can mark a window as loaded.
  *
  * 遇到空正文或失败时换一个主机重试；签名形态固定为 App 形态（评论接口只认这一种）。
  */
@@ -100,9 +100,12 @@ internal class DanmakuRepository(
     private data class Page(val comments: List<Danmaku>, val nextStartMs: Long, val cursor: String, val hasMore: Boolean)
     private class Cooldown(val ms: Long) : IOException()
 
-    /** Fetches the window starting at [startMs], following in-window pagination (bounded). */
+    /** Publish each page before requesting the next. Only a completed window advances coverage. */
     @Synchronized
-    fun window(seriesId: String, vid: String, durationMs: Long, startMs: Long): Window {
+    fun window(
+        seriesId: String, vid: String, durationMs: Long, startMs: Long,
+        onPage: (List<Danmaku>) -> Unit = {},
+    ): Window {
         val comments = mutableListOf<Danmaku>()
         var cursor = ""
         var nextStart = -1L
@@ -110,6 +113,7 @@ internal class DanmakuRepository(
         while (true) {
             var page = fetchWithRetry(seriesId, vid, durationMs, startMs, cursor)
             if (pages == 0) page = maybeImproveIdentity(seriesId, vid, durationMs, startMs, cursor, page)
+            onPage(page.comments)
             comments += page.comments
             if (nextStart < 0) nextStart = page.nextStartMs
             cursor = page.cursor
@@ -259,8 +263,7 @@ internal class DanmakuRepository(
             .build()
         return http.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw IOException("弹幕请求失败（HTTP ${response.code}）")
-            // The gateway silently drops intercepted requests with an HTTP 200 empty body;
-            // an empty reply must surface as "no comments", never as a parse crash.
+            // Even HTTP 200 may have an empty body. Let post() handle transport recovery.
             val payload = response.body ?: return@use ""
             if (payload.contentLength() > MAX_BYTES) throw IOException("弹幕响应过大")
             val bytes = payload.bytes()
@@ -275,20 +278,19 @@ internal class DanmakuRepository(
     }
 
     private fun parse(raw: String, startMs: Long): Page {
-        if (raw.isBlank()) return Page(emptyList(), startMs + WINDOW_MS, "", false)
         val payload = try {
             JSONObject(raw)
         } catch (invalid: Exception) {
-            // Risk-control interceptions sometimes answer plain text; treat them as a dead window.
-            return Page(emptyList(), startMs + WINDOW_MS, "", false)
+            // Back off in the loader instead of permanently skipping this part of the episode.
+            throw IOException("弹幕响应无效")
         }
         if (payload.optInt("code", 0) != 0) {
             val cooldown = cooldownMs(payload.optString("message", payload.optString("msg", "")))
             if (cooldown > 0) throw Cooldown(cooldown)
             throw IOException("弹幕接口暂不可用")
         }
-        val data = payload.optJSONObject("data") ?: return Page(emptyList(), startMs + WINDOW_MS, "", false)
-        val rows = data.optJSONArray("data_list") ?: JSONArray()
+        val data = payload.optJSONObject("data") ?: throw IOException("弹幕响应缺少数据")
+        val rows = data.optJSONArray("data_list") ?: throw IOException("弹幕响应缺少列表")
         val comments = rows.objects().mapNotNull { item ->
             val comment = item.optJSONObject("comment") ?: return@mapNotNull null
             val text = comment.optJSONObject("common")?.optJSONObject("content")?.optString("text", "")?.trim().orEmpty()

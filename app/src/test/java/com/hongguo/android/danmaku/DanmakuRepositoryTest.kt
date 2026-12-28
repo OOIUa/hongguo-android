@@ -162,11 +162,9 @@ class DanmakuRepositoryTest {
         assertEquals(listOf(Danmaku("a", 1200, "前排", 7), Danmaku("b", 45_000, "后续", 7)), window.comments)
     }
 
-    @Test fun emptyGatewayReplyDegradesToEmptyWindowInsteadOfCrashing() {
+    @Test fun blankGatewayReplyFailsWithoutClaimingTheWindowWasLoaded() {
         val repo = repository { _, _ -> "" }
-        val window = repo.window("123", "999", 120_000, 60_000)
-        assertTrue(window.comments.isEmpty())
-        assertEquals(90_000, window.nextStartMs)
+        assertThrows(IOException::class.java) { repo.window("123", "999", 120_000, 60_000) }
     }
 
     @Test fun emptyReplyRotatesToAnotherHostAndRecovers() {
@@ -190,9 +188,12 @@ class DanmakuRepositoryTest {
         assertNotEquals(hosts[0], hosts[1])
     }
 
-    @Test fun nonJsonRiskControlPageDegradesToEmptyWindow() {
-        val repo = repository { _, _ -> "<html>blocked</html>" }
-        assertTrue(repo.window("123", "999", 120_000, 0).comments.isEmpty())
+    @Test fun nonJsonOrMissingPayloadIsNotAValidEmptyList() {
+        for (body in listOf("<html>blocked</html>", "{}", """{"code":0,"data":null}""",
+                """{"code":0,"data":{}}""", """{"code":0,"data":{"data_list":"unknown"}}""")) {
+            val repo = repository { _, _ -> body }
+            assertThrows(IOException::class.java) { repo.window("123", "999", 120_000, 0) }
+        }
     }
 
     @Test fun serverCooldownIsHonoredBeforeRetrying() {
@@ -233,6 +234,26 @@ class DanmakuRepositoryTest {
         val window = repo.window("123", "999", 120_000, 0)
         assertEquals(listOf("a", "b", "c"), window.comments.map { it.id })
         assertEquals(30_000, window.nextStartMs)
+    }
+
+    @Test fun pageTwoFailureKeepsFirstPageVisibleAndRetryDoesNotRepeatIt() {
+        val cursors = mutableListOf<String>()
+        val repo = repository { start, cursor ->
+            cursors += cursor
+            when {
+                cursor.isEmpty() -> windowJson(start, 30_000, listOf(Triple("a", 500, "第一条")), true, "p2")
+                cursors.size == 2 -> "invalid"
+                else -> windowJson(start, 30_000, listOf(Triple("b", 1_600, "第二条")))
+            }
+        }
+        val loader = DanmakuLoader(repo, "123", "999", 30_000, clock = { now })
+        loader.loadUpTo(0)
+        assertEquals("第一条", loader.between(0, 1_000).single().text)
+        now += 1_000
+        loader.loadUpTo(1_000)
+        loader.loadUpTo(2_000)
+        assertEquals(listOf("", "p2", "", "p2"), cursors)
+        assertEquals(listOf("第一条", "第二条"), loader.between(0, 2_000).map { it.text })
     }
 
     @Test fun consecutiveRequestsAreThrottled() {
@@ -332,6 +353,43 @@ class DanmakuLoaderTest {
         assertEquals(listOf(300_000L, 330_000L, 360_000L), requested)
     }
 
+    @Test fun resumeNearEndThenRewindFillsOnlyTheUnwatchedGap() {
+        val (loader, requested) = loader(120_000) { start ->
+            windowJson(start, start + 30_000, listOf("弹幕$start"))
+        }
+        loader.loadUpTo(95_000)
+        loader.loadUpTo(36_000)
+        loader.loadUpTo(0)
+        loader.loadUpTo(95_000)
+        assertEquals(listOf(90_000L, 30_000L, 60_000L, 0L), requested)
+        assertEquals(4, loader.buffered)
+    }
+
+    @Test fun remembersServerWindowBoundariesAndPicksUpLongerDuration() {
+        val (loader, requested) = loader(35_000) { start -> windowJson(start, start + 20_000, emptyList()) }
+        loader.loadUpTo(0)
+        loader.durationMs = 100_000
+        loader.loadUpTo(37_000)
+        loader.loadUpTo(38_000)
+        assertEquals(listOf(0L, 20_000L, 40_000L, 60_000L, 80_000L), requested)
+    }
+
+    @Test fun invalidWindowRetriesWithBackoffButSuccessfulEmptyListIsCached() {
+        var offline = true
+        val (loader, requested) = loader(60_000) { start ->
+            if (offline) "" else windowJson(start, start + 30_000, if (start == 0L) listOf("到了") else emptyList())
+        }
+        loader.loadUpTo(0)
+        offline = false
+        loader.loadUpTo(500)
+        assertEquals(listOf(0L, 0L), requested)
+        now += 1_000
+        loader.loadUpTo(1_000)
+        loader.loadUpTo(2_000)
+        assertEquals(listOf(0L, 0L, 0L, 30_000L), requested)
+        assertEquals("到了", loader.between(0, 2_000).single().text)
+    }
+
     @Test fun stopsRequestingOnceEpisodeFullyBuffered() {
         val (loader, requested) = loader(60_000) { start -> windowJson(start, start + 30_000, emptyList()) }
         loader.loadUpTo(0)
@@ -340,7 +398,7 @@ class DanmakuLoaderTest {
         assertEquals(count, requested.size)
     }
 
-    @Test fun failuresBackOffWithoutGivingUp() {
+    @Test fun failuresBackOffAndStopAfterTenFailedWindows() {
         val (loader, requested) = loader(600_000) { throw IOException("offline") }
         loader.loadUpTo(0)
         // 一次窗口请求在失败时会轮换主机／签名形态再试一次（最多两次），然后进入退避。
@@ -357,11 +415,11 @@ class DanmakuLoaderTest {
         now += 15_000
         loader.loadUpTo(0)
         assertEquals(8, requested.size)
-        // No attempt cap: a request that keeps failing is retried every 15 s instead of going
-        // silent until the player is reopened.
-        now += 15_000
-        loader.loadUpTo(0)
-        assertEquals(10, requested.size)
+        repeat(10) {
+            now += 15_000
+            loader.loadUpTo(0)
+        }
+        assertEquals(20, requested.size)
         assertEquals(1_000L, DanmakuLoader.backoffMs(1))
         assertEquals(4_000L, DanmakuLoader.backoffMs(2))
         assertEquals(15_000L, DanmakuLoader.backoffMs(7))

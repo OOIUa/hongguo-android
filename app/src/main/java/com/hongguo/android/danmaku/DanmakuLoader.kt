@@ -2,6 +2,7 @@
 // Ported from hongguoTV (HGPlayer) core/src/main/kotlin/com/hongguotv/core/DanmakuLoader.kt.
 package com.hongguo.android.danmaku
 
+import java.util.TreeMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** The count belongs to the view only. Filtering, badges and timing use the first original comment. */
@@ -9,7 +10,7 @@ internal data class DisplayDanmaku(val original: Danmaku, val count: Int = 1) {
     val text: String get() = if (count == 1) original.text else "${original.text.trim()} ×$count"
 }
 
-/** Immutable snapshot, prepared once per fetched window. Only scrolling comments are supported. */
+/** Immutable snapshot, prepared once per fetched page. Only scrolling comments are supported. */
 internal class DanmakuTimeline(comments: List<Danmaku>) {
     private val raw = comments.sortedBy { it.offsetMs }.map { DisplayDanmaku(it) }
     private val merged = ArrayList<DisplayDanmaku>(raw.size)
@@ -63,62 +64,57 @@ internal class DanmakuLoader(
 ) {
     private val comments = ArrayList<Danmaku>()
     private val seen = HashSet<String>()
-    @Volatile private var timeline = DanmakuTimeline(emptyList())
+    @Volatile var timeline = DanmakuTimeline(emptyList())
+        private set
     private val loading = AtomicBoolean(false)
-    private var frontier = 0L
-    private var exhausted = false
+    // Half-open ranges, including successfully loaded empty lists. A resume near the end
+    // says nothing about earlier windows that the viewer may subsequently seek back to.
+    private val loaded = TreeMap<Long, Long>()
     private var failures = 0
     private var retryAfter = 0L
 
     /** Fetch windows until buffered past [positionMs] + lead. No-op while another load runs. */
     fun loadUpTo(positionMs: Long) {
-        if (durationMs <= 0 || !loading.compareAndSet(false, true)) return
+        val position = positionMs.coerceAtLeast(0L)
+        if (position >= durationMs || !loading.compareAndSet(false, true)) return
         try {
-            while (true) {
-                val start = synchronized(this) {
-                    when {
-                        exhausted || clock() < retryAfter -> return
-                        frontier >= durationMs -> { exhausted = true; return }
-                        positionMs > frontier -> {
-                            // A forward seek skips windows that will never be watched.
-                            frontier = positionMs / DanmakuRepository.WINDOW_MS * DanmakuRepository.WINDOW_MS
-                            if (frontier > positionMs + leadMs) return
-                            frontier
-                        }
-                        frontier > positionMs + leadMs -> return
-                        else -> frontier
-                    }
-                }
+            if (failures >= MAX_FAILURES || clock() < retryAfter) return
+            val aligned = position - position % DanmakuRepository.WINDOW_MS
+            var start = maxOf(aligned, loaded.floorEntry(position)?.value ?: 0L)
+            while (start < durationMs && start <= position + leadMs) {
                 val window = try {
-                    repository.window(seriesId, vid, durationMs, start)
+                    repository.window(seriesId, vid, durationMs, start, ::appendPage)
                 } catch (failed: Exception) {
-                    synchronized(this) {
-                        failures++
-                        // Back off instead of retrying in a tight loop: the first request can trip
-                        // risk control and a retry a second later usually goes through. Ten consecutive
-                        // failures mean something is really wrong, so stop instead of hammering the API.
-                        retryAfter = clock() + backoffMs(failures)
-                        if (failures >= MAX_FAILURES) exhausted = true
-                    }
+                    failures++
+                    retryAfter = clock() + backoffMs(failures)
                     onFailure(failed)
                     return
                 }
-                // Only the thread holding the loading flag mutates the buffer. Rebuild across
-                // window boundaries so a repeat immediately after a boundary keeps its first anchor.
-                for (comment in window.comments) {
-                    val key = if (comment.id.isNotEmpty()) "id:${comment.id}" else "anonymous:${comment.offsetMs}:${comment.text}"
-                    if (seen.add(key)) comments.add(comment)
-                }
-                if (timeline.size != comments.size) timeline = DanmakuTimeline(comments)
-                synchronized(this) {
-                    failures = 0
-                    frontier = if (window.nextStartMs > start) window.nextStartMs else start + DanmakuRepository.WINDOW_MS
-                    if (frontier >= durationMs) exhausted = true
-                }
+                failures = 0
+                start = recordRange(start, window.nextStartMs)
             }
         } finally {
             loading.set(false)
         }
+    }
+
+    // Keep already downloaded rows even if the next page fails. The retry may repeat them.
+    private fun appendPage(page: List<Danmaku>) {
+        for (comment in page) {
+            val key = if (comment.id.isNotEmpty()) "id:${comment.id}" else "anonymous:${comment.offsetMs}:${comment.text}"
+            if (seen.add(key)) comments.add(comment)
+        }
+        if (timeline.size != comments.size) timeline = DanmakuTimeline(comments)
+    }
+
+    /** Merge touching ranges and skip over any already buffered tail. Only the loader writes. */
+    private fun recordRange(start: Long, end: Long): Long {
+        val previous = loaded.floorEntry(start)
+        val from = if (previous != null && previous.value == start) previous.key else start
+        val until = maxOf(end, loaded.floorEntry(end)?.value ?: end)
+        loaded.subMap(from, true, end, true).clear()
+        loaded[from] = until
+        return until
     }
 
     /** Comments anchored in [fromMs, [toMs]); the list is sorted by offset. UI-thread safe. */
