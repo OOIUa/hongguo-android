@@ -61,6 +61,8 @@ data class AccountState(
     val localReservationAliases: Map<String, String> = emptyMap(),
     val cloudReservationCards: Map<String, DramaCard> = emptyMap(),
     val pendingProgressCount: Int = 0,
+    /** Account-screen status only. Background retries must not interrupt playback or replace action feedback. */
+    val progressUploadError: String? = null,
     val lastSyncAt: Long = 0,
     /** Session is stopped in memory, but the private credential file still needs explicit cleanup. */
     val localClearFailed: Boolean = false,

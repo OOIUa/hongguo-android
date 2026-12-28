@@ -345,7 +345,8 @@ class AccountRepository internal constructor(
             reservationReleaseTexts = c.reservationReleaseTexts, syncEnabled = c.syncEnabled,
             hiddenFavoriteIds = c.hiddenFavoriteIds, favoriteUncertainIds = c.favoriteAttempts.keys - c.hiddenFavoriteIds,
             favoriteRemovalIssue = state.favoriteRemovalIssue?.takeIf { issue -> visible.any { it.card.id == issue.seriesId } },
-            pendingProgressCount = c.pending.size, lastSyncAt = c.lastSyncAt)
+            pendingProgressCount = c.pending.size, lastSyncAt = c.lastSyncAt,
+            progressUploadError = state.progressUploadError.takeIf { c.pending.isNotEmpty() && state.profile?.id == disk.profile?.id })
     }
     private fun saveLocked(next: AccountDisk): Boolean = try {
         persistence.save(next)
@@ -636,7 +637,7 @@ class AccountRepository internal constructor(
                 refreshJob?.cancel()
                 refreshJob = scope.launch(io) {
                     refreshLists(g, credentials)
-                    if (current(g)) scheduleProgress(true)
+                    if (current(g)) scheduleProgress(true, manual = true)
                 }
             }
             AccountSessionStatus.RESTORING, AccountSessionStatus.SIGNED_OUT -> Unit
@@ -762,16 +763,16 @@ class AccountRepository internal constructor(
     }
 
     fun setSyncEnabled(enabled: Boolean) {
-        val g = synchronized(lock) {
+        synchronized(lock) {
             if (mutableState.value.sessionStatus != AccountSessionStatus.LOGGED_IN) return
             if (cacheLocked().syncEnabled == enabled) return
-            generation
+            // Enabling starts with future first-frame observations only, never an import of guest history.
+            if (!cacheChange(generation) { it.copy(syncEnabled = enabled, pending = emptyMap()) }) return
+            progressTaskId++
+            progressJob?.cancel(); progressJob = null; progressWriting = false
+            lastUploaded.clear(); lastObserved.clear(); lastProgressUploadAt = 0
+            state { it.copy(message = if (enabled) "已开启：只上报此后实际播放的进度，本机游客记录不会上传" else "已关闭播放进度上报，未发送的进度已移除") }
         }
-        // Enabling starts with future first-frame observations only, never an import of guest history.
-        if (!cacheChange(g) { it.copy(syncEnabled = enabled, pending = emptyMap()) }) return
-        progressJob?.cancel(); progressJob = null
-        lastUploaded.clear(); lastObserved.clear()
-        state { it.copy(message = if (enabled) "已开启：只上报此后实际播放的进度，本机游客记录不会上传" else "已关闭播放进度上报，未发送的进度已移除") }
     }
 
     internal fun verifyFavoriteAccount() {
@@ -1085,7 +1086,7 @@ class AccountRepository internal constructor(
     /** Caller must have rendered a first frame for this exact playback/owner. Indices are 1-based. */
     fun reportProgress(entry: LibraryEntry, durationMs: Long, force: Boolean = false, ownerKey: String? = this.ownerKey) {
         if (ownerKey == null) return
-        // This method runs every two seconds on the player's Main thread. Never take the disk
+        // This method runs on the player's Main thread. Never take the disk
         // transaction lock or perform Keystore/encryption/fsync on that calling thread.
         val sequence = observationSequence.incrementAndGet()
         val observedAt = now()
@@ -1108,7 +1109,7 @@ class AccountRepository internal constructor(
                     dispatch = expedite && cache.pending.isNotEmpty()
                 } else {
                     dispatch = cacheChange(generation) { it.copy(
-                        pending = (it.pending + (entry.card.id to pending)).entries.toList().takeLast(200).associate { row -> row.toPair() },
+                        pending = ((it.pending - entry.card.id) + (entry.card.id to pending)).entries.toList().takeLast(200).associate { row -> row.toPair() },
                         history = normalizeHistory(listOf(clean) + it.history.filterNot { row -> row.card.id == clean.card.id })) }
                 }
             }
@@ -1116,7 +1117,7 @@ class AccountRepository internal constructor(
         }
     }
 
-    fun flushProgress(ownerKey: String?) {
+    fun flushProgress(ownerKey: String?, manual: Boolean = false) {
         if (ownerKey == null) return
         val through = observationSequence.get()
         scope.launch(io) {
@@ -1125,61 +1126,75 @@ class AccountRepository internal constructor(
                 // A pause can overtake a queued IO persistence task. That task inherits force.
                 forceProgressThroughSequence = maxOf(forceProgressThroughSequence, through)
             }
-            scheduleProgress(true)
+            scheduleProgress(true, manual)
         }
     }
 
-    private fun scheduleProgress(force: Boolean) {
+    private fun scheduleProgress(force: Boolean, manual: Boolean = false) {
         synchronized(lock) {
             if (ownerKey == null || !cacheLocked().syncEnabled || cacheLocked().pending.isEmpty()) return
+            // A failed attempt can be followed by several lifecycle saves. Keep the usual
+            // cooldown for these, while still allowing an explicit retry from account settings.
+            val immediate = force && (manual || mutableState.value.progressUploadError == null)
             if (progressJob?.isActive == true) {
                 // Pause/finish can expedite a queued timer, but never replay a submitted write.
-                if (!force || progressWriting) return
+                if (!immediate || progressWriting) return
                 progressTaskId++
                 progressJob?.cancel()
                 progressJob = null
             }
             val g = generation
             val credentials = disk.credentials ?: return
-            val wait = if (force) 0 else (15_000 - (now() - lastProgressUploadAt)).coerceAtLeast(0)
+            val wait = if (immediate) 0 else (15_000 - (now() - lastProgressUploadAt)).coerceIn(0, 15_000)
             val taskId = ++progressTaskId
             progressWriting = false
             progressJob = scope.launch(io) {
-                var failed = false
+                var batch = emptyMap<String, PendingProgress>()
                 try {
                     if (wait > 0) delay(wait)
-                    val batch = synchronized(lock) {
-                        if (generation != g || progressTaskId != taskId || !cacheLocked().syncEnabled) emptyList()
-                        else {
-                            progressWriting = true
-                            cacheLocked().pending.values.toList()
-                        }
+                    batch = synchronized(lock) {
+                        if (generation != g || progressTaskId != taskId || !cacheLocked().syncEnabled) return@launch
+                        progressWriting = true
+                        cacheLocked().pending
                     }
-                    for (pending in batch) {
-                        if (!current(g)) return@launch
-                        synchronized(lock) { lastProgressUploadAt = now() }
-                        runInterruptible(io) { gateway.upload(credentials, cloudProgress(pending), pending.entry.card.episodeCount) }
-                        if (!current(g)) return@launch
-                        synchronized(lock) {
-                            lastUploaded[pending.entry.card.id] = pending
-                            lastProgressUploadAt = now()
+                    // A stale rejected item must not prevent the current series from being sent.
+                    for (pending in batch.values.sortedByDescending { it.entry.updatedAt }) {
+                        val id = pending.entry.card.id
+                        val current = synchronized(lock) {
+                            if (generation != g || progressTaskId != taskId) return@launch
+                            cacheLocked().pending[id] === pending
                         }
-                        cacheChange(g) { cache -> if (cache.pending[pending.entry.card.id]?.revision == pending.revision)
-                            cache.copy(pending = cache.pending - pending.entry.card.id) else cache }
+                        if (!current) continue
+                        runInterruptible(io) { gateway.upload(credentials, cloudProgress(pending), pending.entry.card.episodeCount) }
+                        synchronized(lock) {
+                            if (generation != g || progressTaskId != taskId) return@launch
+                            lastUploaded[id] = pending
+                            lastProgressUploadAt = now()
+                            // Persisted revisions can repeat after a restart. Only remove the exact
+                            // immutable snapshot submitted by this job, never its replacement.
+                            if (cacheLocked().pending[id] === pending && !cacheChange(g) { it.copy(pending = it.pending - id) }) {
+                                return@launch
+                            }
+                            state { it.copy(progressUploadError = null) }
+                        }
                     }
                 } catch (cancelled: CancellationException) { throw cancelled }
                 catch (error: Exception) {
-                    failed = true
-                    if (current(g)) {
+                    synchronized(lock) {
+                        if (generation != g || progressTaskId != taskId) return@launch
                         if (requiresLogin(error)) invalidate(g)
-                        else state { it.copy(message = "播放进度未能上报，已保留待同步记录") }
+                        else {
+                            lastProgressUploadAt = now()
+                            state { it.copy(progressUploadError = progressFailure(error)) }
+                        }
                     }
                 } finally {
                     synchronized(lock) {
                         if (generation == g && progressTaskId == taskId) {
                             progressJob = null; progressWriting = false
-                            // Retry only on later playback/explicit refresh, avoiding a network failure loop.
-                            if (!failed && cacheLocked().pending.isNotEmpty()) scope.launch(io) { delay(15_000); scheduleProgress(false) }
+                            // Playback may have advanced while even a failed request was in flight.
+                            // Schedule only newer observations, never a retry loop for the same batch.
+                            if (cacheLocked().pending.any { (id, value) -> batch[id] !== value }) scheduleProgress(false)
                         }
                     }
                 }
@@ -1283,6 +1298,16 @@ class AccountRepository internal constructor(
 
     internal companion object {
         private const val SAVE_FAILURE = "账号资料保存失败，请检查本机空间后重试"
+        private fun progressFailure(error: Exception): String {
+            val protocol = error as? AccountProtocolException
+            return when {
+                protocol?.businessRefusal == true && protocol.errorCode != null -> "云端拒绝上报（错误码 ${protocol.errorCode}）"
+                protocol?.errorCode != null -> "进度上报失败（HTTP ${protocol.errorCode}）"
+                protocol?.emptyResponse == true -> "上报接口返回空响应"
+                protocol?.networkFailure == true || (protocol == null && error is IOException) -> "上报时网络连接失败"
+                else -> "未收到有效的上报确认"
+            }
+        }
         const val SHARK_REJECTED = 101144
         /** A business code in the reply is a definite refusal, not an unknown outcome (issue #7). */
         fun reserveFailure(error: Exception, submitted: Boolean, acknowledged: Boolean = false, action: String = "预约"): String {

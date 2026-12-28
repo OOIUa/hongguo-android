@@ -1072,6 +1072,111 @@ class AccountRepositoryTest {
         assertTrue(store.writes > writes)
     }
 
+    @Test fun backgroundUploadFailureKeepsActionFeedbackAndThrottlesRepeatedPlayerFlushes() = runTest {
+        val store = signedStore(AccountCache(syncEnabled = true))
+        val api = Gateway().apply { uploadError = IOException("private-url") }
+        val repo = repository(store, api); runCurrent()
+        val owner = repo.ownerKey
+        repo.reportProgress(entry, 60000, false, owner); runCurrent()
+        assertNull(repo.state.value.message)
+        assertEquals("上报时网络连接失败", repo.state.value.progressUploadError)
+        repo.setFavorite(card, true, owner); runCurrent()
+        val feedback = repo.state.value.message
+        assertNotNull(feedback)
+        repeat(3) { index ->
+            repo.reportProgress(entry.copy(positionMs = 14000L + index * 2000), 60000, true, owner)
+            repo.flushProgress(owner)
+            runCurrent()
+        }
+        advanceTimeBy(14_999); runCurrent()
+        assertEquals(1, api.uploaded.size)
+        advanceTimeBy(1); runCurrent()
+        assertEquals(listOf(12000L, 18000L), api.uploaded.map { it.position })
+        assertEquals(feedback, repo.state.value.message)
+        assertEquals(1, repo.state.value.pendingProgressCount)
+        advanceTimeBy(60_000); runCurrent()
+        assertEquals(2, api.uploaded.size)
+    }
+
+    @Test fun manualRetryCanBypassFailureCooldownAndClearsOnlyTheProgressError() = runTest {
+        val store = signedStore(AccountCache(syncEnabled = true))
+        val api = Gateway().apply {
+            uploadError = AccountProtocolException("private-response", errorCode = 101144, businessRefusal = true)
+        }
+        val repo = repository(store, api); runCurrent()
+        repo.reportProgress(entry, 60000, false, repo.ownerKey); runCurrent()
+        assertEquals("云端拒绝上报（错误码 101144）", repo.state.value.progressUploadError)
+        assertNull(repo.state.value.message)
+        repo.reportProgress(entry.copy(positionMs = 22000), 60000, true, repo.ownerKey); runCurrent()
+        assertEquals(1, api.uploaded.size)
+        api.uploadError = null
+        repo.flushProgress(repo.ownerKey, manual = true); runCurrent()
+        assertEquals(22000L, api.uploaded.last().position)
+        assertEquals(0, repo.state.value.pendingProgressCount)
+        assertNull(repo.state.value.progressUploadError)
+        advanceTimeBy(30_000); runCurrent()
+        assertEquals(2, api.uploaded.size)
+    }
+
+    @Test fun oldFailedSeriesCannotBlockNewPlaybackAndExpiredLoginStillStopsSync() = runTest {
+        val old = PendingProgress(entry.copy(updatedAt = 1600000000000), 60000, 1)
+        val store = signedStore(AccountCache(syncEnabled = true, pending = mapOf(card.id to old)))
+        val api = Gateway().apply { uploadError = AccountProtocolException("rejected", 101144, businessRefusal = true) }
+        val repo = repository(store, api); runCurrent()
+        val other = entry.copy(card = card.copy(id = "7300000000000000002"), episodeId = "7400000000000000002")
+        api.onUpload = { api.uploadError = if (api.uploaded.last().series.id == card.id) IOException("failed") else null }
+        repo.reportProgress(other, 60000, false, repo.ownerKey)
+        advanceTimeBy(15000); runCurrent()
+        assertEquals(listOf(card.id, other.card.id, card.id), api.uploaded.map { it.series.id })
+        assertEquals(mapOf(card.id to old), store.value.accounts.getValue(uid).pending)
+        api.onUpload = null
+        api.uploadError = AccountProtocolException("expired", 1003, requiresLogin = true)
+        repo.flushProgress(repo.ownerKey, manual = true); runCurrent()
+        assertTrue(repo.state.value.sessionExpired)
+        assertTrue(repo.state.value.message.orEmpty().contains("重新登录"))
+        assertNull(repo.state.value.progressUploadError)
+    }
+
+    @Test fun restoredAcknowledgementCannotEraseANewerObservationWithTheSameRevision() = runTest {
+        val restored = PendingProgress(entry, 60000, 1)
+        val store = signedStore(AccountCache(syncEnabled = true, pending = mapOf(card.id to restored)))
+        val api = Gateway()
+        val repo = repository(store, api)
+        api.onUpload = {
+            api.onUpload = null
+            repo.reportProgress(entry.copy(positionMs = 20000), 60000, false, repo.ownerKey)
+            // Persist the first observation of this process before the restored request returns.
+            runCurrent()
+            assertEquals(20000L, store.value.accounts.getValue(uid).pending.getValue(card.id).entry.positionMs)
+        }
+        runCurrent()
+        assertEquals(20000L, store.value.accounts.getValue(uid).pending.getValue(card.id).entry.positionMs)
+        advanceTimeBy(15000); runCurrent()
+        assertEquals(listOf(12000L, 20000L), api.uploaded.map { it.position })
+        assertTrue(store.value.accounts.getValue(uid).pending.isEmpty())
+    }
+
+    @Test fun finalPauseDuringAFailedUploadIsSentAfterCooldownWithoutAnotherPlaybackEvent() = runTest {
+        val store = signedStore(AccountCache(syncEnabled = true))
+        val api = Gateway().apply { uploadError = IOException("network") }
+        val repo = repository(store, api); runCurrent()
+        api.onUpload = {
+            api.onUpload = null
+            repo.reportProgress(entry.copy(positionMs = 34000), 60000, true, repo.ownerKey)
+            runCurrent()
+        }
+        repo.reportProgress(entry, 60000, false, repo.ownerKey); runCurrent()
+        assertNotNull(repo.state.value.progressUploadError)
+        assertEquals(34000L, store.value.accounts.getValue(uid).pending.getValue(card.id).entry.positionMs)
+        api.uploadError = null
+        advanceTimeBy(14_999); runCurrent()
+        assertEquals(1, api.uploaded.size)
+        advanceTimeBy(1); runCurrent()
+        assertEquals(listOf(12000L, 34000L), api.uploaded.map { it.position })
+        assertNull(repo.state.value.progressUploadError)
+        assertEquals(0, repo.state.value.pendingProgressCount)
+    }
+
     @Test fun forceFlushExpeditesWaitingTimerWithoutReplayingAnInflightWrite() = runTest {
         val store = signedStore(); val api = Gateway()
         val repo = repository(store, api); runCurrent(); repo.setSyncEnabled(true)

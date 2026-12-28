@@ -106,5 +106,5 @@ class AccountViewModel internal constructor(
     fun consumeReservationResult(result: ReservationResult) = repository.consumeReservationResult(result)
     fun reportProgress(entry: LibraryEntry, durationMs: Long, force: Boolean = false, ownerKey: String? = this.ownerKey) =
         repository.reportProgress(entry, durationMs, force, ownerKey)
-    fun flushProgress(ownerKey: String?) = repository.flushProgress(ownerKey)
+    fun flushProgress(ownerKey: String?) = repository.flushProgress(ownerKey, manual = true)
 }

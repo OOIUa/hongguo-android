@@ -236,7 +236,9 @@ internal fun AccountSettingsScreen(
                         Text(
                             text = when {
                                 !signedIn -> "未连接云账号，播放进度仅保存在当前设备"
-                                state.pendingProgressCount > 0 -> "还有 ${state.pendingProgressCount} 条观看进度待确认上报"
+                                state.pendingProgressCount > 0 -> listOfNotNull(
+                                    "还有 ${state.pendingProgressCount} 条观看进度待确认上报", state.progressUploadError,
+                                ).joinToString("\n")
                                 state.lastSyncAt > 0L -> "最近云端同步：${formatAccountSyncTime(state.lastSyncAt)}"
                                 state.syncEnabled -> "等待新的播放记录触发自动上报"
                                 else -> "已暂停上报，本机观看记录不受影响"

@@ -203,6 +203,7 @@ internal fun AccountScreen(
                 item(key = "account_pending_progress_card") {
                     AccountPendingProgressCard(
                         count = state.pendingProgressCount,
+                        uploadError = state.progressUploadError,
                         onClick = onAccountSettings,
                         modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp),
                     )
@@ -967,6 +968,7 @@ private fun AccountHistorySpotlightCard(
 @Composable
 private fun AccountPendingProgressCard(
     count: Int,
+    uploadError: String?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -985,7 +987,8 @@ private fun AccountPendingProgressCard(
     ) {
         Icon(AppIcons.CloudSync, null, Modifier.size(17.dp), tint = StatusWarn)
         Text(
-            text = "还有 $count 条观看进度待确认 · 前往账号设置查看",
+            text = if (uploadError == null) "还有 $count 条观看进度待确认 · 前往账号设置查看"
+                else "$uploadError\n已保留 $count 条观看进度，可稍后重试",
             color = Ink,
             fontSize = 12.sp,
             lineHeight = 17.sp,
