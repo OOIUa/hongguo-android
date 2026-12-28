@@ -195,6 +195,10 @@ Android 0.8.6 的分集请求格式和响应解析参考 [Amor5207/lvguo-core 1.
 
 评论的列表请求、文字发表及回执字段从 iOS 项目同步，参考 [Amor5207/lvguo-core `faa878c3`](https://github.com/Amor5207/lvguo-core/tree/faa878c3c781b830c0781114751e5bb0f8dbbcdc/core/src)（GPL-3.0）和 [tsukiyo-zero/hongguoTV `e510388`](https://github.com/tsukiyo-zero/hongguoTV/blob/e51038899efb559a8911f4ca7354a7b8767ecdf1/kotlin-tv/core/src/main/kotlin/com/hongguotv/core/AppCommentPages.kt)（GPL-3.0-only）。Android 端沿用本应用的账号会话、本机签名和弹幕表情组件，评论抽屉使用本项目的 Compose 界面。
 
+## 单剧账号追更
+
+账号追更的请求字段和分页规则与本项目 iOS 端同步，参考 [jackotom/hongguo-drama `e5b66cce`](https://github.com/jackotom/hongguo-drama/tree/e5b66cce659516f0fa30fe8567067fc7d8ad1067/scripts/sdk-playback/vendor/phone_account)（GPL-3.0）的 `phone_account_following.py`、`phone_following_actions.py`、`phone_following_transport.py` 和 `phone_reservation.py`。Android 实现沿用本项目账号客户端、加密存储和本机追更列表。
+
 ## 批量 video_tab 取源
 
 2026-12-16 集成 [jackotom/hongguo-drama v9.9.2](https://github.com/jackotom/hongguo-drama/tree/db3c1d1b94312e04f812cdfe00380e5c0498a5a3) 的批量取源模块（GPL-3.0-only）。本应用仅保留本地构造请求的入口，沿用应用自身的 HTTP 发送和播放校验。上游署名包括 327044572/hongguo-downloader、N3urda/hongguoTV 和 drpys。[构建脚本与修改说明](scripts/upstream-tab/README.md)随源码提供。buffer 6.0.3、base64-js 1.5.1 和 ieee754 1.2.1 的许可全文随资源一同分发。

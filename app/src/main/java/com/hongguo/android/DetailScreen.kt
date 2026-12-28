@@ -35,7 +35,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -99,48 +98,6 @@ internal fun DramaDetail.episodeCountLabel(fullPrefix: String = "共"): String =
         val latest = episodes.lastOrNull()?.index?.takeIf { it > 0 } ?: episodes.size
         "更新至 $latest 集"
     } else "$fullPrefix ${episodes.size} 集"
-
-/** Shared by the detail page and both player pickers. Finished shows can still be unfollowed. */
-@Composable
-internal fun FollowSeriesButton(
-    detail: DramaDetail,
-    following: Boolean,
-    onToggle: () -> Unit,
-) {
-    var confirming by remember(detail.id, following) { mutableStateOf(false) }
-    val ink = if (following) Ink else AccentInk
-    Surface(
-        onClick = { if (following) confirming = true else onToggle() },
-        shape = CircleShape,
-        color = if (following) Cream else SoftOrange,
-        modifier = Modifier.testTag("follow_toggle").semantics {
-            contentDescription = if (following) "取消追更" else "追更"
-        },
-    ) {
-        Row(
-            Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(if (following) AppIcons.Check else AppIcons.Add, null, Modifier.size(16.dp), tint = ink)
-            Text(if (following) "已追更" else "追更", color = ink, fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold, maxLines = 1)
-        }
-    }
-    if (confirming) {
-        AlertDialog(
-            onDismissRequest = { confirming = false },
-            title = { Text("取消追更《${detail.title}》？") },
-            text = { Text("收藏和观看历史会保留。") },
-            confirmButton = {
-                TextButton(onClick = { confirming = false; onToggle() }, modifier = Modifier.testTag("unfollow_confirm")) {
-                    Text("取消追更")
-                }
-            },
-            dismissButton = { TextButton(onClick = { confirming = false }) { Text("保留追更") } },
-        )
-    }
-}
 
 @Composable
 internal fun DetailScreen(state: HongguoUiState, model: HongguoViewModel, accountModel: AccountViewModel) {
@@ -481,7 +438,7 @@ private fun CinemaDetailContent(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 Text(status, color = Muted, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                                FollowSeriesButton(detail, following != null) { model.toggleFollowing(detail) }
+                                FollowSeriesControl(detail, state, model)
                             }
                         }
                     }

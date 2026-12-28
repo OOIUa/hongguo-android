@@ -106,8 +106,13 @@ class CloudAccountClient internal constructor(
     private val websiteBase: HttpUrl = apiBase,
     hardware: com.hongguo.api.playback.AndroidPlaybackProfile.Hardware? =
         com.hongguo.api.playback.AndroidPlaybackProfile.localHardware(),
+    private val followingListBase: HttpUrl = apiBase,
+    private val followingActionBase: HttpUrl = apiBase,
 ) {
-    constructor(http: OkHttpClient) : this(http, "https://api5-normal-sinfonlinea.fqnovel.com".toHttpUrl(), DeviceRegister.url().toHttpUrl(), WebLogin.BASE.toHttpUrl())
+    constructor(http: OkHttpClient) : this(http, "https://api5-normal-sinfonlinea.fqnovel.com".toHttpUrl(),
+        DeviceRegister.url().toHttpUrl(), WebLogin.BASE.toHttpUrl(),
+        followingListBase = "https://api5-normal-sinfonlineb.fqnovel.com".toHttpUrl(),
+        followingActionBase = "https://api5-normal-lq.fqnovel.com".toHttpUrl())
     private val transport = ProtocolTransport(http)
     private val registrationDevice = VendorConstants.registrationDevice(hardware).apply {
         put("cdid", java.util.UUID.randomUUID().toString())
@@ -141,24 +146,34 @@ class CloudAccountClient internal constructor(
     }
     private fun json(credentials: AccountCredentials,path: String,params: Map<String,String> = emptyMap(),body: ByteArray? = null,gzip: Boolean=false,
         responseLimit: Int = DEFAULT_RESPONSE_LIMIT,
+        beforeExecute: () -> Unit = {},
         onGatewayLogin: ((String?) -> Unit)? = null): JSONObject {
         checkCookie(credentials.cookie)
         if (!validIdentifier(credentials.deviceId) || !validIdentifier(credentials.installId))
             throw AccountProtocolException("账号设备身份无效，请重新登录", requiresLogin = true)
+        val followingBase = when (path) {
+            FollowingProtocol.LIST -> followingListBase
+            FollowingProtocol.ACTION -> followingActionBase
+            else -> null
+        }
+        // Follow actions keep the same account profile as their list read.
+        val videoWrite = body != null && followingBase == null
         val device=VendorConstants.device.toMutableMap().apply {
             putAll(credentials.device); put("device_id",credentials.deviceId); put("iid",credentials.installId)
-            for(key in listOf("version_code","manifest_version_code","update_version_code","pv_player")) put(key,if(body!=null) "73932" else "72232")
-            put("version_name",if(body!=null) "7.3.9.32" else "7.2.2.32")
+            for(key in listOf("version_code","manifest_version_code","update_version_code","pv_player")) put(key,if(videoWrite) "73932" else "72232")
+            put("version_name",if(videoWrite) "7.3.9.32" else "7.2.2.32")
         }
         val wireBody=if(gzip && body!=null) java.io.ByteArrayOutputStream().apply {
             java.util.zip.GZIPOutputStream(this).use { it.write(body) }
         }.toByteArray() else body
-        val signed=Signer(device=device).sign(apiBase.resolve(path)!!.toString(),VendorConstants.queryDevice(device)+params,wireBody)
-        val request=Request.Builder().url(signed.url).header("Cookie",appRequestCookie(credentials))
+        val signed=Signer(device=device).sign((followingBase ?: apiBase).resolve(path)!!.toString(),VendorConstants.queryDevice(device)+params,wireBody)
+        val cookie = appRequestCookie(credentials)
+        val request=Request.Builder().url(signed.url).header("Cookie",cookie)
         signed.headers.forEach { (k,v)->request.header(k,v) }
         if(wireBody!=null) request.post(wireBody.toRequestBody("application/json; charset=utf-8".toMediaType()).oneShot())
         if(gzip) request.header("Content-Encoding","gzip")
-        return transport.execute(request.build()) { response ->
+        if (followingBase != null) FollowingProtocol.configure(request, cookie, device, body != null)
+        return transport.execute(request.build(), beforeExecute) { response ->
             val gatewayLogin = safeGatewayLogin(response.header("X-Tt-Agw-Login"))
             onGatewayLogin?.invoke(gatewayLogin)
             val text = try { cloudResponse(response, responseLimit) } catch (error: AccountProtocolException) {
@@ -175,12 +190,23 @@ class CloudAccountClient internal constructor(
                     emptyResponse = true)
             }
             val json=parseObject(text)
+            if (followingBase != null) return@execute FollowingProtocol.validate(json)
             val code=json.optInt("code",-1)
             if(code!=0) throw AccountProtocolException("账号接口不可用（错误码 $code），请重新登录或稍后重试", code, code == 1003,
                 diagnostic = if (onGatewayLogin != null) appProfileDiagnostic(json, credentials, gatewayLogin) else null,
                 businessRefusal = true)
             json
         }
+    }
+
+    internal fun isFollowing(credentials: AccountCredentials, id: String, beforeExecute: () -> Unit) =
+        FollowingProtocol.contains(id) { cursor ->
+            json(credentials, FollowingProtocol.LIST,
+                mapOf("action_channel" to "9", "count" to "20", "cursor_str" to cursor), beforeExecute = beforeExecute)
+        }
+
+    internal fun setFollowing(credentials: AccountCredentials, id: String, add: Boolean, beforeExecute: () -> Unit) {
+        json(credentials, FollowingProtocol.ACTION, body = FollowingProtocol.body(id, add), beforeExecute = beforeExecute)
     }
     /** Returns the website profile's name and avatar, used when the app profile has none. */
     private fun validateWebsite(credentials: AccountCredentials): WebsiteProfile = verifyAccountStage(AccountVerificationStage.WEBSITE) {

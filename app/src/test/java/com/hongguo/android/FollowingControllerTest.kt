@@ -3,6 +3,7 @@ package com.hongguo.android
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FollowingControllerTest {
@@ -13,6 +14,18 @@ class FollowingControllerTest {
         (1..4).map { Episode((110 + it).toString(), it, "") },
         serializing = true, updateFrequency = "每周一更新",
     )
+
+    @Test fun accountFollowingAcceptsOnlyDirectSeriesWithSupportedIds() {
+        val supported = detail.copy(id = "7702763145030290457")
+        assertTrue(supported.supportsAccountFollowing())
+        assertFalse(detail.supportsAccountFollowing())
+        assertFalse(supported.copy(id = "9223372036854775808").supportsAccountFollowing())
+        assertFalse(supported.copy(id = "01000000000").supportsAccountFollowing())
+        assertFalse(supported.copy(episodes = emptyList()).supportsAccountFollowing())
+        val child = supported.episodes.first().copy(albumId = supported.id)
+        assertFalse(supported.copy(episodes = listOf(child)).supportsAccountFollowing())
+        assertFalse(supported.copy(episodes = supported.episodes + child).supportsAccountFollowing())
+    }
 
     @Test fun newAvailableEpisodesMoveToFrontWithoutResettingTheSeenBaseline() {
         val updated = entry.withDetail(detail, 200)

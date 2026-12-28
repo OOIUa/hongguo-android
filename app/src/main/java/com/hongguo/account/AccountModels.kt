@@ -15,6 +15,9 @@ enum class PhoneStep { IDLE, CODE_SENT }
 /** A transient, credential-free result of an explicit reservation action. */
 data class ReservationResult(val seriesId: String, val title: String, val message: String)
 
+/** null means no reliable account answer yet. Local tracking remains independent. */
+data class FollowingStatus(val followed: Boolean? = null, val busy: Boolean = false, val message: String? = null)
+
 /** A single failed cancellation. Only the currently displayed instance can be acted on. */
 class FavoriteRemovalIssue(val seriesId: String, val title: String, val message: String)
 
@@ -53,6 +56,8 @@ data class AccountState(
     val favoriteUncertainIds: Set<String> = emptySet(),
     val favoriteBusyIds: Set<String> = emptySet(),
     val favoriteRemovalIssue: FavoriteRemovalIssue? = null,
+    val followingStatus: Map<String, FollowingStatus> = emptyMap(),
+    val pendingFollowing: Map<String, Boolean> = emptyMap(),
     val hiddenFavoriteIds: Set<String> = emptySet(),
     val reservationBusyIds: Set<String> = emptySet(),
     val reservationResult: ReservationResult? = null,
@@ -94,6 +99,8 @@ internal data class AccountCache(
     val reservationReleaseTexts: Map<String, String> = emptyMap(),
     val pending: Map<String, PendingProgress> = emptyMap(),
     val favoriteAttempts: Map<String, FavoriteAttempt> = emptyMap(),
+    /** The requested state, persisted before sending a follow action. Never replay automatically. */
+    val pendingFollowing: Map<String, Boolean> = emptyMap(),
     val hiddenFavoriteIds: Set<String> = emptySet(),
     val syncEnabled: Boolean = false,
     val lastSyncAt: Long = 0,

@@ -1007,7 +1007,28 @@ class HongguoViewModel internal constructor(application: Application, castTransp
         openDramaInternal(entry.card, resume, returnsToDetail = resume == null)
     }
 
-    fun toggleFollowing(detail: DramaDetail) = follows.toggle(detail)
+    internal val followAccount get() = accounts.state
+    internal val followOwner: String? get() {
+        val owner = accounts.ownerKey ?: return null
+        val view = state.value
+        return owner.takeIf { view.followingReady && view.historyOwnerId == accounts.state.value.profile?.id }
+    }
+
+    internal fun setLocalFollowing(detail: DramaDetail, enabled: Boolean) = follows.set(detail, enabled)
+
+    internal fun syncFollowing(detail: DramaDetail, target: Boolean?, owner: String) {
+        if (owner != followOwner || !detail.supportsAccountFollowing()) return
+        if (target == true && detail.serializing != true) return
+        viewModelScope.launch {
+            val confirmed = accounts.syncFollowing(detail.id, target, owner) ?: return@launch
+            if (owner == followOwner) setLocalFollowing(detail, confirmed)
+        }
+    }
+
+    internal fun discardFollowingCheck(id: String, owner: String) {
+        if (owner == followOwner) accounts.discardFollowingCheck(id, owner)
+    }
+
     fun removeFollowing(ids: Set<String>) = follows.remove(ids)
     fun restoreFollowing(ownerId: String?, entries: List<FollowingEntry>) = follows.restore(ownerId, entries)
     fun refreshFollowing(force: Boolean = false) = follows.refresh(force)

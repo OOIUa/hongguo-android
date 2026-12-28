@@ -98,7 +98,7 @@ internal fun FollowingScreen(
                 ) {
                     if (entries.isEmpty()) {
                         item {
-                            EmptyPrompt("还没有追更的剧", "在连载剧的详情页或选集面板点击「追更」。")
+                            EmptyPrompt("还没有追更的剧", "在连载剧的详情页或选集面板追更。")
                         }
                     }
                     groups.forEach { (group, shows) ->
@@ -189,7 +189,7 @@ internal fun FollowingScreen(
         AlertDialog(
             onDismissRequest = { confirming = false },
             title = { Text("取消追更$subject？") },
-            text = { Text("收藏和观看历史会保留。") },
+            text = { Text("只移除本机追更，不影响账号追更、收藏和观看历史。") },
             dismissButton = { TextButton(onClick = { confirming = false }) { Text("保留追更") } },
             confirmButton = {
                 TextButton(onClick = {

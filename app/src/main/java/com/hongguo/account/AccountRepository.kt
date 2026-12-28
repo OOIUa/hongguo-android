@@ -8,6 +8,7 @@ import com.hongguo.account.protocol.AccountVerificationStage
 import com.hongguo.account.protocol.CloudAccountClient
 import com.hongguo.account.protocol.CloudFavorite
 import com.hongguo.account.protocol.FavoriteFolder
+import com.hongguo.account.protocol.FollowingProtocol
 import com.hongguo.account.protocol.CloudLike
 import com.hongguo.account.protocol.CloudStats
 import com.hongguo.account.protocol.CloudProfile
@@ -50,6 +51,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -71,6 +73,8 @@ internal interface AccountGateway {
     fun likes(credentials: AccountCredentials): List<CloudLike>
     fun stats(credentials: AccountCredentials): CloudStats
     fun setFavorite(credentials: AccountCredentials, id: String, add: Boolean)
+    fun isFollowing(credentials: AccountCredentials, id: String, beforeExecute: () -> Unit): Boolean
+    fun setFollowing(credentials: AccountCredentials, id: String, add: Boolean, beforeExecute: () -> Unit)
     fun reserve(credentials: AccountCredentials, work: RelatedWork)
     fun cancelReservation(credentials: AccountCredentials, reservation: CloudReservation, origin: ReservationOrigin)
     fun upload(credentials: AccountCredentials, progress: CloudProgress, episodeCount: Int)
@@ -109,6 +113,10 @@ private class LiveAccountGateway(http: OkHttpClient) : AccountGateway {
     override fun likes(credentials: AccountCredentials) = client.likes(credentials)
     override fun stats(credentials: AccountCredentials) = client.stats(credentials)
     override fun setFavorite(credentials: AccountCredentials, id: String, add: Boolean) = client.setFavorite(credentials, id, add)
+    override fun isFollowing(credentials: AccountCredentials, id: String, beforeExecute: () -> Unit) =
+        client.isFollowing(credentials, id, beforeExecute)
+    override fun setFollowing(credentials: AccountCredentials, id: String, add: Boolean, beforeExecute: () -> Unit) =
+        client.setFollowing(credentials, id, add, beforeExecute)
     override fun reserve(credentials: AccountCredentials, work: RelatedWork) = client.reserve(credentials, work)
     override fun cancelReservation(credentials: AccountCredentials, reservation: CloudReservation, origin: ReservationOrigin) =
         client.cancelReservation(credentials, reservation, origin)
@@ -341,6 +349,8 @@ class AccountRepository internal constructor(
         val visible = if (c.hiddenFavoriteIds.isEmpty()) c.favorites else c.favorites.filterNot { it.card.id in c.hiddenFavoriteIds }
         mutableState.value = state.copy(profile = disk.profile, history = c.history, favorites = visible, likes = c.likes,
             favoriteFolders = c.favoriteFolders,
+            pendingFollowing = c.pendingFollowing,
+            followingStatus = if (state.profile?.id == disk.profile?.id) state.followingStatus else emptyMap(),
             reservations = c.reservations, reservationOnlineIds = c.reservationOnlineIds,
             reservationReleaseTexts = c.reservationReleaseTexts, syncEnabled = c.syncEnabled,
             hiddenFavoriteIds = c.hiddenFavoriteIds, favoriteUncertainIds = c.favoriteAttempts.keys - c.hiddenFavoriteIds,
@@ -376,7 +386,8 @@ class AccountRepository internal constructor(
         episodeComments.cancelAll()
         mutableState.value = mutableState.value.copy(busy = false, waitingForNetwork = false, qrBytes = null, qrExpiresAt = 0, qrRemainingSeconds = 0,
             phoneStep = PhoneStep.IDLE, phoneMasked = "", favoriteBusyIds = emptySet(), favoriteRemovalIssue = null,
-            reservationBusyIds = emptySet(), reservationItemIds = emptyMap(), reservationResult = null)
+            reservationBusyIds = emptySet(), reservationItemIds = emptyMap(), reservationResult = null,
+            followingStatus = emptyMap())
     }
 
     /** A canceled scan, verification or old player can never restore a superseded account. */
@@ -1079,6 +1090,106 @@ class AccountRepository internal constructor(
                         favoriteJobs.remove(seriesId)
                     }
                 }
+            }
+        }
+    }
+
+    /**
+     * A passive read never imports or uploads local follows. A pending intent may only be
+     * checked against the account. Confirmed explicit actions return the new local state.
+     */
+    internal suspend fun syncFollowing(id: String, target: Boolean?, owner: String): Boolean? {
+        val credentials: AccountCredentials
+        val g: Long
+        val pending: Boolean?
+        synchronized(lock) {
+            if (ownerKey != owner || !FollowingProtocol.supports(id)) return null
+            credentials = disk.credentials ?: return null
+            val previous = mutableState.value.followingStatus[id] ?: FollowingStatus()
+            if (previous.busy) return null
+            g = generation
+            pending = cacheLocked().pendingFollowing[id]
+            showFollowingStatus(id, previous.copy(busy = true, message = null))
+        }
+        val task = currentCoroutineContext()
+        // Called again on every page and after signing, when cancelAll can see the active call.
+        fun checkSession() {
+            task.ensureActive()
+            synchronized(lock) {
+                if (generation != g || ownerKey != owner) throw CancellationException("账号已变化")
+            }
+        }
+        fun saveIntent(value: Boolean?): Boolean = synchronized(lock) {
+            checkSession()
+            cacheChange(g) { cache ->
+                val next = if (value == null) cache.pendingFollowing - id else cache.pendingFollowing + (id to value)
+                cache.copy(pendingFollowing = next)
+            }
+        }
+        var observed: Boolean? = null
+        var message: String? = null
+        try {
+            return withContext(io) {
+                fun read(): Boolean {
+                    checkSession()
+                    val followed = gateway.isFollowing(credentials, id, ::checkSession)
+                    checkSession()
+                    observed = followed
+                    return followed
+                }
+                val before = read()
+                val desired = pending ?: target ?: return@withContext null
+                if (pending == null && before == desired) return@withContext desired
+                if (pending == null) {
+                    if (!saveIntent(desired)) {
+                        message = "本机记录保存失败，未提交追更操作"
+                        return@withContext null
+                    }
+                    try {
+                        gateway.setFollowing(credentials, id, desired, ::checkSession)
+                    } catch (cancelled: CancellationException) { throw cancelled }
+                    catch (error: Exception) {
+                        if (requiresLogin(error)) throw error
+                        if (error is AccountProtocolException && error.businessRefusal) {
+                            message = if (saveIntent(null)) "账号追更操作被拒绝（错误码 ${error.errorCode}）"
+                                else "账号追更操作被拒绝，待核对记录未清除"
+                            return@withContext null
+                        }
+                        // If the response was lost, read back instead of resending.
+                    }
+                    read()
+                }
+                if (observed != desired) {
+                    message = if (desired) "账号仍未确认追更" else "账号仍未确认取消追更"
+                    return@withContext null
+                }
+                if (!saveIntent(null)) message = "账号追更已核对，本机记录保存失败"
+                desired
+            }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (error: Exception) {
+            if (requiresLogin(error)) invalidate(g)
+            else message = if (id in mutableState.value.pendingFollowing) "账号追更结果待核对" else "暂时无法读取账号追更"
+            return null
+        } finally {
+            synchronized(lock) {
+                if (generation == g && ownerKey == owner) showFollowingStatus(id, FollowingStatus(observed, message = message))
+            }
+        }
+    }
+
+    private fun showFollowingStatus(id: String, status: FollowingStatus) = state {
+        it.copy(followingStatus = it.followingStatus + (id to status))
+    }
+
+    /** Explicitly releasing a local guard never cancels or repeats a cloud action. */
+    internal fun discardFollowingCheck(id: String, owner: String) {
+        scope.launch(io) {
+            synchronized(lock) {
+                val status = mutableState.value.followingStatus[id] ?: FollowingStatus()
+                if (ownerKey != owner || status.busy || id !in cacheLocked().pendingFollowing) return@launch
+                val saved = cacheChange(generation) { it.copy(pendingFollowing = it.pendingFollowing - id) }
+                showFollowingStatus(id, status.copy(message = if (saved) "已停止核对，账号状态以官方为准" else "待核对记录未清除，请稍后重试"))
             }
         }
     }

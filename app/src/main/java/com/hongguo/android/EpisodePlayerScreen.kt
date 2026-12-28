@@ -707,9 +707,9 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
     val visibleEpisode = detail.episodes[visibleIndex]
     val favorite = state.chaseFavorites.any { it.entry.card.id == detail.id }
     val following = state.following.firstOrNull { it.card.id == detail.id }
-    val toggleFollowing: (() -> Unit)? = if (active && state.followingReady) {
-        { model.toggleFollowing(detail) }
-    } else null
+    val followAction: @Composable () -> Unit = {
+        if (active) FollowSeriesControl(detail, state, model)
+    }
     val seasons: @Composable () -> Unit = {
         if (accountModel != null) {
             SeasonSelector(detail, state, accountModel) { work ->
@@ -1329,7 +1329,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
 
         PlayerSidePanel(visible = landscape && showEpisodes, onDismiss = { showEpisodes = false }, tag = "player_episode_panel") {
             EpisodeChooser(detail, selected, Modifier.weight(1f), downloadedEpisodeIds = downloadedEpisodeIds,
-                following = following != null, onToggleFollowing = toggleFollowing,
+                following = following != null, followAction = followAction,
                 newAfter = following?.baseline, seasons = seasons) { index ->
                 showEpisodes = false
                 model.playEpisode(index)
@@ -1457,7 +1457,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
             Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).navigationBarsPadding()) {
                 EpisodeChooser(detail, selected, maxGridHeight = (LocalConfiguration.current.screenHeightDp * .52f).dp,
                     downloadedEpisodeIds = downloadedEpisodeIds, following = following != null,
-                    onToggleFollowing = toggleFollowing, newAfter = following?.baseline, seasons = seasons) { index ->
+                    followAction = followAction, newAfter = following?.baseline, seasons = seasons) { index ->
                     showEpisodes = false
                     model.playEpisode(index)
                 }
@@ -1782,7 +1782,7 @@ private fun PlayerEpisodeRanges(episodes: List<Episode>, selected: Int, grid: La
 internal fun EpisodeChooser(detail: DramaDetail, selected: Int, modifier: Modifier = Modifier, maxGridHeight: Dp? = null,
                            downloadedEpisodeIds: Set<String> = emptySet(),
                            following: Boolean = false,
-                           onToggleFollowing: (() -> Unit)? = null,
+                           followAction: @Composable () -> Unit = {},
                            newAfter: Int? = null,
                            seasons: @Composable () -> Unit = {},
                            onChoose: (Int) -> Unit) {
@@ -1791,9 +1791,7 @@ internal fun EpisodeChooser(detail: DramaDetail, selected: Int, modifier: Modifi
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(detail.title, modifier = Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.Bold,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (onToggleFollowing != null && (detail.serializing == true || following)) {
-                FollowSeriesButton(detail, following, onToggleFollowing)
-            }
+            followAction()
         }
         val cachedNote = if (downloadedEpisodeIds.isNotEmpty()) " · 已缓存 ${downloadedEpisodeIds.size} 集" else ""
         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {

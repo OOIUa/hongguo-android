@@ -9,6 +9,7 @@ import com.hongguo.account.protocol.AccountCredentialSource
 import com.hongguo.account.protocol.CloudProfile
 import com.hongguo.account.protocol.DeviceRegister
 import com.hongguo.account.protocol.FavoriteFolder
+import com.hongguo.account.protocol.FollowingProtocol
 import com.hongguo.account.protocol.ProfileRules
 import com.hongguo.account.protocol.WebsiteProfile
 import com.hongguo.account.protocol.validBusinessAccountId
@@ -270,6 +271,7 @@ internal object AccountDiskCodec {
             "likes" to Json.parse(LibraryCodec.encode(LibrarySnapshot(history = cache.likes))),
             "pending" to cache.pending.mapValues { (_, progress) -> mapOf("entry" to entry(progress.entry), "duration" to progress.durationMs, "revision" to progress.revision) },
             "attempts" to cache.favoriteAttempts.mapValues { (_, attempt) -> mapOf("add" to attempt.add, "at" to attempt.startedAt) },
+            "pendingFollowing" to cache.pendingFollowing,
             "syncEnabled" to cache.syncEnabled, "lastSyncAt" to cache.lastSyncAt,
         ) },
     ))
@@ -321,6 +323,9 @@ internal object AccountDiskCodec {
                     val attempt = map(item)
                     FavoriteAttempt(attempt["add"] == true, number(attempt["at"]))
                 },
+                pendingFollowing = map(cache["pendingFollowing"]).mapNotNull { (id, target) ->
+                    if (FollowingProtocol.supports(id) && target is Boolean) id to target else null
+                }.toMap(),
                 syncEnabled = cache["syncEnabled"] == true, lastSyncAt = number(cache["lastSyncAt"]),
             )
         }

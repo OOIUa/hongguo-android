@@ -19,6 +19,8 @@ import com.hongguo.account.protocol.Series
 import com.hongguo.account.protocol.WebLogin
 import com.hongguo.android.DramaCard
 import com.hongguo.android.LibraryEntry
+import kotlinx.coroutines.async
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -112,6 +114,22 @@ class AccountRepositoryTest {
         var beforeFavoriteWrite: (() -> Unit)? = null
         var beforeFavoriteReadReturn: (() -> Unit)? = null
         var applyFavorite = true
+        var followed = false
+        var followReads = 0
+        val followWrites = mutableListOf<Boolean>()
+        var onFollowRead: (() -> Unit)? = null
+        var onFollowWrite: (Boolean) -> Unit = { followed = it }
+        override fun isFollowing(credentials: AccountCredentials, id: String, beforeExecute: () -> Unit): Boolean {
+            beforeExecute()
+            followReads++
+            onFollowRead?.invoke()
+            return followed
+        }
+        override fun setFollowing(credentials: AccountCredentials, id: String, add: Boolean, beforeExecute: () -> Unit) {
+            beforeExecute()
+            followWrites += add
+            onFollowWrite(add)
+        }
         val profileCredentials = mutableListOf<AccountCredentials>()
         var historyCalls = 0
         var favoritesCalls = 0
@@ -172,6 +190,137 @@ class AccountRepositoryTest {
     private fun signedStore(cache: AccountCache = AccountCache()) = MemoryStore(AccountDisk(credentials, CloudProfile(uid, "测试账号"), mapOf(uid to cache)))
 
     private val upcomingWork get() = com.hongguo.account.protocol.RelatedWork(series, "第2季", true, 2)
+
+    @Test fun directFollowingReadsBeforeWritingOnceAndConfirmsBothDirections() = runTest {
+        val api = Gateway()
+        val store = signedStore()
+        val repo = repository(store, api); runCurrent()
+        val owner = checkNotNull(repo.ownerKey)
+        assertNull(repo.syncFollowing(card.id, null, owner))
+        assertEquals(FollowingStatus(false), repo.state.value.followingStatus[card.id])
+        assertTrue(api.followWrites.isEmpty())
+        api.onFollowWrite = { add ->
+            assertTrue(repo.state.value.followingStatus.getValue(card.id).busy)
+            assertEquals(add, store.value.accounts.getValue(uid).pendingFollowing[card.id])
+            api.followed = add
+        }
+        for (target in listOf(true, false)) {
+            val reads = api.followReads
+            val first = async { repo.syncFollowing(card.id, target, owner) }
+            val second = async { repo.syncFollowing(card.id, target, owner) }
+            assertEquals(target, first.await())
+            assertNull(second.await())
+            assertEquals(reads + 2, api.followReads)
+            assertEquals(FollowingStatus(target), repo.state.value.followingStatus[card.id])
+            assertTrue(repo.state.value.pendingFollowing.isEmpty())
+            assertEquals(target, repo.syncFollowing(card.id, target, owner))
+            assertEquals(reads + 3, api.followReads)
+        }
+        assertEquals(listOf(true, false), api.followWrites)
+        assertEquals(0, api.setFavoriteCalls)
+        assertTrue(api.reserved.isEmpty())
+    }
+
+    @Test fun unconfirmedCancellationSurvivesRestartAndOnlyReadsUntilItMatches() = runTest {
+        val api = Gateway().apply {
+            followed = true
+            onFollowWrite = { throw IOException("lost reply") }
+        }
+        val store = signedStore()
+        val repo = repository(store, api); runCurrent()
+        assertNull(repo.syncFollowing(card.id, false, checkNotNull(repo.ownerKey)))
+        assertEquals(false, repo.state.value.pendingFollowing[card.id])
+        val restored = MemoryStore(AccountDiskCodec.decode(AccountDiskCodec.encode(store.value)))
+        val reopened = repository(restored, api); runCurrent()
+        val owner = checkNotNull(reopened.ownerKey)
+        assertEquals(false, reopened.state.value.pendingFollowing[card.id])
+        assertNull(reopened.syncFollowing(card.id, true, owner))
+        assertEquals(false, reopened.state.value.pendingFollowing[card.id])
+        api.followed = false
+        assertEquals(false, reopened.syncFollowing(card.id, null, owner))
+        assertEquals(listOf(false), api.followWrites)
+        assertTrue(restored.value.accounts.getValue(uid).pendingFollowing.isEmpty())
+    }
+
+    @Test fun followingCanConfirmLostReplyOrExplicitlyReleaseGuardWithoutWritingAgain() = runTest {
+        val store = signedStore()
+        val api = Gateway().apply {
+            onFollowWrite = { followed = it; throw IOException("lost reply") }
+        }
+        val repo = repository(store, api); runCurrent()
+        val owner = checkNotNull(repo.ownerKey)
+        assertEquals(true, repo.syncFollowing(card.id, true, owner))
+        api.onFollowWrite = {}
+        assertNull(repo.syncFollowing(card.id, false, owner))
+        repo.discardFollowingCheck(card.id, "other"); runCurrent()
+        assertEquals(false, repo.state.value.pendingFollowing[card.id])
+        repo.discardFollowingCheck(card.id, owner); runCurrent()
+        assertTrue(repo.state.value.pendingFollowing.isEmpty())
+        assertTrue(store.value.accounts.getValue(uid).pendingFollowing.isEmpty())
+        assertEquals(listOf(true, false), api.followWrites)
+    }
+
+    @Test fun followingRejectsInvalidReadsUnavailableStorageAndDefiniteBusinessErrors() = runTest {
+        val api = Gateway()
+        val store = signedStore()
+        val repo = repository(store, api); runCurrent()
+        val owner = checkNotNull(repo.ownerKey)
+        assertNull(repo.syncFollowing("9223372036854775808", true, owner))
+        assertNull(repo.syncFollowing(card.id, true, "other"))
+        assertEquals(0, api.followReads)
+        api.onFollowRead = { throw IOException("private") }
+        assertNull(repo.syncFollowing(card.id, true, owner))
+        assertNull(repo.state.value.followingStatus.getValue(card.id).followed)
+        assertFalse(repo.state.value.followingStatus.getValue(card.id).message.orEmpty().contains("private"))
+        api.onFollowRead = null
+        store.failSave = true
+        assertNull(repo.syncFollowing(card.id, true, owner))
+        assertTrue(api.followWrites.isEmpty())
+        store.failSave = false
+        api.onFollowWrite = { throw AccountProtocolException("private", 101144, businessRefusal = true) }
+        assertNull(repo.syncFollowing(card.id, true, owner))
+        assertTrue(repo.state.value.followingStatus.getValue(card.id).message.orEmpty().contains("101144"))
+        assertTrue(repo.state.value.pendingFollowing.isEmpty())
+        assertEquals(listOf(true), api.followWrites)
+    }
+
+    @Test fun switchingSessionDuringFollowingReadCannotWriteOrUpdateANewProfile() = runTest {
+        val api = Gateway()
+        val repo = repository(signedStore(), api); runCurrent()
+        val owner = checkNotNull(repo.ownerKey)
+        api.onFollowRead = { repo.logout() }
+        val action = async { repo.syncFollowing(card.id, true, owner) }
+        try { assertNull(action.await()) } catch (_: CancellationException) { /* Session closed. */ }
+        assertTrue(api.followWrites.isEmpty())
+        assertTrue(repo.state.value.followingStatus.isEmpty())
+        api.onFollowRead = null
+        api.profileValue = CloudProfile("7300000000000000022", "另一账号")
+        repo.importCookie("sessionid=test-alternate"); runCurrent()
+        assertNotNull(repo.ownerKey)
+        assertNull(repo.syncFollowing(card.id, true, owner))
+        assertTrue(repo.state.value.pendingFollowing.isEmpty())
+        assertTrue(repo.state.value.followingStatus.isEmpty())
+        assertTrue(api.followWrites.isEmpty())
+    }
+
+    @Test fun followingGuardsRemainPrivateWhenLoginExpiresDuringSubmission() = runTest {
+        val store = signedStore()
+        val api = Gateway().apply {
+            onFollowWrite = { throw AccountProtocolException("expired", 1003, requiresLogin = true) }
+        }
+        val repo = repository(store, api); runCurrent()
+        assertNull(repo.syncFollowing(card.id, true, checkNotNull(repo.ownerKey)))
+        assertTrue(repo.state.value.sessionExpired)
+        assertNull(repo.ownerKey)
+        assertTrue(repo.state.value.pendingFollowing.isEmpty())
+        assertEquals(true, store.value.accounts.getValue(uid).pendingFollowing[card.id])
+        api.profileValue = CloudProfile("7300000000000000022", "另一账号")
+        repo.importCookie("sessionid=test-alternate"); runCurrent()
+        assertNotNull(repo.ownerKey)
+        assertTrue(repo.state.value.pendingFollowing.isEmpty())
+        assertTrue(repo.state.value.followingStatus.isEmpty())
+        assertEquals(listOf(true), api.followWrites)
+    }
 
     @Test fun restoredSmsSessionKeepsItsOriginalDeviceForCloudWrites() = runTest {
         val previous = credentials.copy(deviceId = "7600000000000000001", installId = "7700000000000000001",

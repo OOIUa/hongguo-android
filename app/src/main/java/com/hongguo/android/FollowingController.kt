@@ -1,6 +1,7 @@
 package com.hongguo.android
 
 import android.os.SystemClock
+import com.hongguo.account.protocol.FollowingProtocol
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -8,6 +9,10 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+
+/** An album ID or its children cannot be submitted as a direct series follow. */
+internal fun DramaDetail.supportsAccountFollowing() = FollowingProtocol.supports(id) &&
+    episodes.isNotEmpty() && episodes.none { it.albumId.isNotEmpty() }
 
 /** The announced total can include episodes which aren't available for playback yet. */
 internal fun DramaDetail.followCard() = DramaCard(
@@ -120,10 +125,11 @@ internal class FollowingController(
         }
     }
 
-    fun toggle(detail: DramaDetail) {
+    fun set(detail: DramaDetail, enabled: Boolean) {
         if (!active()) return
         val entries = state.value.following
-        if (entries.any { it.card.id == detail.id }) {
+        if (entries.any { it.card.id == detail.id } == enabled) return
+        if (!enabled) {
             remove(setOf(detail.id))
         } else if (detail.serializing == true && detail.episodes.isNotEmpty()) {
             val card = detail.followCard()
