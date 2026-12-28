@@ -504,6 +504,26 @@ class AccountRepositoryTest {
         assertNotNull(repo.ownerKey)
     }
 
+    @Test fun firstAuthenticationFailureRetriesBeforeUsingAnyCredentials() = runTest {
+        var attempts = 0
+        val store = signedStore().apply {
+            onLoad = { if (++attempts == 1) throw AccountReadFailure(AccountReadStage.INTEGRITY) }
+        }
+        val api = Gateway()
+        val repo = repository(store, api)
+        advanceTimeBy(249); runCurrent()
+        assertEquals(1, attempts)
+        assertEquals(AccountSessionStatus.RESTORING, repo.state.value.sessionStatus)
+        assertNull(repo.ownerKey)
+        assertTrue(api.profileCredentials.isEmpty())
+        assertEquals(0, store.writes + store.erases)
+        advanceTimeBy(1); runCurrent()
+        assertEquals(2, attempts)
+        assertEquals(credentials, api.profileCredentials.single())
+        assertNotNull(repo.ownerKey)
+        assertNull(repo.state.value.loginDiagnostic)
+    }
+
     @Test fun failedAuthenticationIsReportedLocallyWithoutLosingTheSavedSnapshot() = runTest {
         var attempts = 0
         val store = signedStore().apply {
@@ -512,7 +532,7 @@ class AccountRepositoryTest {
         val api = Gateway()
         val repo = repository(store, api)
         advanceTimeBy(5_000); runCurrent()
-        assertEquals(1, attempts)
+        assertEquals(2, attempts)
         assertTrue(repo.state.value.localReadFailed)
         assertEquals("ACCOUNT_LOCAL_INTEGRITY", repo.state.value.loginDiagnostic)
         assertTrue(api.profileCredentials.isEmpty())

@@ -320,7 +320,10 @@ class AccountRepository internal constructor(
             catch (cancelled: CancellationException) { throw cancelled }
             catch (error: Exception) {
                 val stage = (error as? AccountReadFailure)?.stage
-                if (stage == AccountReadStage.CONTENT || stage == AccountReadStage.INTEGRITY) throw error
+                if (stage == AccountReadStage.CONTENT) throw error
+                // A cold Keystore may expose only the shared key on the first read. Reopen
+                // once, still requiring full authentication before any use of the snapshot.
+                if (stage == AccountReadStage.INTEGRITY && backoff != 250L) throw error
                 // A cold TV's Keystore can still be starting after the ordinary one-second retry.
                 if (backoff == 2_000L && stage != AccountReadStage.KEYSTORE) throw error
                 delay(backoff)

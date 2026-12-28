@@ -96,29 +96,43 @@ internal class AccountStore(context: Context, private val keyAlias: String = KEY
         }
         if (encoded.size < 32 || encoded[0] != VERSION) throw AccountReadFailure(AccountReadStage.CONTENT)
         return try {
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            val key = existingKey(keyStore(), file) ?: throw AccountReadFailure(AccountReadStage.KEYSTORE)
-            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, encoded.copyOfRange(1, 13)))
-            cipher.updateAAD(aad)
-            // Bound individual Keystore calls on older TV ROMs. Keep the authentication tag
-            // in the final chunk and never pass partial results to the account decoder.
-            var offset = 13
-            var partial: java.io.ByteArrayOutputStream? = null
-            while (encoded.size - offset > KEYSTORE_CHUNK_BYTES + 16) {
-                cipher.update(encoded, offset, KEYSTORE_CHUNK_BYTES)?.takeIf { it.isNotEmpty() }?.let { bytes ->
-                    if (partial == null) partial = java.io.ByteArrayOutputStream()
-                    partial?.write(bytes)
-                }
-                offset += KEYSTORE_CHUNK_BYTES
+            val keys = keyStore()
+            val dedicated = accountKey(keys, file)
+            val key = dedicated ?: existingKey(keys, keyAlias) ?: throw AccountReadFailure(AccountReadStage.KEYSTORE)
+            try {
+                decrypt(key, aad, encoded)
+            } catch (error: AEADBadTagException) {
+                // v1 records no alias. If the dedicated alias was unavailable at write time,
+                // the original installation key may still authenticate the same account file.
+                if (dedicated == null) throw error
+                val original = existingKey(keys, keyAlias) ?: throw error
+                decrypt(original, aad, encoded)
             }
-            val last = cipher.doFinal(encoded, offset, encoded.size - offset)
-            val verified = partial?.apply { write(last) }?.toByteArray() ?: last
-            String(verified, Charsets.UTF_8)
         } catch (_: AEADBadTagException) {
             throw AccountReadFailure(AccountReadStage.INTEGRITY)
         } catch (_: Exception) {
             throw AccountReadFailure(AccountReadStage.KEYSTORE)
         }
+    }
+
+    private fun decrypt(key: SecretKey, aad: ByteArray, encoded: ByteArray): String {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, encoded.copyOfRange(1, 13)))
+        cipher.updateAAD(aad)
+        // Bound individual Keystore calls on older TV ROMs. Keep the authentication tag
+        // in the final chunk and never pass partial results to the account decoder.
+        var offset = 13
+        var partial: java.io.ByteArrayOutputStream? = null
+        while (encoded.size - offset > KEYSTORE_CHUNK_BYTES + 16) {
+            cipher.update(encoded, offset, KEYSTORE_CHUNK_BYTES)?.takeIf { it.isNotEmpty() }?.let { bytes ->
+                if (partial == null) partial = java.io.ByteArrayOutputStream()
+                partial?.write(bytes)
+            }
+            offset += KEYSTORE_CHUNK_BYTES
+        }
+        val last = cipher.doFinal(encoded, offset, encoded.size - offset)
+        val verified = partial?.apply { write(last) }?.toByteArray() ?: last
+        return String(verified, Charsets.UTF_8)
     }
 
     private fun write(file: AtomicFile, aad: ByteArray, maxBytes: Int, value: String) {
@@ -154,8 +168,12 @@ internal class AccountStore(context: Context, private val keyAlias: String = KEY
 
     private val separateAccountAlias get() = "$keyAlias.account"
 
-    private fun existingKey(keys: KeyStore, target: AtomicFile): SecretKey? {
-        val alias = if (target === file && keys.containsAlias(separateAccountAlias)) separateAccountAlias else keyAlias
+    // AndroidKeyStore.containsAlias can also return false for a transient lookup error.
+    // Fetch the key directly so an unavailable Keystore can trigger the normal startup retry.
+    private fun accountKey(keys: KeyStore, target: AtomicFile): SecretKey? =
+        if (target === file) existingKey(keys, separateAccountAlias) else null
+
+    private fun existingKey(keys: KeyStore, alias: String): SecretKey? {
         val key = keys.getKey(alias, null)
         if (key is SecretKey) return key
         if (key != null || keys.containsAlias(alias)) throw UnrecoverableKeyException()
@@ -166,7 +184,7 @@ internal class AccountStore(context: Context, private val keyAlias: String = KEY
         val keys = keyStore()
         fun cipher(key: SecretKey) = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key) }
         try {
-            existingKey(keys, target)?.let { return cipher(it) }
+            (accountKey(keys, target) ?: existingKey(keys, keyAlias))?.let { return cipher(it) }
         } catch (error: GeneralSecurityException) {
             // An invalidated key can still have a visible alias. Only a new account without
             // a snapshot may move to its own alias. Never replace the installation key.

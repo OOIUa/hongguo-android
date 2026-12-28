@@ -11,6 +11,8 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.hongguo.account.AccountDisk
+import com.hongguo.account.AccountReadFailure
+import com.hongguo.account.AccountReadStage
 import com.hongguo.account.AccountStore
 import com.hongguo.account.protocol.AccountCredentials
 import com.hongguo.account.protocol.CloudProfile
@@ -143,6 +145,35 @@ class AccountSecurityDeviceTest {
         assertTrue(keys.containsAlias(alias))
         assertTrue(keys.containsAlias("$alias.account"))
         assertEquals(disk, AccountStore(context, alias).load())
+    }
+
+    @Test fun originalAccountKeyStillAuthenticatesWhenSeparateAliasBecomesVisible() = withTestStore { context, alias, keys ->
+        val disk = AccountDisk(AccountCredentials("sessionid=synthetic-qr", "123456789", "987654321"),
+            CloudProfile("42", "测试账号"))
+        val file = File(context.noBackupFilesDir, "hongguo-account.enc")
+        AccountStore(context, alias).save(disk)
+        val original = file.readBytes()
+        // Model a v1 write made while only the shared installation alias was visible.
+        KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply {
+            init(KeyGenParameterSpec.Builder("$alias.account", KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build())
+        }.generateKey()
+        val reader = AccountStore(context, alias)
+        assertEquals(disk, reader.load())
+        assertArrayEquals(original, file.readBytes())
+
+        val corrupted = original.clone().also { it[it.lastIndex] = (it.last().toInt() xor 1).toByte() }
+        file.writeBytes(corrupted)
+        assertEquals(AccountReadStage.INTEGRITY, assertThrows(AccountReadFailure::class.java) { reader.load() }.stage)
+        assertThrows(IOException::class.java) { reader.save(AccountDisk()) }
+        assertArrayEquals(corrupted, file.readBytes())
+
+        file.writeBytes(original)
+        assertEquals(disk, reader.load())
+        reader.save(disk.copy(smsRetryAt = 456))
+        keys.deleteEntry(alias)
+        assertEquals(disk.copy(smsRetryAt = 456), AccountStore(context, alias).load())
     }
 
     @Test fun officialLoginNavigationKeepsAnExactHttpsOrigin() {
