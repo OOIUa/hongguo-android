@@ -37,6 +37,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -88,6 +90,7 @@ internal fun TvButton(
     primary: Boolean = false,
     danger: Boolean = false,
     compact: Boolean = false,
+    played: Boolean = false,
 ) {
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(if (compact) 8.dp else 10.dp)
@@ -113,6 +116,7 @@ internal fun TvButton(
         primary -> Color.White
         danger -> TvPalette.DangerInk
         selected -> TvPalette.Peach
+        played -> TvPalette.Muted
         else -> TvPalette.Ink
     }
     val borderColor = when {
@@ -132,6 +136,7 @@ internal fun TvButton(
             .clip(shape)
             .background(bgColor)
             .border(borderWidth, borderColor, shape)
+            .semantics { if (played && !selected) stateDescription = "已播放" }
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .heightIn(min = if (compact) 36.dp else 42.dp)
             .padding(horizontal = if (compact) 12.dp else 16.dp, vertical = if (compact) 6.dp else 8.dp),

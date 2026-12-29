@@ -91,6 +91,7 @@ private fun WatchDetail(state: HongguoUiState, model: HongguoViewModel, account:
     val detail = state.detail
     val episodes = detail?.episodes.orEmpty()
     val current = episodes.getOrNull(state.episodePosition)
+    val history = state.history.firstOrNull { it.card.id == card.id }
     var chooser by rememberSaveable { mutableStateOf(false) }
     var inlineGroup by rememberSaveable(card.id) { mutableIntStateOf(0) }
     LaunchedEffect(state.episodePosition, episodes.size) {
@@ -312,6 +313,7 @@ private fun WatchDetail(state: HongguoUiState, model: HongguoViewModel, account:
                                         onClick = { model.playEpisode(idx) },
                                         modifier = Modifier.weight(1f),
                                         selected = idx == state.episodePosition,
+                                        played = history?.hasPlayed(episodes[idx]) == true,
                                         compact = true,
                                     )
                                 }
@@ -420,6 +422,7 @@ internal fun TvEpisodeChooser(
     val detail = state.detail ?: return
     if (detail.episodes.isEmpty()) return
     val selected = state.episodePosition
+    val history = state.history.firstOrNull { it.card.id == detail.id }
     var page by rememberSaveable(detail.id) { mutableIntStateOf(selected.coerceIn(detail.episodes.indices) / 20) }
     val start = page * 20
     val end = minOf(start + 20, detail.episodes.size)
@@ -457,6 +460,7 @@ internal fun TvEpisodeChooser(
                             onClick = { dismiss(); select(index) },
                             modifier = Modifier.weight(1f).then(target).testTag("tv_episode_${index + 1}"),
                             selected = index == selected,
+                            played = history?.hasPlayed(detail.episodes[index]) == true,
                             compact = true,
                         )
                     }

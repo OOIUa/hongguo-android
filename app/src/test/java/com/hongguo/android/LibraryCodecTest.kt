@@ -187,8 +187,46 @@ class LibraryCodecTest {
         val owner = LibrarySnapshot(history = listOf(local))
         val merged = LibraryCodec.mergedHistory(guest, owner, listOf(cloud, entry("cloud", 30)))
         assertEquals(listOf("cloud", "1", "guest"), merged.map { it.card.id })
-        assertEquals(local.copy(card = original.card), merged[1])
+        assertEquals(local.copy(card = original.card, previousEpisodeIds = listOf("ep8")), merged[1])
         assertEquals(guest.history, LibraryCodec.mergedHistory(guest, null, listOf(cloud)))
+    }
+
+    @Test fun playedMarksTrackRenderedIdsAcrossSkipsReplaysAndRestart() {
+        val legacy = LibrarySnapshot(history = listOf(entry("a", 1, "ep4", 4)))
+        val loaded = LibraryCodec.decodeChecked(LibraryCodec.encode(legacy))
+        val episode = { number: Int -> Episode("ep$number", number, "") }
+        assertTrue(loaded.history.single().hasPlayed(episode(4)))
+        assertFalse(loaded.history.single().hasPlayed(episode(3)))
+        val favorite = LibraryCodec.toggleFavorite(loaded, card(), 2)
+        val skipped = LibraryCodec.recordPlayback(favorite, card(), "ep8", 8, 0, 3)
+        val replay = LibraryCodec.recordPlayback(skipped, card(), "ep4", 4, 0, 4)
+        val progress = LibraryCodec.updatePosition(replay, card(), "ep4", 4, 100, 5)
+        val restarted = LibraryCodec.decodeChecked(LibraryCodec.encode(progress))
+        val row = restarted.history.single()
+        assertEquals("ep4", row.episodeId)
+        assertEquals(listOf("ep8"), row.previousEpisodeIds)
+        assertTrue(row.hasPlayed(episode(4)))
+        assertFalse(row.hasPlayed(episode(5)))
+        assertTrue(row.hasPlayed(Episode("ep8", 9, "")))
+        assertFalse(row.hasPlayed(Episode("replaced", 8, "")))
+        assertTrue(restarted.favorites.single().previousEpisodeIds.isEmpty())
+        val cleared = LibraryCodec.clearHistory(restarted)
+        val fresh = LibraryCodec.recordPlayback(cleared, card(), "ep2", 2, 0, 6)
+        assertTrue(fresh.history.single().previousEpisodeIds.isEmpty())
+    }
+
+    @Test fun onlyVisibleRowsContributeMarksAndCloudDoesNotOverwriteTheLocalSet() {
+        val guest = LibrarySnapshot(history = listOf(entry("a", 3, "ep3", 3).copy(previousEpisodeIds = listOf("ep1"))))
+        val profile = LibrarySnapshot(history = listOf(entry("a", 4, "ep4", 4).copy(previousEpisodeIds = listOf("ep2"))))
+        val cloud = entry("a", 5, "ep5", 5)
+        val visible = LibraryCodec.mergedHistory(guest, profile, listOf(cloud)).single()
+        assertEquals("ep5", visible.episodeId)
+        assertEquals(setOf("ep1", "ep2", "ep3", "ep4"), visible.previousEpisodeIds.toSet())
+        assertEquals(guest.history, LibraryCodec.mergedHistory(guest, LibrarySnapshot()))
+        val deleted = LibraryCodec.hideHistory(profile, visible, 6)
+        assertTrue(LibraryCodec.mergedHistory(guest, deleted, listOf(cloud)).isEmpty())
+        val later = LibraryCodec.recordPlayback(guest, card(), "ep8", 8, 0, 7)
+        assertTrue(LibraryCodec.mergedHistory(later, deleted, listOf(cloud)).single().previousEpisodeIds.isEmpty())
     }
 
     @Test fun realPositionUpdatesAdvanceTimeAndFinalCompletionSurvivesPlayerDisposal() {

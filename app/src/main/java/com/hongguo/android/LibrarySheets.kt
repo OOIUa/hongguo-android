@@ -123,6 +123,7 @@ internal fun LibraryEpisodeSheet(card: DramaCard, state: HongguoUiState, model: 
                     val selected = history?.let { historyResume(series.episodes, it) }?.episodePosition ?: 0
                     val windowHeight = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
                     EpisodeChooser(series, selected, maxGridHeight = windowHeight * .48f,
+                        history = history,
                         following = entry != null, followAction = { FollowSeriesControl(series, state, model) },
                         newAfter = entry?.baseline, seasons = {
                             SeasonRow(series.id, seasons, accountModel) { work ->

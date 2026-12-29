@@ -229,6 +229,7 @@ private fun CinemaDetailContent(
             detailEpisodes(
                 detail = detail,
                 episodePosition = state.episodePosition,
+                history = state.history.firstOrNull { it.card.id == detail.id },
                 newAfter = following?.baseline,
                 range = range,
                 reverseOrder = reverseOrder,
@@ -706,6 +707,7 @@ private fun DetailSummary(
 private fun LazyListScope.detailEpisodes(
     detail: DramaDetail,
     episodePosition: Int,
+    history: LibraryEntry?,
     newAfter: Int?,
     range: Int,
     reverseOrder: Boolean,
@@ -794,6 +796,7 @@ private fun LazyListScope.detailEpisodes(
         ) {
             row.forEach { index ->
                 val selected = episodePosition == index
+                val played = !selected && history?.hasPlayed(detail.episodes[index]) == true
                 val cached = detail.episodes[index].id in downloadedEpisodeIds
                 val newEpisode = newAfter != null && detail.episodes[index].index > newAfter
                 Surface(
@@ -801,12 +804,12 @@ private fun LazyListScope.detailEpisodes(
                     shape = RoundedCornerShape(10.dp),
                     color = if (selected) Orange else Cream,
                     modifier = Modifier.weight(1f).heightIn(min = 44.dp).testTag("episode_$index")
-                        .semantics { if (newEpisode) stateDescription = if (cached) "新集，已缓存" else "新集" },
+                        .semantics { episodeStatus(played, newEpisode, cached)?.let { stateDescription = it } },
                 ) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Text(
                             text = "${detail.episodes[index].index}",
-                            color = if (selected) OnOrange else Ink,
+                            color = if (selected) OnOrange else if (played) Muted else Ink,
                             fontSize = 14.sp,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                             modifier = Modifier.padding(vertical = 10.dp),

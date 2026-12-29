@@ -179,6 +179,7 @@ internal fun CastRemote(
     onSeek: (Long) -> Unit,
     onEpisode: (Int) -> Unit,
     onDisconnect: () -> Unit,
+    history: LibraryEntry? = null,
 ) {
     val episode = detail.episodes.getOrNull(selected)
     var choosing by rememberSaveable(detail.id, state.device?.id) { mutableStateOf(false) }
@@ -212,7 +213,7 @@ internal fun CastRemote(
                         modifier = Modifier.testTag("cast_offline_hint"))
                 }
                 EpisodeChooser(detail, selected, Modifier.widthIn(max = 540.dp).align(Alignment.CenterHorizontally)
-                    .weight(1f).padding(bottom = 12.dp), downloadedEpisodeIds = downloadedIds) { index ->
+                    .weight(1f).padding(bottom = 12.dp), downloadedEpisodeIds = downloadedIds, history = history) { index ->
                     val target = detail.episodes[index]
                     if (offline && target.id !in downloadedIds) {
                         warning = "第 ${target.index} 集未下载，请选择已下载的集数"

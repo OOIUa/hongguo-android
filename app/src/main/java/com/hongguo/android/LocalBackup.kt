@@ -119,6 +119,7 @@ internal data class LocalBackup(
         check(library.storageError == null)
         fun clean(entry: LibraryEntry): LibraryEntry {
             require(entry.episodeId.isEmpty() || identifier.matches(entry.episodeId))
+            require(entry.previousEpisodeIds.all(identifier::matches))
             return entry.copy(card = entry.card.forBackup())
         }
         val guest = LibrarySnapshot(library.favorites.map(::clean), library.history.map(::clean))

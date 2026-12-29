@@ -67,7 +67,23 @@ class PlayerEpisodeRangesTest {
         compose.runOnIdle { assertEquals(241, chosen) }
     }
 
-    private fun showChooser(count: Int, current: Int, sidePanel: Boolean = false) {
+    @Test fun playedNumbersStayClickableAndRespectCurrentAndDownloadedStates() {
+        val history = LibraryEntry(DramaCard("series", "选集测试", "", 5, ""), "ep4", 4, previousEpisodeIds = listOf("ep1", "ep5"))
+        showChooser(count = 5, current = 3, history = history)
+        fun status(i: Int): String? {
+            val config = compose.onNodeWithTag("player_episode_$i").fetchSemanticsNode().config
+            return if (SemanticsProperties.StateDescription in config) config[SemanticsProperties.StateDescription] else null
+        }
+        assertEquals("已播放", status(0))
+        assertEquals(null, status(1))
+        assertEquals(null, status(3))
+        compose.onNodeWithTag("player_episode_3").assertIsSelected()
+        assertEquals("已播放，已缓存", status(4))
+        compose.onNodeWithTag("player_episode_0").performClick()
+        compose.runOnIdle { assertEquals(0, chosen) }
+    }
+
+    private fun showChooser(count: Int, current: Int, sidePanel: Boolean = false, history: LibraryEntry? = null) {
         val episodes = (1..count).map { Episode("ep$it", it, "第 $it 集") }
         val detail = DramaDetail("series", "选集测试", "", "", episodes)
         selected = current
@@ -77,6 +93,7 @@ class PlayerEpisodeRangesTest {
                     detail, selected, modifier = Modifier.width(280.dp).height(290.dp),
                     maxGridHeight = if (sidePanel) null else 110.dp,
                     downloadedEpisodeIds = setOf(episodes.last().id),
+                    history = history,
                 ) { chosen = it }
             }
         }

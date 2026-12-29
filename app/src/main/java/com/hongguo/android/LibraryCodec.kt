@@ -3,6 +3,7 @@ package com.hongguo.android
 import com.hongguo.api.util.Json
 
 private val placeholderTitle = Regex("剧集 [0-9]+")
+private const val MAX_PREVIOUS_EPISODES = 512
 
 data class LibraryEntry(
     val card: DramaCard,
@@ -11,7 +12,18 @@ data class LibraryEntry(
     val positionMs: Long = 0,
     val updatedAt: Long = 0,
     val completed: Boolean = false,
+    /** Newest first. The current checkpoint already carries its own episode ID, even in old snapshots. */
+    val previousEpisodeIds: List<String> = emptyList(),
 ) {
+    internal fun hasPlayed(episode: Episode): Boolean =
+        episode.id.isNotEmpty() && (episode.id == episodeId || episode.id in previousEpisodeIds)
+
+    internal fun withPlaysFrom(previous: LibraryEntry): LibraryEntry {
+        val ids = (previousEpisodeIds.asSequence() + previous.episodeId + previous.previousEpisodeIds.asSequence())
+            .filter { it.isNotEmpty() && it != episodeId }.distinct().take(MAX_PREVIOUS_EPISODES).toList()
+        return if (ids == previousEpisodeIds) this else copy(previousEpisodeIds = ids)
+    }
+
     val seriesCompleted: Boolean get() = completed && card.episodeCount > 0 && episodeIndex >= card.episodeCount
     internal val hasKnownTitle: Boolean get() = card.title.isNotBlank() && !placeholderTitle.matches(card.title)
 
@@ -36,7 +48,7 @@ data class ChaseFavorite(val entry: LibraryEntry, val onDevice: Boolean, val inA
 /** Pure state/JSON boundary; IDs remain strings throughout persistence. */
 object LibraryCodec {
     const val MAX_ENTRIES = 200
-    private const val MAX_JSON_CHARS = 4 * 1024 * 1024
+    internal const val MAX_JSON_CHARS = 4 * 1024 * 1024
     private const val MAX_ID_CHARS = 128
 
     fun decode(json: String?): LibrarySnapshot {
@@ -117,14 +129,17 @@ object LibraryCodec {
         if (account == null) return latestHistory(device.history)
         // Removing a row also erases the scoped local copy. Any later local first frame is a new watch,
         // including when the removed cloud record came from a device with a clock in the future.
-        val visibleOtherSources = (device.history + cloud).filter { entry ->
-            entry.updatedAt > hiddenThrough(account, entry.card.id)
+        val visibleOtherSources = (device.history + cloud).mapNotNull { entry ->
+            val cutoff = hiddenThrough(account, entry.card.id)
+            if (entry.updatedAt <= cutoff) return@mapNotNull null
+            // Earlier guest plays have no individual timestamps. Never resurrect them after a scoped deletion.
+            if (cutoff >= 0) entry.copy(previousEpisodeIds = emptyList()) else entry
         }
-        return latestHistory(account.history + visibleOtherSources)
+        return latestHistory(account.history + visibleOtherSources, mergePlayed = true)
     }
 
     /** Positions come from a single observation; older copies may supply a better title or cover. */
-    fun latestHistory(entries: List<LibraryEntry>): List<LibraryEntry> {
+    fun latestHistory(entries: List<LibraryEntry>, mergePlayed: Boolean = false): List<LibraryEntry> {
         val newest = linkedMapOf<String, LibraryEntry>()
         for (entry in entries.sortedByDescending { it.updatedAt }) {
             val id = entry.card.id
@@ -133,7 +148,8 @@ object LibraryCodec {
                 newest[id] = entry
                 continue
             }
-            val merged = first.backfillCard(entry)
+            val metadata = first.backfillCard(entry)
+            val merged = if (mergePlayed) metadata.withPlaysFrom(entry) else metadata
             // Old caches omit completion. A confirmed duplicate of the same observation can supply it.
             val completed = entry.completed && entry.episodeId.isNotEmpty() && entry.episodeId == first.episodeId &&
                 entry.updatedAt == first.updatedAt && entry.positionMs == first.positionMs
@@ -172,11 +188,13 @@ object LibraryCodec {
         val episode = id(episodeId) ?: return current
         val timestamp = maxOf(now.coerceAtLeast(0), current.history.firstOrNull()?.updatedAt ?: 0)
         val entry = LibraryEntry(clean, episode, episodeIndex.coerceAtLeast(0), positionMs.coerceAtLeast(0), timestamp)
+        val previous = current.history.firstOrNull { it.card.id == clean.id }
+        val watched = previous?.let { entry.withPlaysFrom(it) } ?: entry
         return normalize(current.copy(
             favorites = current.favorites.map {
                 if (it.card.id != clean.id) it else entry.copy(updatedAt = it.updatedAt)
             },
-            history = listOf(entry) + current.history.filterNot { it.card.id == clean.id },
+            history = listOf(watched) + current.history.filterNot { it.card.id == clean.id },
         ))
     }
 
@@ -262,7 +280,9 @@ object LibraryCodec {
         )
         LibraryEntry(metadata, episode,
             nonNegativeLong(row["episode_index"]).coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
-            nonNegativeLong(row["position_ms"]), nonNegativeLong(row["updated_at"]), row["completed"] == true)
+            nonNegativeLong(row["position_ms"]), nonNegativeLong(row["updated_at"]), row["completed"] == true,
+            Json.optArr(row["previous_episode_ids"]).asSequence().mapNotNull(::id)
+                .filter { it != episode }.distinct().take(MAX_PREVIOUS_EPISODES).toList())
     }
 
     private fun normalizedEntries(entries: List<LibraryEntry>): List<LibraryEntry> {
@@ -290,7 +310,7 @@ object LibraryCodec {
             episodeCount = card.episodeCount.coerceAtLeast(0), summary = card.summary.take(4000))
     }
 
-    private fun entryObject(entry: LibraryEntry): Map<String, Any> = linkedMapOf(
+    private fun entryObject(entry: LibraryEntry): Map<String, Any> = linkedMapOf<String, Any>(
         "card" to linkedMapOf<String, Any>(
             "id" to entry.card.id, "title" to entry.card.title, "cover" to entry.card.cover,
             "episode_count" to entry.card.episodeCount, "summary" to entry.card.summary,
@@ -302,7 +322,10 @@ object LibraryCodec {
         "episode_index" to entry.episodeIndex,
         "position_ms" to entry.positionMs,
         "updated_at" to entry.updatedAt,
-    ).apply { if (entry.completed) put("completed", true) }
+    ).apply {
+        if (entry.completed) put("completed", true)
+        if (entry.previousEpisodeIds.isNotEmpty()) put("previous_episode_ids", entry.previousEpisodeIds)
+    }
 
     private fun id(value: Any?): String? {
         val text = (value as? String)?.trim() ?: return null

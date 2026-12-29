@@ -69,6 +69,26 @@ class LibraryStoreTest {
         assertEquals(1, preferences.writes)
     }
 
+    @Test fun nearFullLibraryDropsOlderMarksBeforeLosingAnyCheckpoint() {
+        val earlier = (1..512).map { it.toString().padStart(128, '0') }
+        fun row(index: Int, ids: List<String>) = LibraryEntry(
+            DramaCard("s$index", "测试", "", 520, ""), "current", 519, 42, previousEpisodeIds = ids)
+        val rows = (1..62).map { row(it, earlier) }
+        val initial = LibrarySnapshot(history = rows + row(63, emptyList()))
+        val remaining = LibraryCodec.MAX_JSON_CHARS - LibraryCodec.encode(initial).length
+        val filled = initial.copy(history = rows + row(63, earlier.take((remaining - 200) / 131)))
+        val prefs = Preferences(LibraryCodec.encode(filled))
+        val library = LibraryStore(prefs)
+        assertNull(library.state.value.storageError)
+        library.recordPlayback(DramaCard("new", "标题", "", 10, "x".repeat(4000)), "first", 1, 25)
+        val reopened = LibraryStore(prefs).state.value
+        assertNull(reopened.storageError)
+        assertEquals(64, reopened.history.size)
+        assertEquals("new", reopened.history.first().card.id)
+        assertEquals(42, reopened.history[1].positionMs)
+        assertEquals(earlier.take(256), reopened.history[1].previousEpisodeIds)
+    }
+
     @Test fun failedReloadPreservesTheLastSuccessfullyReadLists() {
         val entry = LibraryEntry(DramaCard("1", "测试", "", 5, ""))
         val preferences = Preferences(LibraryCodec.encode(LibrarySnapshot(favorites = listOf(entry))))

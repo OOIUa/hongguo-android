@@ -220,6 +220,7 @@ internal fun EpisodePlayerScreen(state: HongguoUiState, model: HongguoViewModel,
         }
         SyncCastNotification(model)
         CastRemote(cast.copy(message = cast.message ?: state.playerNotice), detail, state.episodePosition, downloaded, state.offlinePlayback,
+            history = state.history.firstOrNull { it.card.id == detail.id },
             onToggle = model.cast::toggle, onSeek = model.cast::seek,
             onEpisode = { model.playEpisode(it) }, onDisconnect = { model.cast.disconnect() })
         return
@@ -707,6 +708,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
     val visibleEpisode = detail.episodes[visibleIndex]
     val favorite = state.chaseFavorites.any { it.entry.card.id == detail.id }
     val following = state.following.firstOrNull { it.card.id == detail.id }
+    val history = state.history.firstOrNull { it.card.id == detail.id }
     val followAction: @Composable () -> Unit = {
         if (active) FollowSeriesControl(detail, state, model)
     }
@@ -1329,6 +1331,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
 
         PlayerSidePanel(visible = landscape && showEpisodes, onDismiss = { showEpisodes = false }, tag = "player_episode_panel") {
             EpisodeChooser(detail, selected, Modifier.weight(1f), downloadedEpisodeIds = downloadedEpisodeIds,
+                history = history,
                 following = following != null, followAction = followAction,
                 newAfter = following?.baseline, seasons = seasons) { index ->
                 showEpisodes = false
@@ -1456,6 +1459,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
         ModalBottomSheet(onDismissRequest = { showEpisodes = false }, containerColor = PlayerPanelColor, contentColor = Color.White) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).navigationBarsPadding()) {
                 EpisodeChooser(detail, selected, maxGridHeight = (LocalConfiguration.current.screenHeightDp * .52f).dp,
+                    history = history,
                     downloadedEpisodeIds = downloadedEpisodeIds, following = following != null,
                     followAction = followAction, newAfter = following?.baseline, seasons = seasons) { index ->
                     showEpisodes = false
@@ -1774,6 +1778,13 @@ private fun PlayerEpisodeRanges(episodes: List<Episode>, selected: Int, grid: La
     }
 }
 
+internal fun episodeStatus(played: Boolean, newEpisode: Boolean, cached: Boolean): String? =
+    buildList {
+        if (played) add("已播放")
+        if (newEpisode) add("新集")
+        if (cached) add("已缓存")
+    }.takeIf { it.isNotEmpty() }?.joinToString("，")
+
 /**
  * The episode grid, current episode highlighted and scrolled into view. The grid stops at [maxGridHeight], or without
  * one fills whatever height [modifier] gives the chooser.
@@ -1785,6 +1796,7 @@ internal fun EpisodeChooser(detail: DramaDetail, selected: Int, modifier: Modifi
                            followAction: @Composable () -> Unit = {},
                            newAfter: Int? = null,
                            seasons: @Composable () -> Unit = {},
+                           history: LibraryEntry? = null,
                            onChoose: (Int) -> Unit) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(13.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
@@ -1813,19 +1825,16 @@ internal fun EpisodeChooser(detail: DramaDetail, selected: Int, modifier: Modifi
                 val isCached = episode.id in downloadedEpisodeIds
                 val newEpisode = following && newAfter != null && episode.index > newAfter
                 val playing = index == selected
+                val played = !playing && history?.hasPlayed(episode) == true
                 Surface(color = if (playing) Orange else Color.White.copy(alpha = .08f), shape = RoundedCornerShape(11.dp),
                     modifier = Modifier.height(44.dp).testTag("player_episode_$index")
                         .semantics {
                             this.selected = playing
-                            when {
-                                newEpisode && isCached -> stateDescription = "新集，已缓存"
-                                newEpisode -> stateDescription = "新集"
-                                isCached -> stateDescription = "已缓存"
-                            }
+                            episodeStatus(played, newEpisode, isCached)?.let { stateDescription = it }
                         }
                         .clip(RoundedCornerShape(11.dp)).clickable { onChoose(index) }) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text("${episode.index}", color = Color.White, fontSize = 14.sp)
+                        Text("${episode.index}", color = if (played) Color.White.copy(alpha = .58f) else Color.White, fontSize = 14.sp)
                         if (newEpisode) {
                             Box(Modifier.align(Alignment.TopStart).padding(4.dp).size(6.dp)
                                 .clip(CircleShape).background(if (playing) Color.White else Orange))

@@ -101,10 +101,22 @@ class LibraryStore internal constructor(
             if (!loaded) reloadLocked()
             val current = mutableState.value
             if (current.storageError != null) return
-            val next = transform(current)
+            var next = transform(current)
             if (next == current) return
+            // Preserve checkpoints and favorites ahead of optional marks when approaching the reader's limit.
+            var json = LibraryCodec.encodeNormalized(next)
+            while (json.length > LibraryCodec.MAX_JSON_CHARS && next.history.any { it.previousEpisodeIds.isNotEmpty() }) {
+                next = next.copy(history = next.history.map {
+                    it.copy(previousEpisodeIds = it.previousEpisodeIds.take(it.previousEpisodeIds.size / 2))
+                })
+                json = LibraryCodec.encodeNormalized(next)
+            }
+            if (json.length > LibraryCodec.MAX_JSON_CHARS) {
+                mutableState.value = current.copy(storageError = "本机片单过大，原数据已保留。请稍后重试读取。")
+                return
+            }
             // One preference value commits both lists together; apply updates its memory synchronously.
-            preferences.edit().putString(snapshotKey, LibraryCodec.encodeNormalized(next)).apply()
+            preferences.edit().putString(snapshotKey, json).apply()
             mutableState.value = next
         }
     }
