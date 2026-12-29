@@ -11,6 +11,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,7 +31,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -42,6 +46,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
+import com.hongguo.android.AppIcons
 import com.hongguo.android.DramaCard
 
 internal object TvPalette {
@@ -569,6 +574,13 @@ internal fun TvSideSheet(
                 .background(Color.Black.copy(alpha = 0.58f)),
             contentAlignment = Alignment.CenterEnd,
         ) {
+            // The dialog fills the window, so a touch on its dimmed area is still inside it.
+            Box(
+                Modifier.align(Alignment.CenterStart)
+                    .fillMaxHeight().fillMaxWidth(1f - widthFraction)
+                    .testTag("tv_sheet_scrim")
+                    .pointerInput(onDismiss) { detectTapGestures { onDismiss() } },
+            )
             Column(
                 modifier = Modifier
                     .fillMaxHeight()
@@ -585,7 +597,18 @@ internal fun TvSideSheet(
                             Text(subtitle, fontSize = 12.5.sp, color = TvPalette.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
-                    Text("按返回键关闭", color = TvPalette.Muted, fontSize = 12.5.sp)
+                    if (LocalInputModeManager.current.inputMode == InputMode.Touch) {
+                        Icon(
+                            AppIcons.Close,
+                            contentDescription = "关闭$title",
+                            tint = TvPalette.Ink,
+                            modifier = Modifier.size(48.dp).clip(CircleShape)
+                                .clickable(role = Role.Button, onClick = onDismiss)
+                                .padding(12.dp),
+                        )
+                    } else {
+                        Text("按返回键关闭", color = TvPalette.Muted, fontSize = 12.5.sp)
+                    }
                 }
                 content()
             }

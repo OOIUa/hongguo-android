@@ -13,6 +13,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -34,10 +37,14 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -630,6 +637,7 @@ private fun WatchPlayer(state: HongguoUiState, model: HongguoViewModel, account:
     var chrome by rememberSaveable { mutableStateOf(true) }
     var panel by rememberSaveable { mutableStateOf("") }
     var activity by remember { mutableIntStateOf(0) }
+    var touching by remember { mutableStateOf(false) }
     var centerHud by remember { mutableStateOf<String?>(null) }
     var centerHudToken by remember { mutableIntStateOf(0) }
     var seekHudLabel by remember { mutableStateOf<String?>(null) }
@@ -708,8 +716,8 @@ private fun WatchPlayer(state: HongguoUiState, model: HongguoViewModel, account:
             runCatching { (if (chrome) actionFocus else picture).requestFocus() }
         }
     }
-    LaunchedEffect(chrome, panel, activity, playback.isPlaying) {
-        if (chrome && panel.isEmpty() && playback.isPlaying) {
+    LaunchedEffect(chrome, panel, activity, playback.isPlaying, touching) {
+        if (chrome && panel.isEmpty() && playback.isPlaying && !touching) {
             delay(5_500L)
             chrome = false
         }
@@ -733,6 +741,22 @@ private fun WatchPlayer(state: HongguoUiState, model: HongguoViewModel, account:
         Modifier
             .fillMaxSize()
             .background(Color.Black)
+            // Observe without consuming. A long press or slider drag keeps the controls
+            // visible, and even a tap completed within one frame restarts the timer.
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    touching = true
+                    try {
+                        do {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                        } while (event.changes.any { it.pressed })
+                    } finally {
+                        touching = false
+                        activity++
+                    }
+                }
+            }
             .onPreviewKeyEvent { key ->
                 val event = key.nativeKeyEvent
                 if (panel.isNotEmpty()) return@onPreviewKeyEvent false
@@ -801,9 +825,19 @@ private fun WatchPlayer(state: HongguoUiState, model: HongguoViewModel, account:
             )
         }
 
-        if (!chrome) {
-            Box(Modifier.fillMaxSize().focusRequester(picture).focusable())
-        }
+        // Above PlayerView (whose native controller is disabled), below every control.
+        // A picture tap only shows/hides controls, never activates the button underneath.
+        Box(
+            Modifier.fillMaxSize()
+                .then(if (!chrome) Modifier.focusRequester(picture).focusable() else Modifier)
+                .pointerInput(state.playbackError) {
+                    detectTapGestures {
+                        if (!chrome) lastAction = "play"
+                        chrome = !chrome || state.playbackError != null
+                    }
+                }
+                .testTag("tv_player_picture"),
+        )
 
         if (loadingAllowed && (state.preparing || (playback.isBuffering && playback.playWhenReady))) {
             CircularProgressIndicator(Modifier.align(Alignment.Center), color = TvPalette.Peach)
@@ -930,6 +964,17 @@ private fun WatchPlayer(state: HongguoUiState, model: HongguoViewModel, account:
                 verticalAlignment = Alignment.Top,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
+                if (LocalInputModeManager.current.inputMode == InputMode.Touch) {
+                    Icon(
+                        AppIcons.ArrowBack,
+                        contentDescription = "返回详情",
+                        tint = Color.White,
+                        modifier = Modifier.size(48.dp).clip(CircleShape)
+                            .clickable(role = Role.Button, onClick = model::closePlayer)
+                            .padding(12.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(
                         detail.title,
@@ -984,13 +1029,24 @@ private fun WatchPlayer(state: HongguoUiState, model: HongguoViewModel, account:
                     )
                 }
 
-                // Layer 1: Focusable TV SeekBar (replaces non-interactive bar + -10s/+10s clutter)
-                TvPlayerSeekBar(
-                    positionMs = playback.positionMs,
-                    durationMs = playback.durationMs,
-                    onSeekDelta = { delta -> seek(delta, showHud = false) },
-                    onToggle = ::toggle,
-                )
+                // A seek gesture belongs to one request, even if auto-next fires mid-drag.
+                val video = state.video?.takeIf { it.episodeId == episode.id }
+                key(video?.requestId) {
+                    TvPlayerSeekBar(
+                        positionMs = playback.positionMs,
+                        durationMs = playback.durationMs,
+                        bufferedMs = playback.bufferedPositionMs,
+                        enabled = video != null && playback.player != null && state.playbackError == null,
+                        onSeekTo = { target ->
+                            if (video != null && playback.matchesRequest(video.requestId)) {
+                                playback.player?.seekTo(target)
+                                model.savePosition(video.episodeId, target, video.requestId, playback.durationMs)
+                            }
+                        },
+                        onSeekDelta = { delta -> seek(delta, showHud = false) },
+                        onToggle = ::toggle,
+                    )
+                }
 
                 // Layer 2: Balanced 8-button icon control bar (overflow-safe)
                 Row(
@@ -1143,12 +1199,17 @@ private fun WatchPlayer(state: HongguoUiState, model: HongguoViewModel, account:
 private fun TvPlayerSeekBar(
     positionMs: Long,
     durationMs: Long,
+    bufferedMs: Long,
+    enabled: Boolean,
+    onSeekTo: (Long) -> Unit,
     onSeekDelta: (Long) -> Unit,
     onToggle: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
-    val ratio = if (durationMs > 0) (positionMs / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+    val canSeek = enabled && durationMs > 0
+    var preview by remember(canSeek) { mutableStateOf<Float?>(null) }
+    val shownMs = preview?.let { (durationMs * it).toLong() } ?: positionMs
     val shape = RoundedCornerShape(999.dp)
 
     Row(
@@ -1157,73 +1218,44 @@ private fun TvPlayerSeekBar(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(
-            libraryPositionLabel(positionMs),
+            libraryPositionLabel(shownMs),
             color = if (focused) TvPalette.Peach else Color.White,
             fontSize = 13.5.sp,
             fontWeight = FontWeight.SemiBold,
         )
-        Box(
+        PlayerSeekBar(
+            value = preview ?: if (canSeek) positionMs / durationMs.toFloat() else 0f,
+            bufferedFraction = if (canSeek) bufferedMs / durationMs.toFloat() else 0f,
+            enabled = canSeek,
+            onValueChange = { preview = it },
+            onValueChangeFinished = {
+                preview?.let { onSeekTo((durationMs * it).toLong().coerceIn(0, durationMs)) }
+                preview = null
+            },
             modifier = Modifier
                 .weight(1f)
-                .height(26.dp)
+                .height(44.dp)
                 .clip(shape)
                 .background(if (focused) Color(0x28FFFFFF) else Color.Transparent)
                 .border(if (focused) 2.dp else 0.dp, if (focused) TvPalette.FocusRing else Color.Transparent, shape)
                 .onFocusChanged { focused = it.isFocused }
                 .onPreviewKeyEvent { key ->
                     val ev = key.nativeKeyEvent
-                    if (ev.action != KeyEvent.ACTION_DOWN) return@onPreviewKeyEvent false
+                    // Intercept both halves of the key press before the slider's key handler.
+                    val down = ev.action == KeyEvent.ACTION_DOWN
                     when (ev.keyCode) {
-                        KeyEvent.KEYCODE_DPAD_LEFT -> {
-                            onSeekDelta(if (ev.repeatCount >= 4) -20_000L else -10_000L)
-                            true
-                        }
-                        KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                            onSeekDelta(if (ev.repeatCount >= 4) 20_000L else 10_000L)
-                            true
-                        }
-                        KeyEvent.KEYCODE_DPAD_DOWN -> focusManager.moveFocus(FocusDirection.Down)
-                        KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
-                            if (ev.repeatCount == 0) onToggle()
-                            true
-                        }
-                        else -> false
+                        KeyEvent.KEYCODE_DPAD_LEFT -> if (down) onSeekDelta(if (ev.repeatCount >= 4) -20_000L else -10_000L)
+                        KeyEvent.KEYCODE_DPAD_RIGHT -> if (down) onSeekDelta(if (ev.repeatCount >= 4) 20_000L else 10_000L)
+                        KeyEvent.KEYCODE_DPAD_UP -> if (down) focusManager.moveFocus(FocusDirection.Up)
+                        KeyEvent.KEYCODE_DPAD_DOWN -> if (down) focusManager.moveFocus(FocusDirection.Down)
+                        KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> if (down && ev.repeatCount == 0) onToggle()
+                        else -> return@onPreviewKeyEvent false
                     }
+                    true
                 }
-                .clickable(enabled = durationMs > 0, role = Role.Button) { onSeekDelta(10_000L) }
-                .padding(horizontal = 8.dp)
+                .semantics { contentDescription = "播放进度" }
                 .testTag("tv_player_seekbar"),
-            contentAlignment = Alignment.CenterStart,
-        ) {
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(if (focused) 6.dp else 4.5.dp)
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.28f)),
-            ) {
-                Box(
-                    Modifier
-                        .fillMaxHeight()
-                        .fillMaxWidth(ratio)
-                        .clip(CircleShape)
-                        .background(TvPalette.Accent),
-                )
-            }
-            if (durationMs > 0) {
-                BoxWithConstraints(Modifier.fillMaxWidth()) {
-                    val thumbSize = if (focused) 14.dp else 10.dp
-                    val xOffset = (maxWidth - thumbSize) * ratio
-                    Box(
-                        Modifier
-                            .offset(x = xOffset)
-                            .size(thumbSize)
-                            .clip(CircleShape)
-                            .background(if (focused) TvPalette.FocusRing else Color.White),
-                    )
-                }
-            }
-        }
+        )
         Text(
             libraryPositionLabel(durationMs),
             color = TvPalette.Muted,
