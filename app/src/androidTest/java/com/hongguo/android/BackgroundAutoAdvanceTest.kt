@@ -3,6 +3,10 @@ package com.hongguo.android
 import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.PictureInPictureParams
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.ParcelFileDescriptor
 import android.os.PowerManager
 import android.os.SystemClock
@@ -16,6 +20,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.PlayerView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import com.hongguo.api.core.Safeguards
 import com.hongguo.api.util.Config
@@ -26,7 +31,9 @@ import java.nio.ByteOrder
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -34,6 +41,39 @@ import org.junit.runner.RunWith
 @androidx.annotation.OptIn(UnstableApi::class)
 class BackgroundAutoAdvanceTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
+
+    @Test @SdkSuppress(minSdkVersion = 26)
+    fun resumingFromPictureInPictureActionKeepsNextEpisodePlaying() {
+        val context = instrumentation.targetContext
+        assumeTrue(context.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE))
+        withPlayback(autoPlayNext = true, preloadNext = true) { scenario, model, player ->
+            lateinit var activity: MainActivity
+            scenario.onActivity {
+                activity = it
+                model.setBackgroundPlayback(false)
+                val video = requireNotNull(model.state.value.video)
+                model.onFirstFrame(video.episodeId, video.requestId)
+            }
+            val queued = awaitQueuedEpisode(model, player)
+            try {
+                scenario.onActivity { it.enterPictureInPictureMode(PictureInPictureParams.Builder().build()) }
+                await("Player did not enter PiP") { activity.isInPictureInPictureMode }
+                // Simulate an interruption outside the app controls, then send the real PiP Play action.
+                instrumentation.runOnMainSync { player.pause() }
+                await("PiP did not pause") { !player.playWhenReady && !player.isPlaying }
+                val action = Intent("com.hongguo.android.action.PIP_TOGGLE").setPackage(context.packageName)
+                requireNotNull(PendingIntent.getBroadcast(context, 0, action,
+                    PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE)).send()
+                await("Could not resume from PiP") { player.isPlaying }
+                seekToEnd(player, expectedMediaItems = 2)
+                awaitNextEpisode(model, player, nextPosition = 1, expectedRequestId = queued)
+                instrumentation.runOnMainSync { assertTrue(activity.isInPictureInPictureMode) }
+            } finally {
+                shell("am start --activity-reorder-to-front -n ${activity.componentName.flattenToShortString()}")
+                await("Activity did not exit PiP") { !activity.isInPictureInPictureMode }
+            }
+        }
+    }
 
     @Test fun leavingForHomePlaysTwoNextEpisodesWithoutPreloading() {
         withPlayback(autoPlayNext = true) { scenario, model, player ->
@@ -270,7 +310,7 @@ class BackgroundAutoAdvanceTest {
         player: Player,
         nextPosition: Int,
         expectedRequestId: Long? = null,
-    ) = await("Episode ${nextPosition + 1} did not start while the Activity was stopped") {
+    ) = await("Episode ${nextPosition + 1} did not start outside the full-screen player") {
         val state = model.state.value
         val video = state.video ?: return@await false
         state.episodePosition == nextPosition && state.lastTransitionAutomatic &&
