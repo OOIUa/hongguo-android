@@ -2,11 +2,12 @@ package com.hongguo.android
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -36,7 +37,7 @@ import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -54,6 +55,23 @@ internal fun RelatedWorksSection(
     horizontalPadding: Int = 0,
 ) {
     if (state.related.isEmpty()) return
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = horizontalPadding.dp)) {
+        // Leave room for whole cards, including their titles and badges, at either scroll limit.
+        val spacing = 12.dp
+        val columns = ((maxWidth + spacing) / (100.dp + spacing)).toInt().coerceAtLeast(1)
+        val cardWidth = (maxWidth + spacing) / columns - spacing
+        RelatedWorksShelf(state, model, accountModel, cardWidth, spacing)
+    }
+}
+
+@Composable
+private fun RelatedWorksShelf(
+    state: HongguoUiState,
+    model: HongguoViewModel,
+    accountModel: AccountViewModel,
+    cardWidth: Dp,
+    spacing: Dp,
+) {
     val account by accountModel.reservationState.collectAsStateWithLifecycle()
     val local by accountModel.localState.collectAsStateWithLifecycle()
     val owner = accountModel.ownerKey
@@ -70,15 +88,13 @@ internal fun RelatedWorksSection(
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
             text = "相关作品",
-            modifier = Modifier.padding(horizontal = horizontalPadding.dp),
             color = Ink,
             fontSize = 16.sp,
             fontWeight = FontWeight.SemiBold,
         )
         LazyRow(
             modifier = Modifier.fillMaxWidth().testTag("related_works"),
-            contentPadding = PaddingValues(horizontal = horizontalPadding.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(spacing),
         ) {
             items(state.related, key = { it.series.id }) { work ->
                 val reservedCard = account.reservationCard(work.series.id)
@@ -96,8 +112,7 @@ internal fun RelatedWorksSection(
 
                 Column(
                     modifier = Modifier
-                        .width(104.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .width(cardWidth)
                         .then(if (work.upcoming) Modifier else Modifier.reservationFocus(RoundedCornerShape(12.dp)))
                         .clickable(enabled = cardClickable) {
                             if (work.upcoming) onReserve() else model.openDrama(work.toCard())
@@ -193,8 +208,8 @@ internal fun RelatedWorksSection(
                         fontSize = 13.sp,
                         lineHeight = 18.sp,
                         fontWeight = FontWeight.Medium,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
+                        maxLines = 1,
+                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
                     )
                     if (work.upcoming) {
                         Text(
@@ -203,8 +218,7 @@ internal fun RelatedWorksSection(
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Medium,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.testTag("related_release_${work.series.id}"),
+                            modifier = Modifier.testTag("related_release_${work.series.id}").basicMarquee(iterations = Int.MAX_VALUE),
                         )
                     } else {
                         Text(
@@ -212,7 +226,7 @@ internal fun RelatedWorksSection(
                             color = Muted,
                             fontSize = 11.sp,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
                         )
                     }
                 }
