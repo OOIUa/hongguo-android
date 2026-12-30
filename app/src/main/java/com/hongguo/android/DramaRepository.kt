@@ -7,6 +7,7 @@ import com.hongguo.account.protocol.RelatedWork
 import com.hongguo.account.protocol.UpcomingRankPage
 import com.hongguo.account.protocol.WebsiteCatalogClient
 import com.hongguo.account.protocol.RelatedWorksClient
+import com.hongguo.android.comments.SeriesReviewRepository
 import com.hongguo.api.core.Safeguards
 import java.util.concurrent.TimeUnit
 import okhttp3.OkHttpClient
@@ -194,6 +195,7 @@ class DramaRepository {
         .retryOnConnectionFailure(false).followRedirects(false).followSslRedirects(false).build() }
     private val relatedClient by lazy { RelatedWorksClient(publicHttp) }
     private val websiteClient by lazy { WebsiteCatalogClient(publicHttp) }
+    internal val seriesReviews by lazy { SeriesReviewRepository(websiteClient::seriesReviews) }
 
     suspend fun rank(board: RankBoard, page: Int): RankPage = runInterruptible(Dispatchers.IO) { websiteClient.rank(board, page) }
 

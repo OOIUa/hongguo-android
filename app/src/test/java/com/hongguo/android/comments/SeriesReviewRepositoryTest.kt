@@ -14,7 +14,7 @@ import org.junit.Test
 class SeriesReviewRepositoryTest {
     private val series = "7710164882192075801"
 
-    private fun response() = JSONObject("""{"code":0,"data":{"comment_cnt":0,"comment":[],"has_more":false}}""")
+    private fun response() = JSONObject("""{"isSuccess":true,"data":{"total_count":0,"items":[],"has_more":false}}""")
 
     @Test fun concurrentHeadRequestsShareOneResultAndExpire() = runBlocking {
         var now = 0L

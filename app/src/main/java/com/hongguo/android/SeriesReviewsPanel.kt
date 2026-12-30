@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -44,6 +45,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -79,7 +81,7 @@ internal fun SeriesScoreBadge(score: Double?, modifier: Modifier = Modifier) {
 internal fun SeriesReviewStats(
     detail: DramaDetail,
     reviewCount: Int?,
-    averageScore: Double?,
+    seriesScore: Double?,
     onReviews: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -96,7 +98,7 @@ internal fun SeriesReviewStats(
     val favorites = detail.favorites
     val favoriteValue = if (favorites > 0L) SeriesReviewFormat.compactWan(favorites) else ""
     val countLabel = reviewCount?.let { "$it 条剧评" } ?: "剧评"
-    val reviewLabel = averageScore?.let { "${SeriesReviewFormat.score(it)} 分 · $countLabel" } ?: countLabel
+    val reviewLabel = seriesScore?.let { "${SeriesReviewFormat.score(it)} 分 · $countLabel" } ?: countLabel
     val statCardColor = if (palette.isDark) CardSurface.copy(alpha = 0.78f) else CardSurface.copy(alpha = 0.88f)
     val statCardBorder = if (palette.isDark) Color.White.copy(alpha = 0.11f) else Line
     val starTint = if (palette.isDark) Color(0xFFF5B841) else Color(0xFFD68910)
@@ -144,33 +146,26 @@ internal fun SeriesReviewStats(
                 .heightIn(min = 36.dp)
                 .testTag("detail_reviews"),
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
+            BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                val compact = maxWidth / LocalDensity.current.fontScale < 210.dp
                 Row(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = if (compact) 8.dp else 10.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Icon(AppIcons.Comment, contentDescription = null, tint = AccentInk, modifier = Modifier.size(14.dp))
+                    if (!compact) {
+                        Icon(AppIcons.Comment, contentDescription = null, tint = AccentInk,
+                            modifier = Modifier.padding(end = 6.dp).size(14.dp))
+                    }
                     Text(
                         text = reviewLabel,
+                        modifier = Modifier.weight(1f),
                         color = AccentInk,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
                     )
-                }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(1.dp),
-                ) {
-                    Text("查看", color = AccentInk, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    if (!compact) {
+                        Text("查看", color = AccentInk, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    }
                     Icon(AppIcons.ChevronRight, contentDescription = null, tint = AccentInk, modifier = Modifier.size(14.dp))
                 }
             }
@@ -218,31 +213,37 @@ private fun DetailMetricCard(
 }
 
 /** Retains the loaded pages and cursor when the same reviews switch between a sheet and side panel. */
-private class ReviewListState {
+internal class ReviewListState {
     var page by mutableStateOf<SeriesReviewPage?>(null)
         private set
     var loading by mutableStateOf(false)
         private set
     var failed by mutableStateOf(false)
         private set
+    var needsTap by mutableStateOf(false)
+        private set
 
     suspend fun load(loader: suspend (Int) -> SeriesReviewPage, initialPage: SeriesReviewPage? = null) {
-        val previous = page
-        if (loading || previous?.hasMore == false) return
+        if (loading || page?.hasMore == false) return
         loading = true
         failed = false
         try {
-            val offset = previous?.nextOffset ?: 0
-            val batch = if (previous == null && initialPage != null) initialPage else loader(offset)
-            val previousItems = previous?.items.orEmpty()
-            val items = (previousItems + batch.items).distinctBy { it.id }
-            page = batch.copy(
-                items = items,
-                total = batch.total ?: previous?.total,
-                averageScore = batch.averageScore.takeIf { it > 0.0 } ?: previous?.averageScore ?: 0.0,
-                bookName = batch.bookName.ifBlank { previous?.bookName.orEmpty() },
-                hasMore = batch.hasMore && batch.nextOffset > offset && items.size > previousItems.size,
-            )
+            // An entire batch can contain duplicates or filtered rows. Follow the server cursor,
+            // but require a tap after three such batches to bound automatic requests.
+            repeat(3) {
+                val previous = page
+                val offset = previous?.nextOffset ?: 0
+                val batch = if (previous == null && initialPage != null) initialPage else loader(offset)
+                val previousItems = previous?.items.orEmpty()
+                val items = (previousItems + batch.items).distinctBy { it.id }
+                val hasMore = batch.hasMore && batch.nextOffset > offset
+                page = batch.copy(items = items, total = previous?.total ?: batch.total, hasMore = hasMore)
+                if (items.size > previousItems.size || !hasMore) {
+                    needsTap = false
+                    return
+                }
+            }
+            needsTap = true
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -261,6 +262,7 @@ internal fun SeriesReviewsOverlay(
     landscape: Boolean,
     visible: Boolean,
     onDismiss: () -> Unit,
+    seriesScore: Double? = null,
     initialPage: SeriesReviewPage? = null,
     pageLoader: suspend (Int) -> SeriesReviewPage,
 ) {
@@ -272,7 +274,7 @@ internal fun SeriesReviewsOverlay(
             if (visible && reviews.page == null) reviews.load(pageLoader, initialPage)
         }
         val content: @Composable (Modifier) -> Unit = { modifier ->
-            SeriesReviewsContent(seriesTitle, reviews, list, onDismiss, modifier) {
+            SeriesReviewsContent(seriesTitle, seriesScore, reviews, list, onDismiss, modifier) {
                 scope?.launch { reviews.load(pageLoader) }
             }
         }
@@ -296,6 +298,7 @@ internal fun SeriesReviewsOverlay(
 @Composable
 private fun SeriesReviewsContent(
     seriesTitle: String,
+    seriesScore: Double?,
     reviews: ReviewListState,
     list: LazyListState,
     onDismiss: () -> Unit,
@@ -304,13 +307,13 @@ private fun SeriesReviewsContent(
 ) {
     val page = reviews.page
     val items = page?.items.orEmpty()
-    LaunchedEffect(list, page?.nextOffset, page?.hasMore, reviews.loading, reviews.failed) {
-        if (page?.hasMore == true && !reviews.loading && !reviews.failed) {
+    LaunchedEffect(list, page?.nextOffset, page?.hasMore, reviews.loading, reviews.failed, reviews.needsTap) {
+        if (page?.hasMore == true && !reviews.loading && !reviews.failed && !reviews.needsTap) {
             snapshotFlow { (list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1) >= items.size }.first { it }
             onLoad()
         }
     }
-    val scoreLabel = page?.let { SeriesReviewFormat.score(it.averageScore) }?.takeIf { it.isNotEmpty() }?.let { "$it 分" }
+    val scoreLabel = seriesScore?.let { "${SeriesReviewFormat.score(it)} 分" }
     val countLabel = page?.total?.let { "$it 条" }
     val heading = listOfNotNull("剧评", scoreLabel, countLabel).joinToString(" · ")
 
@@ -319,7 +322,7 @@ private fun SeriesReviewsContent(
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(heading, color = Ink, fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.Bold,
                     modifier = Modifier.testTag("reviews_title"))
-                Text(page?.bookName.orEmpty().ifBlank { seriesTitle }, color = Muted, fontSize = 12.sp,
+                Text(seriesTitle, color = Muted, fontSize = 12.sp,
                     maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("reviews_subtitle"))
             }
             IconButton(onClick = onDismiss, modifier = Modifier.testTag("reviews_close")) {
@@ -327,7 +330,7 @@ private fun SeriesReviewsContent(
             }
         }
         if (items.isEmpty()) {
-            val loading = page == null && !reviews.failed
+            val loading = reviews.loading || (page == null && !reviews.failed)
             Box(Modifier.fillMaxWidth().weight(1f).testTag(if (loading) "reviews_loading" else "reviews_empty"),
                 contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -335,11 +338,12 @@ private fun SeriesReviewsContent(
                     Text(when {
                         loading -> "正在读取剧评…"
                         reviews.failed -> "剧评加载失败，请稍后重试"
+                        page?.hasMore == true || (page?.total ?: 0) > 0 -> "暂未找到可显示的文字剧评"
                         else -> "这部剧还没有剧评"
                     }, color = Muted, fontSize = 13.sp)
-                    if (reviews.failed) {
-                        Text("点击重试", color = AccentInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.clip(RoundedCornerShape(8.dp)).testTag("reviews_retry")
+                    if (!loading && (reviews.failed || page?.hasMore == true)) {
+                        Text(if (reviews.failed) "点击重试" else "继续加载", color = AccentInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.clip(RoundedCornerShape(8.dp)).testTag(if (reviews.failed) "reviews_retry" else "reviews_more")
                                 .clickable(role = Role.Button, onClick = onLoad).padding(horizontal = 12.dp, vertical = 10.dp))
                     }
                 }
@@ -411,8 +415,7 @@ private fun SeriesReviewRow(review: SeriesReview) {
             Modifier.fillMaxWidth().padding(vertical = 10.dp),
             verticalAlignment = Alignment.Top,
         ) {
-            // The App comment endpoint anonymizes every avatar to the same placeholder, so the
-            // score is a more useful and distinctive identity in the list.
+            // This badge belongs to the reviewer, independent of the published drama score.
             val score = SeriesReviewFormat.score(review.score)
             val badge = scoreBadge(review.score)
             Box(

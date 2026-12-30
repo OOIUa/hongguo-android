@@ -43,6 +43,16 @@ class WebsiteCatalogClient internal constructor(http: OkHttpClient, private val 
     internal fun upcomingRank(page: Int): UpcomingRankPage =
         transport.execute(rankRequest(UPCOMING_ROUTE, page)) { WebsiteCatalog.parseUpcomingRank(cloudResponse(it), page) }
 
+    internal fun seriesReviews(seriesId: String, offset: Int): JSONObject {
+        require(validIdentifier(seriesId) && offset in 0..1_000_000) { "剧评查询参数无效" }
+        val url = base.resolve("/api/pc/comments")!!.newBuilder()
+            .addQueryParameter("series_id", seriesId).addQueryParameter("group_id", seriesId)
+            .addQueryParameter("scope", "series").addQueryParameter("offset", offset.toString())
+            .addQueryParameter("count", "20").build()
+        val request = request(url, "application/json").newBuilder().header("Referer", base.toString()).build()
+        return transport.execute(request) { parseObject(cloudResponse(it)) }
+    }
+
     fun suggestions(query: String): List<String> {
         val clean = query.trim()
         if (clean.isEmpty() || clean.length > 80) return emptyList()

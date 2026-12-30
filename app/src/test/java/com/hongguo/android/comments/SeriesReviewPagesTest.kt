@@ -12,116 +12,105 @@ import org.junit.Test
 import java.io.IOException
 
 class SeriesReviewPagesTest {
-    private fun row(
-        id: String = "1",
-        series: String = "7710164882192075801",
-        status: Int = 1,
-        text: String = "好看",
-        author: String = "观众甲",
-        likes: Long = 3,
-        score: String = "10",
-        created: Long = 1_795_461_371,
-    ) = JSONObject()
-        .put("comment_id", id)
-        .put("group_id", series)
-        .put("status", status)
-        .put("text", text)
-        .put("create_timestamp", created)
-        .put("digg_count", likes)
-        .put("score", score)
-        .put("user_info", JSONObject().put("user_name", author))
+    private val series = "7719494300257504318"
+    private fun row(id: String = "7722222222222222222") = JSONObject()
+        .put("id", id)
+        .put("content", "好看")
+        .put("user_name", "观众甲")
+        .put("create_time", "1795461371")
+        .put("digg_count", "3")
+        .put("rating", 10)
 
-    private fun payload(
-        rows: JSONArray,
-        total: Long = 42,
-        hasMore: Boolean = true,
-        next: Int = 20,
-        bookScore: String = "8.6",
-        bookName: String = "满院亲戚全是上古大妖第八季",
-    ) = JSONObject()
-        .put("code", 0)
-        .put(
-            "data",
-            JSONObject()
-                .put("comment_cnt", total)
-                .put("score_cnt", total)
-                .put("has_more", hasMore)
-                .put("next_offset", next)
-                .put("comment", rows)
-                .put(
-                    "book_info",
-                    JSONObject().put("score", bookScore).put("book_name", bookName),
-                ),
-        )
+    private fun payload(rows: JSONArray = JSONArray().put(row()), total: Any = "1479", hasMore: Boolean = true) =
+        JSONObject().put("isSuccess", true).put("data", JSONObject()
+            .put("total_count", total)
+            .put("rating_count", 5061)
+            .put("comment_cnt", 266)
+            .put("has_more", hasMore)
+            .put("next_offset", 20)
+            .put("items", rows))
 
-    @Test
-    fun parsesReviewsAndPagination() {
-        val rows = JSONArray()
-            .put(row(id = "a"))
-            .put(row(id = "b", author = "", likes = 0, score = "0"))
-        val page = SeriesReviewPages.parse(payload(rows), "7710164882192075801", 0)
-        assertEquals(2, page.items.size)
-        assertEquals(42, page.total)
-        assertEquals(8.6, page.averageScore, 0.0001)
-        assertEquals("满院亲戚全是上古大妖第八季", page.bookName)
+    @Test fun parsesWebsiteReviewsAndOnlyUsesTheSeriesReviewTotal() {
+        val rows = JSONArray().put(row()).put(row("7722222222222222223")
+            .put("user_name", "").put("create_time", 1_795_461_371_000L).put("digg_count", 12).put("rating", 11))
+        val page = SeriesReviewPages.parse(payload(rows), series, 0)
+        assertEquals(1479, page.total)
         assertEquals(20, page.nextOffset)
         assertTrue(page.hasMore)
-        assertEquals("观众甲", page.items[0].author)
-        assertEquals(3, page.items[0].likes)
-        assertEquals("红果用户", page.items[1].author)
-        assertEquals(0.0, page.items[1].score, 0.0001)
+        assertEquals(2, page.items.size)
+        assertEquals(SeriesReview("7722222222222222222", "观众甲", "好看", 1_795_461_371L, 3, 10.0), page.items.first())
+        assertEquals(SeriesReview("7722222222222222223", "红果用户", "好看", 1_795_461_371L, 12, 0.0), page.items.last())
+        assertEquals(5338, SeriesReviewPages.parse(payload(total = 5338), series, 0).total)
     }
 
-    @Test
-    fun filtersRejectedMismatchedBlankAndDuplicateRows() {
-        val rows = JSONArray()
-            .put(row(id = "a"))
-            .put(row(id = "a"))
-            .put(row(id = "b", status = 0))
-            .put(row(id = "c", series = "9999999999999999999"))
-            .put(row(id = "c", score = "11"))
-            .put(row(id = "d", text = "  "))
-            .put(row(id = "e").put("comment_id", JSONObject.NULL))
-        val page = SeriesReviewPages.parse(payload(rows), "7710164882192075801", 0)
-        assertEquals(listOf("a", "c"), page.items.map { it.id })
-        assertEquals(0.0, page.items.last().score, 0.0001)
-    }
-
-    @Test
-    fun stopsWhenCursorDoesNotAdvance() {
-        val page = SeriesReviewPages.parse(
-            payload(JSONArray().put(row()), hasMore = true, next = 0),
-            "7710164882192075801",
-            0,
-        )
-        assertFalse(page.hasMore)
-        assertEquals(0, page.nextOffset)
-    }
-
-    @Test
-    fun missingDataCanBeRetriedAndAnUnknownCountIsNotShownAsZero() {
-        val id = "7710164882192075801"
-        assertThrows(IOException::class.java) {
-            SeriesReviewPages.parse(JSONObject().put("code", 0).put("data", JSONObject.NULL), id, 0)
+    @Test fun missingInvalidAndZeroCountsAreDistinct() {
+        val sparse = payload()
+        sparse.getJSONObject("data").remove("total_count")
+        assertNull(SeriesReviewPages.parse(sparse, series, 0).total)
+        for (bad in listOf(JSONObject.NULL, -1, 1.5, true, "5万", "999999999999999999999")) {
+            assertNull(SeriesReviewPages.parse(payload(total = bad), series, 0).total)
         }
-        val sparse = payload(JSONArray().put(row()))
-        sparse.getJSONObject("data").remove("comment_cnt")
-        assertNull(SeriesReviewPages.parse(sparse, id, 0).total)
-        assertEquals(0, SeriesReviewPages.parse(payload(JSONArray(), total = 0, hasMore = false), id, 0).total)
+        val empty = payload(JSONArray(), total = "0", hasMore = false)
+        for (value in listOf(JSONArray(), JSONObject.NULL, null)) {
+            empty.getJSONObject("data").put("items", value)
+            val page = SeriesReviewPages.parse(empty, series, 0)
+            assertEquals(0, page.total)
+            assertTrue(page.items.isEmpty())
+            assertFalse(page.hasMore)
+        }
     }
 
-    @Test
-    fun acceptsRichTextPayloadsAndDropsImageOnlyRows() {
-        val rich = JSONObject().put(
-            "text",
-            JSONObject().put("content", JSONArray().put(JSONObject().put("text", "第一段")).put(JSONObject().put("text", "第二段"))),
-        )
+    @Test fun fallbackCursorUsesRawRowsEvenIfEveryRowWasFiltered() {
         val rows = JSONArray()
-            .put(row(id = "rich").put("text", rich.toString()))
-            .put(row(id = "image").put("text", ""))
-        val page = SeriesReviewPages.parse(payload(rows), "7710164882192075801", 0)
-        assertEquals(listOf("rich"), page.items.map { it.id })
-        assertEquals("第一段第二段", page.items.single().text)
+            .put(row().put("id", JSONObject.NULL))
+            .put(row().put("group_id", "7719494300257504319"))
+            .put(row().put("series_id", "7719494300257504319"))
+            .put(row().put("content", "  "))
+            .put(row().put("scope", "episode"))
+        val response = payload(rows)
+        response.getJSONObject("data").remove("next_offset")
+        val filtered = SeriesReviewPages.parse(response, series, 20)
+        assertEquals(25, filtered.nextOffset)
+        assertTrue(filtered.items.isEmpty())
+        assertTrue(filtered.hasMore)
+        rows.put(row()).put(row())
+        val mixed = SeriesReviewPages.parse(response, series, 20)
+        assertEquals(27, mixed.nextOffset)
+        assertEquals(1, mixed.items.size)
+        assertEquals(1479, mixed.total)
+    }
+
+    @Test fun honoursTheServerCursorAndStopsOnAnInvalidCursorOrEmptyPage() {
+        val response = payload()
+        response.getJSONObject("data").put("next_offset", "40")
+        assertEquals(40, SeriesReviewPages.parse(response, series, 20).nextOffset)
+        for (invalid in listOf(0, 20, 1_000_001, false, "bad")) {
+            response.getJSONObject("data").put("next_offset", invalid)
+            val page = SeriesReviewPages.parse(response, series, 20)
+            assertFalse(page.hasMore)
+            assertEquals(20, page.nextOffset)
+        }
+        assertFalse(SeriesReviewPages.parse(payload(JSONArray()), series, 0).hasMore)
+        assertFalse(SeriesReviewPages.parse(payload(hasMore = false), series, 0).hasMore)
+    }
+
+    @Test fun rejectsErrorsMalformedPagesAndWrongSeries() {
+        fun reject(root: JSONObject) {
+            assertThrows(IOException::class.java) { SeriesReviewPages.parse(root, series, 0) }
+        }
+        reject(JSONObject("""{"code":0,"data":{"comment_cnt":266,"comment":[]}}"""))
+        reject(payload().put("isSuccess", false))
+        reject(payload().put("isSuccess", "true"))
+        reject(payload().put("data", JSONObject.NULL))
+        for ((key, invalid) in listOf("series_id" to "7719494300257504319", "group_id" to "other", "scope" to "episode")) {
+            reject(payload().put(key, invalid))
+            reject(payload().apply { getJSONObject("data").put(key, invalid) })
+        }
+        for (invalid in listOf(null, JSONObject.NULL, "bad", JSONObject())) {
+            reject(payload().apply { getJSONObject("data").put("items", invalid) })
+            reject(payload().apply { getJSONObject("data").put("has_more", invalid) })
+        }
+        assertThrows(IllegalArgumentException::class.java) { SeriesReviewPages.parse(payload(), "abc", 0) }
     }
 
     @Test
@@ -155,18 +144,5 @@ class SeriesReviewPagesTest {
         assertEquals(ReviewScoreTier.GRAY, SeriesReviewFormat.scoreTier(4.9))
         assertEquals(ReviewScoreTier.GRAY, SeriesReviewFormat.scoreTier(4.0))
         assertEquals(ReviewScoreTier.GRAY, SeriesReviewFormat.scoreTier(0.0))
-    }
-
-    @Test
-    fun rejectsErrorPayloadAndInvalidSeries() {
-        val error = JSONObject().put("code", 8).put("message", "busy")
-        try {
-            SeriesReviewPages.parse(error, "7710164882192075801", 0)
-            throw AssertionError("accepted error payload")
-        } catch (_: java.io.IOException) {}
-        try {
-            SeriesReviewPages.parse(JSONObject().put("code", 0), "abc", 0)
-            throw AssertionError("accepted invalid series id")
-        } catch (_: IllegalArgumentException) {}
     }
 }

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package com.hongguo.android.comments
 
-import com.hongguo.api.service.Client
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
@@ -11,7 +10,7 @@ import org.json.JSONObject
 
 /** The counter on the detail screen and the open panel share the same first page. */
 internal class SeriesReviewRepository(
-    private val fetch: (String, Int) -> JSONObject = ::fetchReviews,
+    private val fetch: (String, Int) -> JSONObject,
     private val elapsed: () -> Long = { TimeUnit.NANOSECONDS.toMillis(System.nanoTime()) },
 ) {
     private data class Cached(val time: Long, val page: SeriesReviewPage)
@@ -34,14 +33,4 @@ internal class SeriesReviewRepository(
     private suspend fun load(seriesId: String, offset: Int): SeriesReviewPage = runInterruptible(Dispatchers.IO) {
         SeriesReviewPages.parse(fetch(seriesId, offset), seriesId, offset)
     }
-}
-
-private fun fetchReviews(seriesId: String, offset: Int): JSONObject {
-    val query = mapOf<String, Any>("book_id" to seriesId, "group_id" to seriesId,
-        "offset" to offset, "count" to 20, "sort" to 1)
-    return JSONObject(Client.api("GET", "/reading/ugc/novel_comment/book/v1/", null, query, 1, Client.SIGN_LIST))
-}
-
-internal object SeriesReviewApi {
-    val repository = SeriesReviewRepository()
 }

@@ -38,7 +38,6 @@ import com.hongguo.android.cast.DlnaClient
 import com.hongguo.android.cast.DlnaDevice
 import com.hongguo.android.comments.EpisodeComment
 import com.hongguo.android.comments.EpisodeCommentPage
-import com.hongguo.android.comments.SeriesReviewApi
 import com.hongguo.android.comments.SeriesReviewPage
 import com.hongguo.android.danmaku.DanmakuPrefs
 import com.hongguo.android.danmaku.DanmakuSettings
@@ -212,6 +211,16 @@ data class HongguoUiState(
 ) {
     val hasMoreRanks: Boolean
         get() = if (actorRankSelected) actorRankCursor != null else rankPage < rankTotalPages
+    /** The published score shown on the ranking card takes precedence over a cached catalogue.
+     *  Library cards can be old, so prefer the catalogue outside the rankings. */
+    val reviewScore: Double?
+        get() {
+            val card = selectedCard ?: return null
+            val current = detail?.takeIf { it.id == card.id } ?: return null
+            val cardScore = card.score?.takeIf { it > 0 && it <= 10 }
+            val catalogueScore = current.score?.takeIf { it > 0 && it <= 10 }
+            return if (tab == AppTab.RANK) cardScore ?: catalogueScore else catalogueScore ?: cardScore
+        }
     val reviewCount: Int? get() = reviewFirstPage?.total
     /** 实际播放速率：会话锁定值优先于默认设置。 */
     val effectivePlaybackSpeed: Float get() = sessionPlaybackSpeed ?: playbackSpeed
@@ -1890,7 +1899,7 @@ class HongguoViewModel internal constructor(application: Application, castTransp
         val version = detailVersion
         val current = state.value
         if (offset == 0 && current.detail?.id == seriesId) current.reviewFirstPage?.let { return it }
-        val page = SeriesReviewApi.repository.page(seriesId, offset)
+        val page = repository.seriesReviews.page(seriesId, offset)
         if (offset == 0) mutableState.update {
             if (version == detailVersion && it.detail?.id == seriesId) it.copy(reviewFirstPage = page) else it
         }

@@ -103,6 +103,25 @@ class WebsiteCatalogTest {
         assertNull(request.getHeader("Authorization"))
     }
 
+    @Test fun seriesReviewsUseTheAnonymousWebsiteEndpointAndTheExactSeriesId() {
+        val id = "7719494300257504318"
+        val endpoint = WebsiteCatalogClient(http, server.url("/"))
+        server.enqueue(MockResponse().setBody("""{"isSuccess":true,"data":{"items":[{"id":18446744073709551615}]}}"""))
+        val root = endpoint.seriesReviews(id, 20)
+        assertEquals("18446744073709551615", root.getJSONObject("data").getJSONArray("items").getJSONObject(0).getString("id"))
+        val request = server.takeRequest()
+        assertEquals("GET", request.method)
+        assertEquals("/api/pc/comments?series_id=$id&group_id=$id&scope=series&offset=20&count=20", request.path)
+        assertEquals(server.url("/").toString(), request.getHeader("Referer"))
+        assertEquals(WebLogin.USER_AGENT, request.getHeader("User-Agent"))
+        assertEquals("application/json", request.getHeader("Accept"))
+        assertNull(request.getHeader("Cookie"))
+        assertNull(request.getHeader("Authorization"))
+        assertThrows(IllegalArgumentException::class.java) { endpoint.seriesReviews("abc", 0) }
+        assertThrows(IllegalArgumentException::class.java) { endpoint.seriesReviews(id, -1) }
+        assertEquals(1, server.requestCount)
+    }
+
     @Test fun suggestionsPreferNameAndStayBounded() {
         val rows = (1..12).joinToString(",") { """{"name":"剧$it"}""" }
         assertEquals(8, WebsiteCatalog.parseSuggestions(JSONObject("""{"suggest_list":[$rows]}""")).size)

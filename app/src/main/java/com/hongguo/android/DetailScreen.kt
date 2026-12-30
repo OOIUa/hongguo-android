@@ -409,7 +409,7 @@ private fun CinemaDetailContent(
                                     SeriesReviewStats(
                                         detail = detail,
                                         reviewCount = state.reviewCount,
-                                        averageScore = state.reviewFirstPage?.averageScore?.takeIf { it > 0 } ?: detail.score ?: card.score,
+                                        seriesScore = state.reviewScore,
                                         onReviews = { reviewsOpen = true },
                                         modifier = Modifier.padding(top = 10.dp),
                                     )
@@ -521,7 +521,7 @@ private fun CinemaDetailContent(
     if (detail != null && detail.id == card.id) {
         SeriesReviewsOverlay(
             seriesId = detail.id, seriesTitle = title, landscape = wide, visible = reviewsOpen && pageActive,
-            initialPage = state.reviewFirstPage, onDismiss = { reviewsOpen = false },
+            seriesScore = state.reviewScore, initialPage = state.reviewFirstPage, onDismiss = { reviewsOpen = false },
             pageLoader = { offset -> model.loadSeriesReviews(card.id, offset) },
         )
         if (downloadPickerOpen && pageActive && detail.episodes.isNotEmpty()) {
