@@ -20,7 +20,7 @@
 
 最新 Beta 版已将最低系统降至 **Android 7.0 / API 24**。Android 7 可使用电视模式和 MP4 下载，画中画与 3GP 封装需要 Android 8.0 或更高版本。
 
-体验新版可下载 [v0.9.4-beta.5](https://github.com/OOIUa/hongguo-android/releases/tag/v0.9.4-beta.5)（versionCode 69）。手机版也可在「我的 → 关于软件」开启「参与 Beta 版本更新」。下表提供正式版下载。
+体验新版可下载 [v0.9.4-beta.6](https://github.com/OOIUa/hongguo-android/releases/tag/v0.9.4-beta.6)（versionCode 70）。手机版也可在「我的 → 关于软件」开启「参与 Beta 版本更新」。下表提供正式版下载。
 
 | 下载方式 | 链接 |
 | --- | --- |
