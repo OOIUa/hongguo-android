@@ -68,6 +68,9 @@ internal fun qualityFallbackNotice(requested: String, actualDefinition: String):
     return "本集无 $requested，已自动切换为 $display"
 }
 
+// The playback overlay is independent of the app theme in both orientations.
+private fun playedTrackColor(enabled: Boolean) = if (enabled) CoralGlow else CoralGlow.copy(alpha = .35f)
+
 /** One track owns all three progress layers, aligned to the slider's circular thumb. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -97,13 +100,12 @@ internal fun PlayerSeekBar(
             }
         },
         track = { slider ->
-            val accent = Orange
             Canvas(Modifier.fillMaxWidth().height(if (dragging) 5.dp else 3.dp)) {
                 val corners = CornerRadius(size.height / 2)
                 drawRoundRect(Color.White.copy(alpha = .22f), cornerRadius = corners)
                 drawRoundRect(Color.White.copy(alpha = if (enabled) .42f else .18f),
                     size = Size(size.width * bufferedFraction.coerceIn(0f, 1f), size.height), cornerRadius = corners)
-                drawRoundRect(if (enabled) accent else Color.White.copy(alpha = .3f),
+                drawRoundRect(playedTrackColor(enabled),
                     size = Size(size.width * slider.value.coerceIn(0f, 1f), size.height), cornerRadius = corners)
             }
         },
@@ -170,7 +172,7 @@ internal fun ThinPortraitSeekBar(
                     cornerRadius = corners,
                 )
                 drawRoundRect(
-                    if (enabled) CoralGlow else CoralGlow.copy(alpha = .35f),
+                    playedTrackColor(enabled),
                     size = Size(size.width * slider.value.coerceIn(0f, 1f), size.height),
                     cornerRadius = corners,
                 )

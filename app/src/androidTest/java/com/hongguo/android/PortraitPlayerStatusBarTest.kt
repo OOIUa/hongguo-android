@@ -39,7 +39,7 @@ import org.junit.runner.RunWith
 class PortraitPlayerStatusBarTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
-    @Test fun narrowPickerKeepsThreeDigitUpdateVisibleWithLargeText() {
+    @Test fun narrowPickerAndSpeedKeepFullLabelsVisibleWithLargeText() {
         val detail = DramaDetail("narrow", "连载剧", "", "", listOf(Episode("123", 123, "第 123 集")),
             serializing = true)
         compose.activityRule.scenario.onActivity { activity ->
@@ -61,6 +61,12 @@ class PortraitPlayerStatusBarTest {
         compose.onNodeWithText("更新至123集", substring = true, useUnmergedTree = true).assertIsDisplayed()
             .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layout) }
         assertTrue("The full update count must fit", !layout.single().isLineEllipsized(0))
+        val speed = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText("1.25×", useUnmergedTree = true).assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(speed) }
+        assertTrue("The full speed label must fit", !speed.single().hasVisualOverflow)
+        fun size(tag: String) = compose.onNodeWithTag(tag).assertIsDisplayed().fetchSemanticsNode().size
+        assertEquals(size("player_danmaku"), size("player_speed"))
     }
 
     @Test fun portraitTitleAndTimerLeaveNavigationAndEpisodePickerAvailable() {

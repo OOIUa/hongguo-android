@@ -6,10 +6,13 @@ import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -18,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
@@ -25,6 +29,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -44,24 +49,81 @@ class PlayerInsetsTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     @SdkSuppress(minSdkVersion = 26)
-    @Test fun portraitPlayedTrackStaysOrangeWithoutDragging() {
+    @Test fun portraitAndLandscapePlayedTracksMatchAtRestAndWhileDragging() {
         compose.setContent {
             MaterialTheme {
                 Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
-                    ThinPortraitSeekBar(
-                        value = .5f, bufferedFraction = .8f, onValueChange = {}, onValueChangeFinished = {},
-                        enabled = true, modifier = Modifier.testTag("portrait_progress"),
-                    )
+                    Column {
+                        ThinPortraitSeekBar(
+                            value = .5f, bufferedFraction = .8f, onValueChange = {}, onValueChangeFinished = {},
+                            enabled = true, modifier = Modifier.testTag("portrait_progress"),
+                        )
+                        PlayerSeekBar(
+                            value = .5f, bufferedFraction = .8f, onValueChange = {}, onValueChangeFinished = {},
+                            enabled = true, modifier = Modifier.testTag("landscape_progress"),
+                        )
+                    }
                 }
             }
         }
-        val image = compose.onNodeWithTag("portrait_progress").captureToImage().toPixelMap()
-        val played = image[image.width / 4, image.height / 2]
-        val buffered = image[image.width * 2 / 3, image.height / 2]
-        assertEquals(CoralGlow.red, played.red, .02f)
-        assertEquals(CoralGlow.green, played.green, .02f)
-        assertEquals(CoralGlow.blue, played.blue, .02f)
-        assertEquals(buffered.red, buffered.green, .02f)
+        for (tag in listOf("portrait_progress", "landscape_progress")) {
+            val seek = compose.onNodeWithTag(tag)
+            fun checkTrack() {
+                val image = seek.captureToImage().toPixelMap()
+                val played = image[image.width / 4, image.height / 2]
+                val buffered = image[image.width * 2 / 3, image.height / 2]
+                assertEquals(CoralGlow.red, played.red, .02f)
+                assertEquals(CoralGlow.green, played.green, .02f)
+                assertEquals(CoralGlow.blue, played.blue, .02f)
+                assertEquals(buffered.red, buffered.green, .02f)
+            }
+            checkTrack()
+            seek.performTouchInput { down(center); moveTo(centerRight) }
+            try { checkTrack() } finally { seek.performTouchInput { up() } }
+        }
+    }
+
+    @SdkSuppress(minSdkVersion = 26)
+    @Test fun tabletPortraitActionsHaveMatchingSurfacesEvenGapsAndSeparateTargets() {
+        val actions = mutableListOf<String>()
+        val detail = DramaDetail("bar", "平板播放", "", "", listOf(Episode("1", 1, "第 1 集")))
+        compose.setContent {
+            MaterialTheme {
+                CompositionLocalProvider(LocalDensity provides Density(1f)) {
+                    Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+                        Box(Modifier.requiredWidth(760.dp).testTag("tablet")) {
+                            PortraitPlayerBottomBar(
+                                detail = detail, offline = false, danmakuEnabled = true,
+                                speedLabel = "1.25×", showSpeed = false, onTitle = {},
+                                onEpisodes = { actions += "episodes" }, onToggleDanmaku = { actions += "danmaku" },
+                                onSpeed = { actions += "speed" }, seekBar = {},
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        val tags = listOf("player_episode_picker", "player_danmaku", "player_speed")
+        val (episodes, danmaku, speed) = tags.map(::bounds)
+        assertEquals(64f, speed.width, 1f)
+        assertEquals(48f, speed.height, 1f)
+        assertEquals(speed.size, danmaku.size)
+        assertEquals(episodes.height, speed.height, 1f)
+        assertEquals(8f, danmaku.left - episodes.right, 1f)
+        assertEquals(8f, speed.left - danmaku.right, 1f)
+        assertEquals(bounds("tablet").center.x, (episodes.left + speed.right) / 2, 1f)
+        assertEquals(528f, speed.right - episodes.left, 1f)
+        for (tag in tags) {
+            val button = compose.onNodeWithTag(tag)
+            val image = button.captureToImage().toPixelMap()
+            // The 40 dp surface is inset vertically, with rounded corners on both sides.
+            assertEquals(.12f, image[2, 24].red, .02f)
+            assertEquals(.12f, image[image.width / 2, 5].red, .02f)
+            assertEquals(0f, image[1, 5].red, .02f)
+            assertEquals(0f, image[image.width / 2, 1].red, .02f)
+        }
+        tags.forEach { compose.onNodeWithTag(it).performTouchInput { click() } }
+        compose.runOnIdle { assertEquals(listOf("episodes", "danmaku", "speed"), actions) }
     }
 
     @Test fun portraitTopControlsStaySafeWhenStatusBarsHideAndReappear() = assertStableSystemInsets(

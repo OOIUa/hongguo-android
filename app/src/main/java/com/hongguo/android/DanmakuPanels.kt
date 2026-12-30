@@ -76,6 +76,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hongguo.android.danmaku.DanmakuPrefs
@@ -100,14 +101,16 @@ private fun danmakuSectionGap(compact: Boolean) = when {
 internal fun DanmakuControl(
     enabled: Boolean,
     onToggle: () -> Unit,
+    portraitWidth: Dp? = null,
     settingsOpen: Boolean = false,
     onSettings: (() -> Unit)? = null,
 ) {
     val toggleLabel = if (enabled) "关闭弹幕" else "开启弹幕"
-    Box(Modifier.size(48.dp)
+    Box(Modifier.width(portraitWidth ?: 48.dp)
         .testTag("player_danmaku")
         .clickable(role = Role.Button, onClickLabel = toggleLabel, onClick = onToggle)
-        .semantics { contentDescription = toggleLabel },
+        .semantics { contentDescription = toggleLabel }
+        .then(if (portraitWidth == null) Modifier.height(48.dp) else Modifier.portraitActionSurface()),
         contentAlignment = Alignment.Center) {
         DanmakuGlyph(enabled, if (enabled) CoralGlow else Color.White, Modifier.size(24.dp))
     }
