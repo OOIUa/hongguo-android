@@ -2,11 +2,13 @@ package com.hongguo.android
 
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -104,6 +106,28 @@ class DiscoveryFlowTest {
 @RunWith(AndroidJUnit4::class)
 class HomeChannelsTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test fun immersiveStartupHidesHistoryWhileLoadingAndOffersRetryOnError() {
+        val entry = LibraryEntry(DramaCard("1", "历史剧集", "", 2, ""), "11", 1, positionMs = 5_000)
+        val state = HongguoUiState(history = listOf(entry))
+        val home = mutableStateOf(FeedState())
+        val model = compose.runOnIdle { ViewModelProvider(compose.activity)[HongguoViewModel::class.java] }
+        compose.setContent {
+            PortraitChannelTestContent(AppThemeStyle.IMMERSIVE) { ImmersiveHome(state.copy(home = home.value), model) }
+        }
+        fun assertLoading() {
+            compose.onNodeWithText(state.homeFeed.loadingLabel).assertIsDisplayed()
+            compose.onNodeWithText("继续观看", substring = true).assertDoesNotExist()
+            compose.onNodeWithTag("immersive_retry").assertDoesNotExist()
+        }
+        assertLoading()
+        compose.runOnIdle { home.value = FeedState(loaded = true, loading = true) }
+        assertLoading()
+        compose.runOnIdle { home.value = FeedState(loaded = true, error = "加载失败") }
+        compose.onNodeWithText(state.homeFeed.loadingLabel).assertDoesNotExist()
+        compose.onNodeWithText("加载失败").assertIsDisplayed()
+        compose.onNodeWithTag("immersive_retry").assertIsDisplayed().assertHasClickAction()
+    }
 
     @Test fun everyPhoneThemeShowsTheLiveActionChannelAndItsSelectedState() {
         val theme = mutableStateOf(AppThemeStyle.WARM)

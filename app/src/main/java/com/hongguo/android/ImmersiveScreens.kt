@@ -181,24 +181,11 @@ internal fun ImmersiveHome(
     ) {
         val commentsLayout = episodeCommentsLayout(wide, drawerFraction)
         when {
-            items.isEmpty() && (state.home.loading || !state.home.loaded) -> Column(
-                Modifier.align(Alignment.Center).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+            items.isEmpty() && (state.home.loading || !state.home.loaded) -> Row(
+                Modifier.align(Alignment.Center).padding(24.dp), verticalAlignment = Alignment.CenterVertically,
             ) {
-                state.history.firstOrNull()?.let { entry ->
-                    OutlinedButton(onClick = {
-                        val resume = model.immersiveHistoryFor(entry.card.id) ?: entry
-                        val media = model.immersivePlayback.takeForFeed(entry.card.id, state.historyOwnerId, state.playbackQuality)
-                        model.playFromPreview(entry.card, resume, media = media)
-                    },
-                        modifier = Modifier.testTag("immersive_loading_continue")) {
-                        Text("继续观看 · ${entry.card.title}", color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = Color.White)
-                    Text(state.homeFeed.loadingLabel, Modifier.padding(start = 12.dp), color = Color.White.copy(alpha = .8f), fontSize = 14.sp)
-                }
+                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = Color.White)
+                Text(state.homeFeed.loadingLabel, Modifier.padding(start = 12.dp), color = Color.White.copy(alpha = .8f), fontSize = 14.sp)
             }
             items.isEmpty() -> Column(Modifier.align(Alignment.Center).padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
