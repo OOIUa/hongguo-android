@@ -75,6 +75,14 @@ internal fun speedLabel(value: Float) = playbackSpeedLabel(value)
 internal val tvQualities = PlaybackQualities
 internal fun qualityLabel(value: String) = playbackQualityLabel(value)
 
+/** Position of the previous episode, or null when the current episode is the first one (or out of range). */
+internal fun tvPreviousEpisodePosition(position: Int, episodeCount: Int): Int? =
+    (position - 1).takeIf { it in 0 until episodeCount }
+
+/** Position of the next episode, or null when the current episode is the last one (or out of range). */
+internal fun tvNextEpisodePosition(position: Int, episodeCount: Int): Int? =
+    (position + 1).takeIf { it in 0 until episodeCount }
+
 @Composable
 internal fun TvWatch(state: HongguoUiState, model: HongguoViewModel, account: AccountViewModel) {
     val card = state.selectedCard ?: return
@@ -693,6 +701,42 @@ private fun WatchPlayer(state: HongguoUiState, model: HongguoViewModel, account:
         }
     }
 
+    // Shared by the on-screen 上一集/下一集 buttons and every remote key that switches episodes.
+    fun switchEpisode(forward: Boolean) {
+        if (forward) model.nextEpisode() else model.previousEpisode()
+        val target = detail.episodes.getOrNull(
+            if (forward) state.episodePosition + 1 else state.episodePosition - 1,
+        )
+        val number = target?.index ?: (episode.index + if (forward) 1 else -1)
+        flashCenterHud(if (forward) "⏭ 切换第 $number 集" else "⏮ 切换第 $number 集")
+    }
+
+    fun playNextEpisode() {
+        if (tvNextEpisodePosition(state.episodePosition, detail.episodes.size) != null) {
+            switchEpisode(forward = true)
+        } else {
+            flashCenterHud("已是最后一集")
+        }
+    }
+
+    fun playPreviousEpisode() {
+        if (tvPreviousEpisodePosition(state.episodePosition, detail.episodes.size) != null) {
+            switchEpisode(forward = false)
+        } else {
+            flashCenterHud("已是第 1 集")
+        }
+    }
+
+    // Menu key toggles immersive full-screen playback (chrome hidden) both ways.
+    fun toggleFullscreen() {
+        if (chrome) {
+            chrome = false
+        } else {
+            lastAction = "play"
+            chrome = true
+        }
+    }
+
     // Wall-clock display in top-right when player chrome is visible
     LaunchedEffect(chrome) {
         if (!chrome) return@LaunchedEffect
@@ -770,34 +814,26 @@ private fun WatchPlayer(state: HongguoUiState, model: HongguoViewModel, account:
                     KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_MEDIA_PREVIOUS,
                     KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_CHANNEL_DOWN,
                 )
+                // The menu key toggles full screen <-> controls in both states.
+                val menuKey = command == KeyEvent.KEYCODE_MENU
+                // Immersive (full-screen) playback only: directional pad drives seeking and episode switching.
+                // With chrome visible (non-full-screen) DPAD keys fall through to focus navigation.
                 val pictureKeys = !chrome && command in listOf(
                     KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
                     KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
-                    KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_MENU,
+                    KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER,
                 )
                 if (event.action == KeyEvent.ACTION_DOWN) activity++
-                if (!transport && !pictureKeys) return@onPreviewKeyEvent false
+                if (!transport && !menuKey && !pictureKeys) return@onPreviewKeyEvent false
                 if (event.action != KeyEvent.ACTION_DOWN) return@onPreviewKeyEvent true
                 when (command) {
+                    KeyEvent.KEYCODE_MENU -> if (event.repeatCount == 0) toggleFullscreen()
                     KeyEvent.KEYCODE_DPAD_LEFT -> seek(if (event.repeatCount >= 4) -20_000L else -10_000L)
                     KeyEvent.KEYCODE_DPAD_RIGHT -> seek(if (event.repeatCount >= 4) 20_000L else 10_000L)
-                    KeyEvent.KEYCODE_DPAD_UP -> openPanel("选集")
-                    KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_MENU -> {
-                        lastAction = "play"
-                        chrome = true
-                    }
-                    KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_CHANNEL_UP -> if (event.repeatCount == 0) {
-                        if (state.episodePosition < detail.episodes.lastIndex) {
-                            model.nextEpisode()
-                            flashCenterHud("⏭ 切换第 ${episode.index + 1} 集")
-                        } else flashCenterHud("已是最后一集")
-                    }
-                    KeyEvent.KEYCODE_MEDIA_PREVIOUS, KeyEvent.KEYCODE_CHANNEL_DOWN -> if (event.repeatCount == 0) {
-                        if (state.episodePosition > 0) {
-                            model.previousEpisode()
-                            flashCenterHud("⏮ 切换第 ${episode.index - 1} 集")
-                        } else flashCenterHud("已是第 1 集")
-                    }
+                    KeyEvent.KEYCODE_DPAD_UP -> if (event.repeatCount == 0) playPreviousEpisode()
+                    KeyEvent.KEYCODE_DPAD_DOWN -> if (event.repeatCount == 0) playNextEpisode()
+                    KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_CHANNEL_UP -> if (event.repeatCount == 0) playNextEpisode()
+                    KeyEvent.KEYCODE_MEDIA_PREVIOUS, KeyEvent.KEYCODE_CHANNEL_DOWN -> if (event.repeatCount == 0) playPreviousEpisode()
                     KeyEvent.KEYCODE_MEDIA_PAUSE -> {
                         playback.player?.pause()
                         chrome = true
@@ -921,33 +957,6 @@ private fun WatchPlayer(state: HongguoUiState, model: HongguoViewModel, account:
                             .background(TvPalette.Accent),
                     )
                 }
-            }
-        }
-
-        // Auto-next upcoming episode badge during final 5 seconds
-        val remainingMs = if (playback.durationMs > 0) playback.durationMs - playback.positionMs else -1L
-        val showNextHint = state.autoPlayNext && playback.isPlaying && !chrome &&
-            state.episodePosition < detail.episodes.lastIndex && remainingMs in 1_000L..5_500L
-        AnimatedVisibility(
-            visible = showNextHint,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier.align(Alignment.BottomEnd).padding(end = 34.dp, bottom = 36.dp),
-        ) {
-            val sec = ((remainingMs + 999L) / 1000L).coerceAtLeast(1L)
-            Box(
-                Modifier
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0xE01B1820))
-                    .border(1.dp, TvPalette.Peach.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-            ) {
-                Text(
-                    "$sec 秒后自动连播 第 ${episode.index + 1} 集",
-                    color = Color.White,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
             }
         }
 
@@ -1090,20 +1099,14 @@ private fun WatchPlayer(state: HongguoUiState, model: HongguoViewModel, account:
                         )
                         TvButton(
                             label = "上一集",
-                            onClick = {
-                                model.previousEpisode()
-                                flashCenterHud("⏮ 切换第 ${episode.index - 1} 集")
-                            },
+                            onClick = { playPreviousEpisode() },
                             enabled = state.episodePosition > 0,
                             icon = AppIcons.ChevronLeft,
                             compact = true,
                         )
                         TvButton(
                             label = "下一集",
-                            onClick = {
-                                model.nextEpisode()
-                                flashCenterHud("⏭ 切换第 ${episode.index + 1} 集")
-                            },
+                            onClick = { playNextEpisode() },
                             enabled = state.episodePosition < detail.episodes.lastIndex,
                             icon = AppIcons.SkipNext,
                             compact = true,

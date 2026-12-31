@@ -90,4 +90,18 @@ class TvModeTest {
         assertEquals("自动", qualityLabel(""))
         assertEquals("1080p", qualityLabel("1080p"))
     }
+
+    @Test fun tvEpisodeStepResolvesNeighboursAndStopsAtBoundaries() {
+        assertEquals(1, tvNextEpisodePosition(0, 3))
+        assertEquals(2, tvNextEpisodePosition(1, 3))
+        assertEquals(null, tvNextEpisodePosition(2, 3))
+        assertEquals(null, tvNextEpisodePosition(0, 1))
+        assertEquals(null, tvNextEpisodePosition(0, 0))
+
+        assertEquals(null, tvPreviousEpisodePosition(0, 3))
+        assertEquals(0, tvPreviousEpisodePosition(1, 3))
+        assertEquals(1, tvPreviousEpisodePosition(2, 3))
+        assertEquals(null, tvPreviousEpisodePosition(0, 1))
+        assertEquals(null, tvPreviousEpisodePosition(0, 0))
+    }
 }
