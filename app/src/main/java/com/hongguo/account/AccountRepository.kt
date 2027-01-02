@@ -7,6 +7,7 @@ import com.hongguo.account.protocol.AccountProtocolException
 import com.hongguo.account.protocol.AccountVerificationStage
 import com.hongguo.account.protocol.CloudAccountClient
 import com.hongguo.account.protocol.CloudFavorite
+import com.hongguo.account.protocol.FavoriteShelf
 import com.hongguo.account.protocol.FavoriteFolder
 import com.hongguo.account.protocol.FollowingProtocol
 import com.hongguo.account.protocol.CloudLike
@@ -62,17 +63,17 @@ internal interface AccountGateway {
     fun prepareCredentials(credentials: AccountCredentials): AccountCredentials
     fun profile(credentials: AccountCredentials, onWebsite: (WebsiteProfile) -> Unit = {}): CloudProfile
     fun history(credentials: AccountCredentials): List<CloudProgress>
-    fun favorites(credentials: AccountCredentials): List<CloudFavorite>
+    fun favorites(credentials: AccountCredentials): FavoriteShelf
     fun favoriteFolders(credentials: AccountCredentials, ownerId: String, shelf: List<CloudFavorite>): List<FavoriteFolder> = emptyList()
     /** Lightweight shelf check used before/after favorite writes; defaults to [favorites] for test doubles. */
-    fun favoriteShelf(credentials: AccountCredentials): List<CloudFavorite> = favorites(credentials)
+    fun favoriteShelf(credentials: AccountCredentials): FavoriteShelf = favorites(credentials)
     fun reservations(credentials: AccountCredentials, online: Boolean): List<CloudReservation>
     fun reservationsForConfirmation(credentials: AccountCredentials, online: Boolean): List<CloudReservation> =
         reservations(credentials, online)
     fun readHistory(credentials: AccountCredentials): List<CloudProgress>
     fun likes(credentials: AccountCredentials): List<CloudLike>
     fun stats(credentials: AccountCredentials): CloudStats
-    fun setFavorite(credentials: AccountCredentials, id: String, add: Boolean)
+    fun setFavorite(credentials: AccountCredentials, id: String, add: Boolean, bookType: Int)
     fun isFollowing(credentials: AccountCredentials, id: String, beforeExecute: () -> Unit): Boolean
     fun setFollowing(credentials: AccountCredentials, id: String, add: Boolean, beforeExecute: () -> Unit)
     fun reserve(credentials: AccountCredentials, work: RelatedWork)
@@ -112,7 +113,8 @@ private class LiveAccountGateway(http: OkHttpClient) : AccountGateway {
     override fun readHistory(credentials: AccountCredentials) = client.readHistory(credentials)
     override fun likes(credentials: AccountCredentials) = client.likes(credentials)
     override fun stats(credentials: AccountCredentials) = client.stats(credentials)
-    override fun setFavorite(credentials: AccountCredentials, id: String, add: Boolean) = client.setFavorite(credentials, id, add)
+    override fun setFavorite(credentials: AccountCredentials, id: String, add: Boolean, bookType: Int) =
+        client.setFavorite(credentials, id, add, bookType)
     override fun isFollowing(credentials: AccountCredentials, id: String, beforeExecute: () -> Unit) =
         client.isFollowing(credentials, id, beforeExecute)
     override fun setFollowing(credentials: AccountCredentials, id: String, add: Boolean, beforeExecute: () -> Unit) =
@@ -682,18 +684,18 @@ class AccountRepository internal constructor(
                     AccountSection.FAVORITES -> {
                         val readRevision = synchronized(lock) { favoriteRevision }
                         val shelf = runInterruptible(io) { gateway.favorites(credentials) }
-                        val rows = shelf.map(::favoriteEntry)
                         synchronized(lock) {
                             // A list read started before/during a confirmed write must not restore the old shelf.
                             if (generation == g && favoriteRevision == readRevision && mutableState.value.favoriteBusyIds.isEmpty()) {
                                 val saved = cacheChange(g) { cache ->
-                                    val normalized = normalizeFavorites(rows, cache.favorites)
+                                    if (!shelf.complete) return@cacheChange cache.withCheckedShelf(shelf)
+                                    val normalized = normalizeFavorites(shelf.map(::favoriteEntry), cache.favorites)
                                     cache.copy(favorites = normalized, favoriteFolders = cache.favoriteFolders.onShelf(normalized))
                                 }
-                                if (saved) folderRead = readRevision to shelf
+                                if (saved && shelf.complete) folderRead = readRevision to shelf
+                                state { it.copy(favoritesError = if (shelf.complete) null else "收藏列表未读全，已保留上次记录") }
                             }
                         }
-                        if (current(g)) state { it.copy(favoritesError = null) }
                     }
                     AccountSection.LIKES -> {
                         val rows = runInterruptible(io) { gateway.likes(credentials) }.map(::likeEntry).take(200)
@@ -820,8 +822,15 @@ class AccountRepository internal constructor(
     /** Keep the directory, but forget membership once the shelf confirms a removal. A later
      * re-add does not imply the old grouping. Compare before the local 200-entry limit. */
     private fun AccountCache.withCheckedShelf(
-        rows: List<LibraryEntry>, selected: DramaCard? = null, restoredAt: Long? = null,
+        shelf: FavoriteShelf, selected: DramaCard? = null, restoredAt: Long? = null,
     ): AccountCache {
+        val rows = shelf.map(::favoriteEntry)
+        if (!shelf.complete) {
+            // A partial response can add known items, never erase unobserved entries or folder membership.
+            val seen = rows.mapTo(hashSetOf()) { it.card.id }
+            val merged = rows + favorites.filterNot { it.card.id in seen }
+            return copy(favorites = normalizeFavorites(merged, favorites, selected, restoredAt))
+        }
         val normalized = normalizeFavorites(rows, favorites, selected, restoredAt)
         if (favoriteFolders.isEmpty()) return copy(favorites = normalized)
         val ids = rows.mapTo(hashSetOf()) { it.card.id }
@@ -847,8 +856,9 @@ class AccountRepository internal constructor(
             var submitted = false
             var acknowledged = false
             try {
-                val before = runInterruptible(io) { gateway.favoriteShelf(credentials) }.map(::favoriteEntry)
+                val before = runInterruptible(io) { gateway.favoriteShelf(credentials) }
                 if (!current(g)) return@launch
+                val item = before.checkedItem(card.id)
                 // An explicit re-add first reconciles the old removal. If the server still has it, no write is needed.
                 if (!cacheChange(g) { cache ->
                     val restoring = add && card.id in cache.hiddenFavoriteIds
@@ -857,25 +867,25 @@ class AccountRepository internal constructor(
                         hiddenFavoriteIds = cache.hiddenFavoriteIds - card.id, favoriteAttempts = cache.favoriteAttempts - card.id,
                     ) else shelf
                 }) return@launch
-                if (before.any { it.card.id == card.id } == add) {
+                if ((item != null) == add) {
                     state { it.copy(message = if (add) "已收藏" else "已取消收藏") }; return@launch
                 }
                 // Persist uncertainty before dispatch. Process death/cancel must not replay this write.
                 if (!cacheChange(g) { it.copy(favoriteAttempts = it.favoriteAttempts + (card.id to FavoriteAttempt(add, now()))) }) return@launch
                 submitted = true
-                runInterruptible(io) { gateway.setFavorite(credentials, card.id, add) }
+                runInterruptible(io) { gateway.setFavorite(credentials, card.id, add, item?.bookType ?: 2) }
                 acknowledged = true
                 if (!current(g)) return@launch
-                var after = runInterruptible(io) { gateway.favoriteShelf(credentials) }.map(::favoriteEntry)
+                var after = runInterruptible(io) { gateway.favoriteShelf(credentials) }
                 if (!current(g)) return@launch
                 // Brief read-only recheck absorbs upstream shelf propagation lag without replaying the write.
-                if (after.any { it.card.id == card.id } != add) {
+                if ((after.checkedItem(card.id) != null) != add) {
                     delay(600L)
                     if (!current(g)) return@launch
-                    after = runInterruptible(io) { gateway.favoriteShelf(credentials) }.map(::favoriteEntry)
+                    after = runInterruptible(io) { gateway.favoriteShelf(credentials) }
                     if (!current(g)) return@launch
                 }
-                if (after.any { it.card.id == card.id } == add) {
+                if ((after.checkedItem(card.id) != null) == add) {
                     if (!cacheChange(g) { it.withCheckedShelf(after, card).copy(favoriteAttempts = it.favoriteAttempts - card.id) }) return@launch
                     state { it.copy(message = if (add) "已收藏" else "已取消收藏") }
                 } else {
@@ -1063,9 +1073,9 @@ class AccountRepository internal constructor(
         }
         favoriteJobs[seriesId] = scope.launch(io) {
             try {
-                val rows = runInterruptible(io) { gateway.favoriteShelf(pair.second) }.map(::favoriteEntry)
+                val rows = runInterruptible(io) { gateway.favoriteShelf(pair.second) }
                 if (!current(pair.first)) return@launch
-                val added = rows.any { it.card.id == seriesId }
+                val added = rows.checkedItem(seriesId) != null
                 if (!cacheChange(pair.first) { it.withCheckedShelf(rows).copy(favoriteAttempts = it.favoriteAttempts - seriesId) }) return@launch
                 if (removing && added) {
                     reportFavoriteFailure(pair.first, seriesId, true, "已核对，云端仍收藏着这部剧。")

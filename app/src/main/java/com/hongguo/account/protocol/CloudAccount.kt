@@ -82,7 +82,27 @@ internal object AccountCredentialsParser {
 data class CloudProfile(val id: String,val nickname: String,val avatarUrl: String = "")
 data class CloudProgress(val series: Series,val episodeId: String,val episodeIndex: Int,val position: Long,val duration: Long,val updatedAt: Long,val episodeCount: Int=0)
 
-data class CloudFavorite(val series: Series,val collectedAt: Long)
+data class CloudFavorite(val series: Series, val collectedAt: Long, val bookType: Int? = null)
+
+/** Membership must be checked on the full response, before the 200-card display limit. */
+class FavoriteShelf internal constructor(
+    private val rows: List<CloudFavorite>,
+    private val incomplete: Boolean = false,
+    private val ambiguous: Set<String> = emptySet(),
+) : AbstractList<CloudFavorite>() {
+    override val size get() = rows.size
+    override fun get(index: Int) = rows[index]
+    val complete get() = !incomplete && ambiguous.isEmpty()
+
+    internal fun checkedItem(id: String): CloudFavorite? {
+        val item = rows.firstOrNull { it.series.id == id }
+        if (id in ambiguous || (!complete && item == null)) throw IOException("无法核对该作品的收藏状态")
+        return item
+    }
+
+    internal fun withDetails(fill: (Series) -> Series) =
+        FavoriteShelf(rows.map { it.copy(series = fill(it.series)) }, incomplete, ambiguous)
+}
 
 data class CloudLike(val series: Series,val likedAt: Long)
 
@@ -340,20 +360,17 @@ class CloudAccountClient internal constructor(
      * from the detail batch. `video/info` (charlie901208/HGTV AccountParser.favorites) stays as the fallback
      * when the light list fails or is empty, for accounts still on the old logic.
      */
-    /** Lightweight shelf check: reads only the ID list (or legacy shelf fallback), without batching multi-detail. */
-    fun favoriteShelf(credentials: AccountCredentials): List<CloudFavorite> {
+    fun favoriteShelf(credentials: AccountCredentials): FavoriteShelf {
         val light = try { parseFavoriteList(json(credentials,"/reading/bookapi/bookshelf/video/list/v1/")) }
             catch (problem: AccountProtocolException) { if (problem.requiresLogin) throw problem; null }
             catch (cancelled: java.io.InterruptedIOException) { throw cancelled }
             catch (_: IOException) { null }
-        if (light == null) return parseFavorites(json(credentials,"/reading/bookapi/bookshelf/video/info/v1/"))
-        if (light.isEmpty()) {
-            return try { parseFavorites(json(credentials,"/reading/bookapi/bookshelf/video/info/v1/")) }
-                catch (problem: AccountProtocolException) { if (problem.requiresLogin) throw problem; emptyList() }
-                catch (cancelled: java.io.InterruptedIOException) { throw cancelled }
-                catch (_: IOException) { emptyList() }
-        }
-        return light
+        if (light != null && (light.isNotEmpty() || !light.complete)) return light
+        val legacy = json(credentials, "/reading/bookapi/bookshelf/video/info/v1/")
+        // Only an explicit null means this account uses the light shelf alone.
+        // A failed or malformed legacy read must not confirm removal on an old account.
+        if (light != null && legacy.has("data") && legacy.isNull("data")) return light
+        return parseFavorites(legacy)
     }
 
     /** Only the verified current profile can be the target of a folder detail read. */
@@ -364,7 +381,7 @@ class CloudAccountClient internal constructor(
         }.read()
     }
 
-    fun favorites(credentials: AccountCredentials): List<CloudFavorite> {
+    fun favorites(credentials: AccountCredentials): FavoriteShelf {
         val shelf = favoriteShelf(credentials)
         val missing = shelf.take(FAVORITE_DETAIL_LIMIT)
             .filter { it.series.title.isBlank() || it.series.title == "剧集 ${it.series.id}" || it.series.cover.isBlank() }
@@ -372,15 +389,15 @@ class CloudAccountClient internal constructor(
         if (missing.isEmpty()) return shelf
         val details = missing.chunked(DETAIL_BATCH_SIZE)
             .fold(emptyMap<String,JSONObject>()) { all, ids -> all + detailRows(credentials, ids) }
-        return shelf.map { it.copy(series=detailedSeries(details[it.series.id],it.series)) }
+        return shelf.withDetails { detailedSeries(details[it.id], it) }
     }
     /** Video shelf only (novel bookshelf/add can acknowledge without changing video favorites).
      * Protocol reference: HGTV videoShelf public request model.
      * No automatic retry: callers must read the shelf back before reporting success.
      */
-    fun setFavorite(credentials: AccountCredentials,seriesId: String,add: Boolean) {
-        require(seriesId.matches(Regex("[0-9]{1,30}"))) { "剧集编号无效" }
-        val entry=JSONObject().put("book_id",seriesId).put("book_type",2)
+    fun setFavorite(credentials: AccountCredentials, seriesId: String, add: Boolean, bookType: Int = 2) {
+        require(validIdentifier(seriesId) && bookType > 0) { "收藏条目无效" }
+        val entry=JSONObject().put("book_id",seriesId).put("book_type", if (add) 2 else bookType)
             .put("modify_time",System.currentTimeMillis()).put("video_shelf_operate_type",if(add) 0 else 1)
         if(!add) entry.put("group_name","")
         val body=JSONObject().put("is_cancelled",false).put("update_bookshelf_video_list",JSONArray().put(entry))
@@ -522,22 +539,77 @@ class CloudAccountClient internal constructor(
         private const val DETAIL_BATCH_SIZE = 20
         private const val DEFAULT_RESPONSE_LIMIT = 2 * 1024 * 1024
         private const val DETAIL_RESPONSE_LIMIT = 8 * 1024 * 1024
-        /** `video/list` light rows: series_id, book_type, collect_time, last_operate_time, modify_time … no names. */
-        fun parseFavoriteList(raw: JSONObject): List<CloudFavorite> {
-            val data=raw.optJSONObject("data") ?: throw IOException("账户收藏数据格式已变化")
-            if(!data.has("video_shelf_info")) throw IOException("账户收藏列表格式已变化")
-            val rows=if(data.isNull("video_shelf_info")) JSONArray() else data.optJSONArray("video_shelf_info")
+        fun parseFavoriteList(raw: JSONObject) = parseShelf(raw, legacy = false)
+        fun parseFavorites(raw: JSONObject) = parseShelf(raw, legacy = true)
+
+        /** The light list and legacy shelf share a write identity. The legacy video can be a preview. */
+        private fun parseShelf(raw: JSONObject, legacy: Boolean): FavoriteShelf {
+            val data = raw.optJSONObject("data") ?: throw IOException("账户收藏数据格式已变化")
+            if (!data.has("video_shelf_info")) throw IOException("账户收藏列表格式已变化")
+            val rows = if (data.isNull("video_shelf_info")) JSONArray() else data.optJSONArray("video_shelf_info")
                 ?: throw IOException("账户收藏列表格式已变化")
-            val result=rows.objects().mapNotNull { row ->
-                val id=row.str("series_id").ifBlank { row.str("book_id") }
-                if(!id.matches(Regex("[0-9]{1,30}"))) return@mapNotNull null
-                val stamp=(row.optLong("collect_time").takeIf { it>0 } ?: row.optLong("last_operate_time")).coerceAtLeast(0)
-                    .let { if(it in 1..9999999999L) it*1000 else it }
-                CloudFavorite(Series(id,"剧集 $id"),stamp)
+            var incomplete = data.optBoolean("has_more") || data.optInt("has_more") == 1
+            val ambiguous = mutableSetOf<String>()
+            val found = linkedMapOf<String, CloudFavorite>()
+
+            fun JSONObject.identifier(key: String): String? {
+                val exact = str("${key}_str").takeIf(::validIdentifier)
+                val rawId = str(key).takeIf(::validIdentifier)
+                if (exact != null && rawId != null && exact != rawId) {
+                    ambiguous.add(exact)
+                    ambiguous.add(rawId)
+                }
+                return exact ?: rawId
             }
-            if(rows.length()>0 && result.isEmpty()) throw IOException("账户收藏条目格式已变化")
-            return result.sortedByDescending { it.collectedAt }.distinctBy { it.series.id }
+
+            for (index in 0 until rows.length()) {
+                val row = rows.optJSONObject(index)
+                if (row == null) {
+                    incomplete = true
+                    continue
+                }
+                val video = row.optJSONObject("video_data") ?: row
+                val contentType = row.str("content_type").ifBlank { video.str("content_type") }
+                // A single upload (1001) may reference an album without being the album itself.
+                val album = when (contentType) {
+                    "1003" -> row.identifier("album_id") ?: (video.optJSONObject("album_info")
+                        ?: row.optJSONObject("album_info"))?.identifier("album_id") ?: video.identifier("album_id")
+                    "" -> row.identifier("album_id")
+                    else -> null
+                }
+                val series = row.identifier("series_id")
+                val book = row.identifier("book_id")
+                val id = series ?: book ?: album ?: video.identifier("series_id") ?: video.identifier("book_id")
+                if (id == null) {
+                    incomplete = true
+                    continue
+                }
+                if (book != null && book != id) ambiguous.addAll(listOf(id, book))
+                if (contentType == "1003" && album != null && album != id) ambiguous.addAll(listOf(id, album))
+                // book_type belongs to the shelf. Never substitute the catalogue content_type.
+                val type = row.str("book_type").toIntOrNull()?.takeIf { it > 0 }
+                if (!row.isNull("book_type") && type == null) ambiguous.add(id)
+                val previous = found[id]
+                if (previous?.bookType != null && type != null && previous.bookType != type) ambiguous.add(id)
+                val collected = row.optLong("collect_time").takeIf { it > 0 } ?: row.optLong("last_operate_time")
+                val stamp = if (collected in 1..9999999999L) collected * 1000 else collected.coerceAtLeast(0)
+                val item = if (legacy) legacyFavorite(id, row, video) else Series(id, "剧集 $id")
+                val latest = if (previous != null && previous.collectedAt >= stamp) previous else CloudFavorite(item, stamp)
+                found[id] = latest.copy(bookType = type ?: previous?.bookType)
+            }
+            return FavoriteShelf(found.values.sortedByDescending { it.collectedAt }, incomplete, ambiguous)
         }
+
+        private fun legacyFavorite(id: String, row: JSONObject, video: JSONObject): Series {
+            val title = row.str("series_title").ifBlank { video.str("title") }.ifBlank { row.str("book_name") }.ifBlank { "剧集 $id" }
+            val cover = row.str("series_cover_url").ifBlank { video.str("cover") }.ifBlank { video.str("cover_url") }
+                .ifBlank { video.str("thumb_url") }.ifBlank { row.str("thumb_url") }
+            val tags = runCatching { JSONArray(row.str("category_schema")).objects().map { it.str("name") }
+                .filter(String::isNotBlank).take(5).joinToString(" · ") }.getOrDefault("").ifBlank { video.str("category") }
+            val summary = row.str("series_intro").ifBlank { video.str("video_desc") }.ifBlank { row.str("abstract") }
+            return Series(id, title, cleanUrl(cover), summary, episodeBadge(video, row), tags)
+        }
+
         private fun episodeBadge(vararg rows: JSONObject): String {
             fun JSONObject.count(key: String) = str(key).toIntOrNull()?.takeIf { it > 0 }
             // #162: drama_chapter_number can be 300 even after a series ends at 167.
@@ -577,24 +649,6 @@ class CloudAccountClient internal constructor(
                     (row.optLong("duration").takeIf { it>0 } ?: row.optLong("current_total_time")).coerceAtLeast(0),
                     (if(stamp in 1 until 10_000_000_000L) stamp*1000 else stamp).coerceAtLeast(0),count)
             }.groupBy { it.series.id }.values.map { same -> same.maxBy { it.updatedAt } }.sortedByDescending { it.updatedAt }.take(50)
-        }
-        fun parseFavorites(raw: JSONObject): List<CloudFavorite> {
-            val data=raw.optJSONObject("data") ?: throw IOException("账户收藏数据格式已变化")
-            if(!data.has("video_shelf_info")) throw IOException("账户收藏列表格式已变化")
-            val rows=if(data.isNull("video_shelf_info")) JSONArray() else data.optJSONArray("video_shelf_info")
-                ?: throw IOException("账户收藏列表格式已变化")
-            val result=rows.objects().mapNotNull { row ->
-                val video=row.optJSONObject("video_data") ?: row
-                val id=video.str("series_id").ifBlank { row.str("series_id") }.ifBlank { row.str("book_id") }
-                val title=row.str("series_title").ifBlank { video.str("title") }.ifBlank { row.str("book_name") }
-                if(!id.matches(Regex("[0-9]{1,30}")) || title.isBlank()) return@mapNotNull null
-                val cover=row.str("series_cover_url").ifBlank { video.str("cover") }.ifBlank { video.str("cover_url") }.ifBlank { video.str("thumb_url") }.ifBlank { row.str("thumb_url") }
-                val tags=runCatching { JSONArray(row.str("category_schema")).objects().map { it.str("name") }.filter(String::isNotBlank).take(5).joinToString(" · ") }.getOrDefault("").ifBlank { video.str("category") }
-                val stamp=row.optLong("collect_time").coerceAtLeast(0).let { if(it in 1..9999999999L) it*1000 else it }
-                CloudFavorite(Series(id,title,cleanUrl(cover),row.str("series_intro").ifBlank { video.str("video_desc") }.ifBlank { row.str("abstract") },episodeBadge(video, row),tags),stamp)
-            }
-            if(rows.length()>0 && result.isEmpty()) throw IOException("账户收藏条目格式已变化")
-            return result.sortedByDescending { it.collectedAt }.distinctBy { it.series.id }
         }
         private fun reservationItems(data: JSONObject): JSONArray {
             // A null list is the upstream's empty category; missing/non-array data is an error.

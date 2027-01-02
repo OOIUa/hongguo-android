@@ -6,6 +6,7 @@ import com.hongguo.account.protocol.AccountProtocolException
 import com.hongguo.account.protocol.WebsiteProfile
 import com.hongguo.account.protocol.AccountVerificationStage
 import com.hongguo.account.protocol.CloudFavorite
+import com.hongguo.account.protocol.FavoriteShelf
 import com.hongguo.account.protocol.CloudProfile
 import com.hongguo.account.protocol.CloudProgress
 import com.hongguo.account.protocol.CloudReservation
@@ -97,6 +98,8 @@ class AccountRepositoryTest {
         var writeError: Exception? = null
         var uploadError: Exception? = null
         var favoritesValue = emptyList<CloudFavorite>()
+        var incompleteShelf = false
+        val favoriteWrites = mutableListOf<Triple<String, Boolean, Int>>()
         var folderValue: List<FavoriteFolder>? = emptyList()
         var beforeFolderReturn: (() -> Unit)? = null
         override fun favoriteFolders(credentials: AccountCredentials, ownerId: String, shelf: List<CloudFavorite>): List<FavoriteFolder> {
@@ -141,10 +144,10 @@ class AccountRepositoryTest {
             onProfile?.invoke(); profileError?.let { throw it }; return profileValue
         }
         override fun history(credentials: AccountCredentials): List<CloudProgress> { historyCalls++; historyError?.let { throw it }; return historyValue }
-        override fun favorites(credentials: AccountCredentials): List<CloudFavorite> {
+        override fun favorites(credentials: AccountCredentials): FavoriteShelf {
             favoritesCalls++
             favoritesError?.let { throw it }
-            val snapshot = favoritesValue
+            val snapshot = FavoriteShelf(favoritesValue, incomplete = incompleteShelf)
             beforeFavoriteReadReturn?.invoke()
             return snapshot
         }
@@ -152,7 +155,8 @@ class AccountRepositoryTest {
             reservationsError?.let { throw it }
             return reservationsValue.filter { it.online == online }
         }
-        override fun setFavorite(credentials: AccountCredentials, id: String, add: Boolean) {
+        override fun setFavorite(credentials: AccountCredentials, id: String, add: Boolean, bookType: Int) {
+            favoriteWrites += Triple(id, add, bookType)
             favoriteWriteCredentials += credentials
             beforeFavoriteWrite?.invoke(); setFavoriteCalls++; writeError?.let { throw it }
             if (applyFavorite) favoritesValue = if (add) listOf(CloudFavorite(series, 1700000000000)) else emptyList()
@@ -1403,6 +1407,51 @@ class AccountRepositoryTest {
         val repo = attemptRemoval(signedStore(), Gateway())
         assertTrue(repo.state.value.favorites.isEmpty())
         assertNull(repo.state.value.favoriteRemovalIssue)
+    }
+
+    @Test fun removalUsesFreshShelfTypeBeyondTheLocalDisplayLimit() = runTest {
+        val api = Gateway().apply {
+            favoritesValue = listOf(CloudFavorite(series, 1000, 2))
+            applyFavorite = false
+        }
+        val repo = repository(signedStore(), api)
+        runCurrent()
+        val other = (1..200).map { CloudFavorite(Series(it.toString(), "其他剧 $it"), 2000L + it) }
+        api.favoritesValue = other + CloudFavorite(series, 1000, 7)
+        api.beforeFavoriteWrite = { api.favoritesValue = other }
+        repo.setFavorite(card, false)
+        runCurrent()
+        assertEquals(listOf(Triple(card.id, false, 7)), api.favoriteWrites)
+        assertEquals(200, repo.state.value.favorites.size)
+        assertFalse(card.id in repo.state.value.favoriteUncertainIds)
+        assertEquals("已取消收藏", repo.state.value.message)
+    }
+
+    @Test fun partialShelfCannotConfirmRemovalOrReplayTheRequest() = runTest {
+        val folder = FavoriteFolder("32", "喜欢", setOf(card.id))
+        val api = Gateway().apply {
+            favoritesValue = listOf(CloudFavorite(series, 1000))
+            folderValue = listOf(folder)
+        }
+        val repo = repository(signedStore(), api)
+        runCurrent()
+        api.beforeFavoriteWrite = { api.incompleteShelf = true }
+        repo.setFavorite(card, false)
+        runCurrent()
+        repo.refresh()
+        runCurrent()
+        repo.resolveFavorite(card.id)
+        runCurrent()
+        assertEquals(card.id, repo.state.value.favorites.single().card.id)
+        assertEquals(listOf(folder), repo.state.value.favoriteFolders)
+        assertTrue(card.id in repo.state.value.favoriteUncertainIds)
+        assertNotNull(repo.state.value.favoriteRemovalIssue)
+        api.incompleteShelf = false
+        repo.resolveFavorite(card.id)
+        runCurrent()
+        assertTrue(repo.state.value.favorites.isEmpty())
+        assertTrue(repo.state.value.favoriteUncertainIds.isEmpty())
+        assertEquals(listOf(Triple(card.id, false, 2)), api.favoriteWrites)
     }
 
     @Test fun confirmedRemovalClearsEveryOldMembershipBeforeReaddingWithoutReadingFoldersAgain() = runTest {

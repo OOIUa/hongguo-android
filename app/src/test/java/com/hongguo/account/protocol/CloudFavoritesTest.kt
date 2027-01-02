@@ -84,6 +84,14 @@ class CloudFavoritesTest {
         assertEquals(listOf(LIST, INFO), paths())
     }
 
+    @Test fun emptyLightListCannotConfirmRemovalAfterALegacyReadFailure() {
+        replies[LIST] = """{"code":0,"data":{"video_shelf_info":[]}}"""
+        for (reply in listOf("""{"code":4}""", """{"code":0,"data":{}}""")) {
+            replies[INFO] = reply
+            assertThrows(java.io.IOException::class.java) { client().favoriteShelf(credentials) }
+        }
+    }
+
     @Test fun emptyLightListStillShowsAnOldLogicShelf() {
         replies[LIST] = """{"code":0,"data":{"video_shelf_info":null}}"""
         replies[INFO] = """{"code":0,"data":{"video_shelf_info":[{"video_data":{"series_id":"701","title":"甲"},"collect_time":5}]}}"""
@@ -135,6 +143,62 @@ class CloudFavoritesTest {
         val rows = client().favoriteShelf(credentials)
         assertEquals(listOf("7700000000000000001"), rows.map { it.series.id })
         assertEquals(listOf(LIST), paths())
+    }
+
+    @Test fun lightShelfKeepsTheAlbumWhenSeriesIdIsZero() {
+        replies[LIST] = """{"code":0,"data":{"video_shelf_info":[
+            {"series_id":0,"book_id_str":"7716889263073135641","collect_time":20},
+            {"series_id":"701","collect_time":10}]}}"""
+        assertEquals(listOf("7716889263073135641", "701"), client().favoriteShelf(credentials).map { it.series.id })
+    }
+
+    @Test fun legacyAlbumKeepsParentInsteadOfPreviewAndRetainsUntitledRows() {
+        replies[LIST] = """{"code":0,"data":null}"""
+        replies[INFO] = """{"code":0,"data":{"video_shelf_info":[
+            {"book_id":"800","video_data":{"content_type":1003,"series_id":"801","album_info":{"album_id":"800"},"title":"合集"}},
+            {"series_id_str":"702"},
+            {"series_id":"703","video_data":{"content_type":1001,"series_id":"703","album_info":{"album_id":"704"},"title":"单条"}}]}}"""
+        assertEquals(listOf("800", "702", "703"), client().favoriteShelf(credentials).map { it.series.id })
+    }
+
+    @Test fun albumRemovalUsesOnlyTheParentAndTheActualShelfType() {
+        // A synthetic book_type checks round-tripping. It is independent of content_type.
+        val id = "7716889263073135641"
+        replies[LIST] = """{"code":0,"data":{"video_shelf_info":[
+            {"series_id":0,"book_id_str":"$id","book_type":"7",
+             "video_data":{"content_type":1003,"series_id":"801","album_info":{"album_id":"$id"}}}]}}"""
+        val client = client()
+        val album = requireNotNull(client.favoriteShelf(credentials).checkedItem(id))
+        client.setFavorite(credentials, album.series.id, add = false, bookType = requireNotNull(album.bookType))
+        assertEquals(LIST, server.takeRequest().requestUrl!!.encodedPath)
+        val write = server.takeRequest().readGzipWrite("/reading/bookapi/bookshelf/video/update/v")
+        val entries = write.getJSONArray("update_bookshelf_video_list")
+        assertEquals(1, entries.length())
+        val entry = entries.getJSONObject(0)
+        assertEquals(id, entry.get("book_id"))
+        assertEquals(7, entry.get("book_type"))
+        assertEquals(1, entry.get("video_shelf_operate_type"))
+        assertEquals("", entry.get("group_name"))
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test fun incompleteOrConflictingShelfCannotConfirmRemoval() {
+        val client = client()
+        for (data in listOf(
+            """{"has_more":true,"video_shelf_info":[]}""",
+            """{"video_shelf_info":[{"series_id":"702"},{"series_id":false}]}""",
+            """{"video_shelf_info":[{"series_id":"701","book_id":"702"}]}""",
+            """{"video_shelf_info":[{"series_id":"702","series_id_str":"701"}]}""",
+            """{"video_shelf_info":[{"series_id":"701","book_type":true}]}""",
+            """{"video_shelf_info":[{"series_id":"701","book_type":2},{"series_id":"701","book_type":7}]}""",
+            """{"video_shelf_info":[{"series_id":"702","book_type":2},{"series_id":"702","book_type":7}]}""",
+        )) {
+            replies[LIST] = """{"code":0,"data":$data}"""
+            val shelf = client.favoriteShelf(credentials)
+            assertFalse(shelf.complete)
+            assertThrows(java.io.IOException::class.java) { shelf.checkedItem("701") }
+        }
+        assertTrue(paths().all { it == LIST })
     }
 
     private companion object {
