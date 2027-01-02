@@ -23,10 +23,14 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
+internal data class StudioCursor(val offset: Int = 0, val passback: String = "", val searchId: String = "")
+internal data class StudioPage(val items: List<DramaCard>, val next: StudioCursor? = null)
+
 /** A detail-local search, independent of the user's search results and the related-works shelf. */
 internal class StudioCatalog(
     detail: DramaDetail, card: DramaCard, val version: Int,
-    private val search: suspend (String, Int) -> DramaPage,
+    private val titleSearch: suspend (String, Int) -> DramaPage,
+    private val studioSearch: suspend (String, StudioCursor) -> StudioPage,
 ) {
     val seriesId = detail.id
     private val title = detail.title.ifBlank { card.title }.trim()
@@ -39,16 +43,17 @@ internal class StudioCatalog(
         private set
     var failed by mutableStateOf(false)
         private set
-    var hasMore by mutableStateOf(true)
+    var noNewWorks by mutableStateOf(false)
         private set
-    private var offset = 0
+    private var cursor by mutableStateOf<StudioCursor?>(StudioCursor())
+    val hasMore get() = cursor != null
 
     suspend fun resolveName() {
         if (checkedName) return
         checkedName = true
         try {
             // A title alone cannot identify a production. Remakes can have the same name.
-            name = search(title, 0).items.firstOrNull { it.id == seriesId && it.studio.isNotBlank() }?.studio.orEmpty().trim()
+            name = titleSearch(title, 0).items.firstOrNull { it.id == seriesId && it.studio.isNotBlank() }?.studio.orEmpty().trim()
         } catch (cancelled: CancellationException) {
             checkedName = false
             throw cancelled
@@ -61,12 +66,22 @@ internal class StudioCatalog(
         if (loading || name.isBlank() || !hasMore) return
         loading = true
         failed = false
+        noNewWorks = false
         try {
-            val page = search(name, offset)
-            val matches = page.items.filter { it.id.isNotBlank() && it.id != seriesId && it.studio.trim() == name }
-            works = (works + matches).distinctBy(DramaCard::id)
-            hasMore = page.hasMore && page.nextOffset > offset
-            offset = page.nextOffset
+            // Mixed search may return only other studios, the current series or already shown IDs.
+            // Stop on the first useful batch, and bound the work when matches are sparse.
+            val seen = works.mapTo(mutableSetOf(seriesId), DramaCard::id)
+            repeat(3) {
+                val current = cursor ?: return
+                val page = studioSearch(name, current)
+                cursor = page.next?.takeIf { it.offset > current.offset }
+                val matches = page.items.filter { it.id.isNotBlank() && it.studio.trim() == name && seen.add(it.id) }
+                if (matches.isNotEmpty()) {
+                    works = works + matches
+                    return
+                }
+            }
+            noNewWorks = hasMore
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -77,7 +92,7 @@ internal class StudioCatalog(
     }
 
     suspend fun loadFirstPage() {
-        if (offset == 0 && !failed) loadMore()
+        if (works.isEmpty() && !failed && !noNewWorks) loadMore()
     }
 }
 
@@ -138,8 +153,13 @@ private fun StudioWorks(studio: StudioCatalog, onOpen: (DramaCard) -> Unit) {
         }
         item {
             when {
-                studio.loading -> Text("正在加载…", color = Muted, fontSize = 13.sp)
-                studio.hasMore -> Text(if (studio.failed) "加载失败，点此重试" else "加载更多作品",
+                studio.loading -> Text("正在查找同制作方作品…", color = Muted, fontSize = 13.sp)
+                studio.hasMore -> Text(
+                    text = when {
+                        studio.failed -> "加载失败，点此重试"
+                        studio.noNewWorks -> "暂未找到新作品，继续查找"
+                        else -> "加载更多作品"
+                    },
                     color = AccentInk, fontSize = 13.sp, fontWeight = FontWeight.Medium,
                     modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(SoftOrange)
                         .clickable(role = Role.Button) { scope.launch { studio.loadMore() } }

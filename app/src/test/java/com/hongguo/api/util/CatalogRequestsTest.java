@@ -111,6 +111,43 @@ public class CatalogRequestsTest {
         assertTrue(Client.search("无结果测试", 20).isEmpty());
     }
 
+    @Test public void singleSearchBatchReturnsShortPagesAndPreservesTheProviderCursor() throws Exception {
+        AtomicInteger calls = new AtomicInteger();
+        Http.transportForTest = request -> {
+            URI uri = URI.create(request.url);
+            assertEquals("/reading/bookapi/search/tab/v", uri.getPath());
+            if (calls.incrementAndGet() == 1) {
+                assertTrue(uri.getQuery().contains("offset=0"));
+                return json("""
+                        {"code":0,"search_tabs":[{"has_more":true,"next_offset":7,"passback":"page-a",
+                          "search_id":"session-a","data":[{"book_id":"11","video_data":{"episode_cnt":10,
+                          "copyright":"希光传媒"}},{"book_id":"12"}]}]}
+                        """);
+            }
+            assertTrue(uri.getQuery().contains("offset=7"));
+            assertTrue(uri.getQuery().contains("passback=page-a"));
+            assertTrue(uri.getQuery().contains("search_id=session-a"));
+            return json("""
+                    {"code":0,"search_tabs":[{"has_more":true,"next_offset":7,
+                      "data":[{"book_id":"13","video_data":{"episode_cnt":10}}]}]}
+                    """);
+        };
+        Client.SearchBatch first = Client.searchBatch("希光传媒", 0, "", "");
+        assertEquals(1, calls.get());
+        assertEquals(1, first.items.size());
+        assertEquals("希光传媒", first.items.get(0).get("copyright"));
+        assertTrue(first.hasMore);
+        Client.SearchBatch second = Client.searchBatch("希光传媒", first.nextOffset, first.passback, first.searchId);
+        assertEquals(2, calls.get());
+        assertFalse(second.hasMore);
+        assertEquals("13", second.items.get(0).get("series_id"));
+
+        // Ordinary search still accumulates both batches without consuming the detail cursor.
+        calls.set(0);
+        assertEquals(2, Client.search("希光传媒", 2).size());
+        assertEquals(2, calls.get());
+    }
+
     @Test public void creatorAlbumUsesItsOwnDetailAndRetainsGoodCacheOnPartialRefresh() throws Exception {
         AtomicInteger calls = new AtomicInteger();
         Http.transportForTest = request -> {

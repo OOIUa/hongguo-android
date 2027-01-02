@@ -175,7 +175,17 @@ class DramaRepository {
 
     suspend fun search(query: String, offset: Int): DramaPage = runInterruptible(Dispatchers.IO) {
         val page = Client.searchPage(query, 20, offset)
-        val cards = page.items.mapNotNull { raw ->
+        DramaPage(searchCards(page.items), page.hasMore, page.nextSkip)
+    }
+
+    internal suspend fun studioPage(query: String, cursor: StudioCursor): StudioPage = runInterruptible(Dispatchers.IO) {
+        val batch = Client.searchBatch(query, cursor.offset, cursor.passback, cursor.searchId)
+        val next = if (batch.hasMore) StudioCursor(batch.nextOffset, batch.passback, batch.searchId) else null
+        StudioPage(searchCards(batch.items), next)
+    }
+
+    private fun searchCards(items: List<*>): List<DramaCard> =
+        items.mapNotNull { raw ->
             val item = Json.optObj(raw) ?: return@mapNotNull null
             val id = Json.optStr(item["series_id"], "")
             if (id.isBlank()) return@mapNotNull null
@@ -188,8 +198,6 @@ class DramaRepository {
                 studio = Json.optStr(item["copyright"], "").trim(),
             )
         }
-        DramaPage(cards, page.hasMore, page.nextSkip)
-    }
 
     private val publicHttp by lazy { OkHttpClient.Builder().callTimeout(25, TimeUnit.SECONDS)
         .retryOnConnectionFailure(false).followRedirects(false).followSslRedirects(false).build() }

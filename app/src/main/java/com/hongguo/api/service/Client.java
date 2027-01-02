@@ -628,6 +628,44 @@ public final class Client {
         return appSearchPage(keyword, limit, skipN);
     }
 
+    /** One provider response. Studio results can be shown before a full search page has accumulated. */
+    public static final class SearchBatch {
+        public final List<Map<String, Object>> items = new ArrayList<>();
+        public final int nextOffset;
+        public final String passback, searchId;
+        public final boolean hasMore;
+
+        private SearchBatch(Map<String, Object> tab, int offset, String passback, String searchId) {
+            List<Object> data = Json.optArr(tab.get("data"));
+            for (Object cell : data) {
+                Map<String, Object> item = parseSearchCell(cell);
+                if (item != null) items.add(item);
+            }
+            nextOffset = Json.optInt(tab.get("next_offset"), offset + data.size());
+            String nextPassback = str(tab, "passback"), nextSearchId = str(tab, "search_id");
+            this.passback = nextPassback.isEmpty() ? passback : nextPassback;
+            this.searchId = nextSearchId.isEmpty() ? searchId : nextSearchId;
+            hasMore = Json.optBool(tab.get("has_more"), false) && !data.isEmpty() && nextOffset > offset;
+        }
+    }
+
+    public static SearchBatch searchBatch(String query, int offset, String passback, String searchId) throws Exception {
+        if (query.trim().isEmpty() || query.length() > 200) throw new IllegalArgumentException("搜索词无效");
+        Map<String, Object> q = Json.obj();
+        q.put("query", query);
+        q.put("tab_name", "feed");
+        q.put("search_source", "1");
+        q.put("offset", String.valueOf(offset));
+        q.put("count", "10");
+        q.put("use_correct", "true");
+        if (!passback.isEmpty()) q.put("passback", passback);
+        if (!searchId.isEmpty()) q.put("search_id", searchId);
+        Map<String, Object> response = api("GET", "/reading/bookapi/search/tab/v", null, q, 1, true);
+        List<Object> tabs = Json.optArr(response.get("search_tabs"));
+        Map<String, Object> tab = tabs.isEmpty() ? null : Json.optObj(tabs.get(0));
+        return new SearchBatch(tab == null ? Json.obj() : tab, offset, passback, searchId);
+    }
+
     private static Page appSearchPage(String query, int limit, int skipN) throws Exception {
         // App cursor accumulator; every page preserves upstream passback/search_id.
         // 游标状态可复用：同一关键词的续页从头重抓上游，靠这里的缓存兜住重复请求
@@ -675,49 +713,22 @@ public final class Client {
             if (Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException("请求已取消");
             if (results.size() >= want) break;
             if (page > 0 && !hasMore) break;
-            Map<String, Object> q = Json.obj();
-            q.put("query", query);
-            q.put("tab_name", "feed");
-            q.put("search_source", "1");
-            q.put("offset", String.valueOf(offset));
-            q.put("count", "10");
-            q.put("use_correct", "true");
-            if (!passback.isEmpty()) q.put("passback", passback);
-            if (!searchId.isEmpty()) q.put("search_id", searchId);
-
-            Map<String, Object> j;
+            SearchBatch batch;
             try {
-                j = api("GET", "/reading/bookapi/search/tab/v", null, q, 1, true);
+                batch = searchBatch(query, offset, passback, searchId);
             } catch (Exception e) {
                 // 翻页中途失败：保留已累积的部分，交由调用方判断 has_more，
                 // 不能把整个请求判死，否则续页永远无结果
                 if (results.isEmpty()) throw e;
                 break;
             }
-            List<Object> tabs = Json.optArr(j.get("search_tabs"));
-            if (tabs.isEmpty()) { hasMore = false; break; }
-            Map<String, Object> tab = Json.optObj(tabs.get(0));
-            if (tab == null) { hasMore = false; break; }
-            List<Object> data = Json.optArr(tab.get("data"));
-            for (Object cell : data) {
-                Map<String, Object> item = parseSearchCell(cell);
-                if (item == null) continue;
-                String isid = str(item, "series_id");
-                if (seen.contains(isid)) continue;
-                seen.add(isid);
-                results.add(item);
+            for (Map<String, Object> item : batch.items) {
+                if (seen.add(str(item, "series_id"))) results.add(item);
             }
-            // 游标先落定，供下一页使用
-            int adv = tab.get("next_offset") != null
-                    ? Json.optInt(tab.get("next_offset"), offset + data.size())
-                    : offset + data.size();
-            String pb = str(tab, "passback");
-            if (!pb.isEmpty()) passback = pb;
-            String sid = str(tab, "search_id");
-            if (!sid.isEmpty()) searchId = sid;
-            hasMore = Json.optBool(tab.get("has_more"), false) && data.size() > 0;
-            if (adv <= offset) hasMore = false;   // 游标原地不动 => 无后续
-            offset = adv;
+            offset = batch.nextOffset;
+            passback = batch.passback;
+            searchId = batch.searchId;
+            hasMore = batch.hasMore;
         }
 
         Safeguards.cacheSet(ckAll, new Object[]{

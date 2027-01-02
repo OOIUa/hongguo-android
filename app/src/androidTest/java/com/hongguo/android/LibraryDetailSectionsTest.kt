@@ -38,9 +38,9 @@ class LibraryDetailSectionsTest {
         val other = card.copy(id = "2", title = "剧二")
         var queries = 0
         var opened: DramaCard? = null
-        val catalog = StudioCatalog(detail, card, 1) { _, _ ->
+        val catalog = StudioCatalog(detail, card, 1, { _, _ -> throw AssertionError() }) { _, _ ->
             queries++
-            DramaPage(listOf(card, other), false, 20)
+            StudioPage(listOf(card, other))
         }
         compose.setContent {
             HongguoTheme(applyToWindow = false) { DetailStudioSection(detail.tags, catalog) { opened = it } }
@@ -58,5 +58,30 @@ class LibraryDetailSectionsTest {
         studio.performClick()
         compose.onNodeWithTag("detail_studio_work_2").assertIsDisplayed()
         compose.runOnIdle { assertEquals(1, queries) }
+    }
+
+    @Test fun studioContinuesPastSparseResultsAndRetriesWithoutDroppingPreviousCards() {
+        val detail = DramaDetail(card.id, card.title, "", "", emptyList())
+        val offsets = mutableListOf<Int>()
+        val catalog = StudioCatalog(detail, card, 1, { _, _ -> throw AssertionError() }) { _, cursor ->
+            offsets.add(cursor.offset)
+            when (offsets.size) {
+                1 -> StudioPage(listOf(card.copy(id = "2")), StudioCursor(10))
+                5 -> throw java.io.IOException("offline")
+                6 -> StudioPage(listOf(card.copy(id = "3")))
+                else -> StudioPage(listOf(card.copy(studio = "其他")), StudioCursor(cursor.offset + 10))
+            }
+        }
+        compose.setContent {
+            HongguoTheme(applyToWindow = false) { DetailStudioSection(emptyList(), catalog) {} }
+        }
+        compose.onNodeWithTag("detail_studio").performClick()
+        compose.onNodeWithText("加载更多作品").performScrollTo().performClick()
+        compose.onNodeWithText("暂未找到新作品，继续查找").performScrollTo().performClick()
+        compose.onNodeWithText("加载失败，点此重试").performScrollTo().performClick()
+        compose.onNodeWithTag("detail_studio_work_2").assertIsDisplayed()
+        compose.onNodeWithTag("detail_studio_work_3").assertIsDisplayed()
+        compose.onNodeWithTag("detail_studio_more").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(listOf(0, 10, 20, 30, 40, 40), offsets) }
     }
 }

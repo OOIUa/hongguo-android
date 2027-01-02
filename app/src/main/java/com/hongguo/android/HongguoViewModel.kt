@@ -1881,7 +1881,7 @@ class HongguoViewModel internal constructor(application: Application, castTransp
     /** Keep this detail's lookup and pages across layout changes without touching normal search history. */
     internal fun studioFor(detail: DramaDetail, card: DramaCard): StudioCatalog {
         studioCatalog?.takeIf { it.version == detailVersion && it.seriesId == detail.id }?.let { return it }
-        return StudioCatalog(detail, card, detailVersion, repository::search).also { studioCatalog = it }
+        return StudioCatalog(detail, card, detailVersion, repository::search, repository::studioPage).also { studioCatalog = it }
     }
 
     internal suspend fun preloadReviewSummary(seriesId: String) {
