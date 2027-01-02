@@ -78,6 +78,17 @@ import com.hongguo.account.AccountViewModel
 
 @Composable
 internal fun CardsHome(state: HongguoUiState, model: HongguoViewModel) {
+    val tabs = rememberTabIndicator()
+    val indicator = Modifier.slidingIndicator(tabs, state.homeFeed, Orange, width = 16.dp)
+    Box(Modifier.fillMaxSize().homeFeedSwipe(current = state.homeFeed, onSwitch = model::selectHomeFeed)) {
+        HomeChannelContent(state) {
+            CardsHomeGrid(state, model) { CardsHomeChannels(state, model, tabs, indicator) }
+        }
+    }
+}
+
+@Composable
+private fun CardsHomeGrid(state: HongguoUiState, model: HongguoViewModel, tabs: @Composable () -> Unit) {
     val items = state.home.items
     val ranked = items.take(5)
     val rest = if (items.size > 5) items.drop(5) else emptyList()
@@ -109,7 +120,7 @@ internal fun CardsHome(state: HongguoUiState, model: HongguoViewModel) {
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalItemSpacing = 8.dp) {
             if (!wide) {
                 item(span = StaggeredGridItemSpan.FullLine) { CardsHomeSearch(ranked.firstOrNull(), model) }
-                item(span = StaggeredGridItemSpan.FullLine) { CardsHomeChannels(state, model) }
+                item(span = StaggeredGridItemSpan.FullLine) { tabs() }
                 state.history.firstOrNull()?.let { entry ->
                     item(span = StaggeredGridItemSpan.FullLine) { CardsHomeContinue(entry, model) }
                 }
@@ -139,27 +150,20 @@ internal fun CardsHome(state: HongguoUiState, model: HongguoViewModel) {
             }
         }
     }
-    Box(
-        Modifier.fillMaxSize().homeFeedSwipe(
-            current = state.homeFeed,
-            onSwitch = model::selectHomeFeed,
-        ),
-    ) {
-        if (wide) {
-            WarmTwoPane(
-                left = {
-                    Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        CardsHomeSearch(ranked.firstOrNull(), model)
-                        CardsHomeChannels(state, model)
-                        state.history.firstOrNull()?.let { entry -> CardsHomeContinue(entry, model) }
-                        if (ranked.isNotEmpty()) CardsHomeRanking(state, ranked, model, rankPositions)
-                    }
-                },
-                right = { feed() },
-            )
-        } else {
-            feed()
-        }
+    if (wide) {
+        WarmTwoPane(
+            left = {
+                Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CardsHomeSearch(ranked.firstOrNull(), model)
+                    tabs()
+                    state.history.firstOrNull()?.let { entry -> CardsHomeContinue(entry, model) }
+                    if (ranked.isNotEmpty()) CardsHomeRanking(state, ranked, model, rankPositions)
+                }
+            },
+            right = { feed() },
+        )
+    } else {
+        feed()
     }
 }
 
@@ -181,11 +185,10 @@ private fun CardsHomeSearch(ranked: DramaCard?, model: HongguoViewModel) {
 }
 
 @Composable
-private fun CardsHomeChannels(state: HongguoUiState, model: HongguoViewModel) {
-    val tabs = rememberTabIndicator()
+private fun CardsHomeChannels(state: HongguoUiState, model: HongguoViewModel, tabs: TabIndicatorState, indicator: Modifier) {
     // 推荐 is the default and sits last, so the row opens scrolled to its end.
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState(Int.MAX_VALUE)).padding(horizontal = 4.dp)
-        .slidingIndicator(tabs, state.homeFeed, Orange, width = 16.dp),
+        .then(indicator),
         horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.Bottom) {
         HomeFeedOrder.forEach { feed ->
             val selected = state.homeFeed == feed

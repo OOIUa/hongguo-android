@@ -1,5 +1,7 @@
 package com.hongguo.android
 
+import com.hongguo.account.protocol.GuessBatch
+import com.hongguo.account.protocol.GuessCursor
 import com.hongguo.account.protocol.RankBoard
 import com.hongguo.account.protocol.RankEntry
 import com.hongguo.account.protocol.RelatedWork
@@ -237,7 +239,12 @@ data class HongguoUiState(
 internal fun HongguoUiState.libraryResumeFor(cardId: String): LibraryEntry? =
     history.firstOrNull { it.card.id == cardId } ?: favorites.firstOrNull { it.card.id == cardId }
 
-class HongguoViewModel internal constructor(application: Application, castTransport: CastTransport?) : AndroidViewModel(application) {
+class HongguoViewModel internal constructor(
+    application: Application,
+    castTransport: CastTransport?,
+    private val fetchRecommendations: suspend (String?, GuessCursor) -> GuessBatch =
+        (application as HongguoApplication).accountRepository::recommendations,
+) : AndroidViewModel(application) {
     constructor(application: Application) : this(application, null)
 
     private val repository = DramaRepository()
@@ -333,13 +340,17 @@ class HongguoViewModel internal constructor(application: Application, castTransp
     private var resumePreparationOnForeground = false
     private var bufferReadyForPrefetch = false
     private var prefetchAttemptedFor = -1L
-    private var homeJob: Job? = null
+    // Each channel keeps its own list and in-flight page until refresh or an account change.
+    private class HomeRequest(val feed: HomeFeed, var page: FeedState) {
+        var job: Job? = null
+    }
+    private val homeRequests = mutableMapOf<HomeFeed, HomeRequest>()
+    private var homeOwner = accounts.ownerKey
     private var lastViewedHomeCardId: String? = null
     private var guessPager: GuessFeedPager? = null
     private val historyDirectory = application.filesDir.resolve("recommendations")
     private val recommendationHistory = RecommendationHistory(historyDirectory)
-    private val channelPager = HomeChannelPager(historyDirectory, accounts::recommendations)
-    private var channelOwner: String? = null
+    private val channelPager = HomeChannelPager(historyDirectory, fetchRecommendations)
     private val loadedRecommendationOwners = mutableSetOf<String>()
     private var relatedJob: Job? = null
     private var seasonJob: Job? = null
@@ -377,7 +388,6 @@ class HongguoViewModel internal constructor(application: Application, castTransp
     @Volatile private var mediaVersion = 0
     private var requestCounter = 0L
     private fun nextRequestId(): Long = ++requestCounter
-    private var homeVersion = 0
     private var categoryVersion = 0
     private var filtersVersion = 0
     private var searchOrigin = AppTab.HOME
@@ -571,29 +581,24 @@ class HongguoViewModel internal constructor(application: Application, castTransp
             }
         }
         viewModelScope.launch {
-            // Changing owner also changes which recent IDs the home channel can use.
             accounts.state.map { accounts.ownerKey }.distinctUntilChanged().collect { owner ->
-                val feed = state.value.homeFeed
-                val pager = guessPager
-                if (feed == HomeFeed.GUESS && pager != null && pager.owner != owner ||
-                    channelPager.supports(feed) && channelOwner != owner) refreshHome()
+                if (owner != homeOwner) requestHome(append = false, readStartupCard = true)
             }
         }
         requestHome(append = false, readStartupCard = true)
     }
 
     /** Profile data may already be on disk while the recommendation owner is still unverified. */
-    private suspend fun awaitRecommendationAccount() {
+    private suspend fun awaitRecommendationAccount(request: HomeRequest) {
         if (accounts.state.value.sessionStatus != AccountSessionStatus.RESTORING) return
         val settled = withTimeoutOrNull(4_000L) {
             accounts.state.first { it.sessionStatus != AccountSessionStatus.RESTORING }
         }
         if (settled != null) return
-        // Leave the page usable on slow or failed restoration. A late result resumes this request;
-        // retrying, switching feeds or clearing the ViewModel cancels this wait.
-        mutableState.update { it.copy(home = FeedState(loaded = true, error = "账号恢复时间较长，正在等待验证")) }
+        // A late result resumes only this channel. A retry supersedes its waiting request.
+        publishHome(request, FeedState(loaded = true, error = "账号恢复时间较长，正在等待验证"))
         accounts.state.first { it.sessionStatus != AccountSessionStatus.RESTORING }
-        mutableState.update { it.copy(home = FeedState(loading = true)) }
+        publishHome(request, FeedState(loading = true))
     }
 
     internal fun activeSingleColumn(feed: HomeFeed): Boolean =
@@ -626,12 +631,15 @@ class HongguoViewModel internal constructor(application: Application, castTransp
     }
 
     internal fun onHomeCardViewed(cardId: String) {
+        val current = state.value
+        val owner = homeOwner
+        if (current.homeFeed != HomeFeed.GUESS || owner != accounts.ownerKey) return
         if (cardId.isBlank() || cardId == lastViewedHomeCardId) return
+        val items = current.home.items
+        if (items.none { it.id == cardId }) return
         lastViewedHomeCardId = cardId
-        if (state.value.homeFeed != HomeFeed.GUESS) return
-        val items = state.value.home.items
         if (items.size <= 1) return
-        persistUnviewedHomeCache(accounts.ownerKey, items)
+        persistUnviewedHomeCache(owner, items)
     }
 
     private fun persistUnviewedHomeCache(owner: String?, items: List<DramaCard>) {
@@ -726,9 +734,20 @@ class HongguoViewModel internal constructor(application: Application, castTransp
     }
 
     fun selectHomeFeed(feed: HomeFeed) {
-        if (state.value.homeFeed == feed && (state.value.home.loaded || state.value.home.loading)) return
-        mutableState.update { it.copy(homeFeed = feed, home = FeedState()) }
-        refreshHome()
+        val current = state.value
+        val sameOwner = homeOwner == accounts.ownerKey
+        if (sameOwner && current.homeFeed == feed && (current.home.loaded || current.home.loading)) return
+        val saved = homeRequests[feed]?.takeIf {
+            sameOwner && (it.page.items.isNotEmpty() || it.job?.isActive == true)
+        }
+        mutableState.update { it.copy(homeFeed = feed, home = saved?.page ?: FeedState()) }
+        if (saved == null) refreshHome() else recommendationPreloads.clear()
+    }
+
+    private fun publishHome(request: HomeRequest, page: FeedState) {
+        if (homeRequests[request.feed] !== request || homeOwner != accounts.ownerKey) return
+        request.page = page
+        mutableState.update { if (it.homeFeed == request.feed) it.copy(home = page) else it }
     }
 
     fun refreshHome() = requestHome(false)
@@ -740,59 +759,62 @@ class HongguoViewModel internal constructor(application: Application, castTransp
     }
 
     private fun requestHome(append: Boolean, retry: Boolean = false, readStartupCard: Boolean = false) {
-        val current = state.value
-        val guess = current.homeFeed == HomeFeed.GUESS
-        val channel = channelPager.supports(current.homeFeed)
-        if (append && (current.home.loading || current.home.loadingMore || !current.home.hasMore)) return
-        val ownerAtRequest = if (guess || channel) accounts.ownerKey else null
-        val samePager = guessPager?.let { it.owner == ownerAtRequest } == true
-        val continuing = append && (!guess || samePager) && (!channel || channelOwner == ownerAtRequest)
+        val owner = accounts.ownerKey
+        val ownerChanged = homeOwner != owner
+        if (ownerChanged) {
+            homeOwner = owner
+            homeRequests.values.forEach { it.job?.cancel() }
+            homeRequests.clear()
+            guessPager = null
+            channelPager.clear()
+            lastViewedHomeCardId = null
+            clearRecommendationPreloads(includeSelected = true)
+        }
+        val feed = state.value.homeFeed
+        val current = homeRequests[feed]?.page ?: FeedState()
+        val guess = feed == HomeFeed.GUESS
+        val channel = channelPager.supports(feed)
+        val continuing = append && !ownerChanged
+        if (continuing && (current.loading || current.loadingMore || !current.hasMore)) return
         // A refresh replaces its pager. Keep the visible cards (never its old offset) only for
         // the same channel and owner until the replacement first page contains something.
-        val retained = if (channel && !continuing && channelOwner == ownerAtRequest) current.home.items else emptyList()
-        if (channel) channelOwner = ownerAtRequest
-        if (!continuing) clearRecommendationPreloads(includeSelected = true)
+        val retained = if (channel && !continuing) current.items else emptyList()
+        if (!continuing) {
+            recommendationPreloads.clear()
+            current.items.forEach { recentFeedPreviews.forget(it.id) }
+        }
         // A failed first page can leave a playable cached card. Keep it visible through a retry.
-        val keepFirst = retry && guess && samePager && current.home.items.isNotEmpty() && !current.home.hasMore
-        val previous = if (continuing || keepFirst) current.home else FeedState()
-        val retryEmpty = retry && current.home.items.isEmpty()
-        val version = ++homeVersion
-        homeJob?.cancel()
-        mutableState.update { it.copy(home = previous.copy(items = retained.ifEmpty { previous.items },
-            loading = !continuing, loadingMore = continuing, error = null)) }
-        homeJob = viewModelScope.launch {
-            var owner = ownerAtRequest
+        val keepFirst = retry && guess && current.items.isNotEmpty() && !current.hasMore
+        val previous = if (continuing || keepFirst) current else FeedState()
+        val retryEmpty = retry && current.items.isEmpty()
+        val request = HomeRequest(feed, previous.copy(items = retained.ifEmpty { previous.items },
+            loading = !continuing, loadingMore = continuing, error = null))
+        homeRequests.put(feed, request)?.job?.cancel()
+        publishHome(request, request.page)
+        request.job = viewModelScope.launch {
             var firstCard = if (keepFirst) previous.items.first() else null
             val home = try {
                 if (guess || channel) {
-                    awaitRecommendationAccount()
-                    owner = accounts.ownerKey
-                    if (owner != ownerAtRequest && (previous.items.isNotEmpty() || retained.isNotEmpty())) {
-                        refreshHome()
-                        return@launch
-                    }
+                    awaitRecommendationAccount(request)
+                    if (owner != accounts.ownerKey) return@launch
                 }
                 val page = if (guess) {
                     if (readStartupCard) {
                         val historyKey = accounts.recommendationHistoryKey(owner)
                         firstCard = withContext(Dispatchers.IO) { recommendationHistory.recentHomeCards(historyKey).firstOrNull() }
-                        if (owner != accounts.ownerKey) {
-                            requestHome(append = false, readStartupCard = true)
-                            return@launch
-                        }
+                        if (owner != accounts.ownerKey) return@launch
                         firstCard?.let { card ->
                             // The first network page owns pagination. The cached card is already playable.
-                            mutableState.update { it.copy(home = FeedState(items = listOf(card), loading = true)) }
+                            publishHome(request, FeedState(items = listOf(card), loading = true))
                         }
                     }
                     guessPage(continuing, owner, retryEmpty)
                 } else if (channel) {
-                    channelOwner = owner
-                    channelPager.page(current.homeFeed, accounts.recommendationHistoryKey(owner), previous, owner, retryEmpty = retry) {
+                    channelPager.page(feed, accounts.recommendationHistoryKey(owner), previous, owner, retryEmpty = retry) {
                         accounts.ownerKey == owner
                     }
                 } else {
-                    repository.discover(current.homeFeed, previous.nextOffset, previous.items.map { it.id })
+                    repository.discover(feed, previous.nextOffset, previous.items.map { it.id })
                 }
                 val fresh = mergePage(previous, page, continuing)
                 firstCard?.let { card -> fresh.copy(items = listOf(card) + fresh.items.filterNot { it.id == card.id }) } ?: fresh
@@ -802,15 +824,12 @@ class HongguoViewModel internal constructor(application: Application, castTransp
                     loading = false, loadingMore = false, loaded = true,
                     error = readableFailure(error, if (guess) "加载推荐" else "加载首页"))
             }
-            if (version != homeVersion || !currentCoroutineContext().isActive) return@launch
-            if ((guess || channel) && owner != accounts.ownerKey) refreshHome()
-            else {
-                mutableState.update { it.copy(home = if (home.items.isEmpty() && retained.isNotEmpty()) {
-                    home.copy(items = retained, hasMore = false, error = home.error ?: "暂时没有新剧集，已保留当前内容")
-                } else home) }
-                if (guess && home.error == null && home.items.isNotEmpty()) {
-                    persistUnviewedHomeCache(owner, home.items)
-                }
+            if (!currentCoroutineContext().isActive || owner != accounts.ownerKey) return@launch
+            publishHome(request, if (home.items.isEmpty() && retained.isNotEmpty()) {
+                home.copy(items = retained, hasMore = false, error = home.error ?: "暂时没有新剧集，已保留当前内容")
+            } else home)
+            if (guess && home.error == null && home.items.isNotEmpty()) {
+                persistUnviewedHomeCache(owner, home.items)
             }
         }
     }
@@ -825,7 +844,7 @@ class HongguoViewModel internal constructor(application: Application, castTransp
                 val activeCheckpoint = previous?.takeIf { it.owner == owner }?.activeCheckpoint()
                 GuessFeedPager(
                     owner = owner,
-                    fetch = accounts::recommendations,
+                    fetch = fetchRecommendations,
                     previous = previous,
                     history = recommendationHistory,
                     historyKey = historyKey,
@@ -1114,18 +1133,20 @@ class HongguoViewModel internal constructor(application: Application, castTransp
 
     internal fun rememberRecentFeedPreview(
         card: DramaCard, ownerId: String?, quality: String, detail: DramaDetail?, video: PreparedVideo,
-        positionMs: Long, resumeAtStart: LibraryEntry?, feedKey: String, switchedCard: Boolean,
+        positionMs: Long, resumeAtStart: LibraryEntry?, feed: HomeFeed, feedKey: String, switchedCard: Boolean,
     ) {
         val current = state.value
+        // Disposal can run after the next channel has already replaced the visible page.
+        val source = homeRequests[feed]?.page ?: return
         if (current.themeStyle != AppThemeStyle.IMMERSIVE || current.playerOpen ||
             current.historyOwnerId != ownerId || accounts.state.value.profile?.id != ownerId ||
-            current.playbackQuality != quality || current.home.items.firstOrNull()?.id != feedKey ||
-            current.home.items.none { it.id == card.id }) return
-        // The full player owns its own handoff. Only a swipe within recommendations keeps a media source.
+            homeOwner != accounts.ownerKey || current.playbackQuality != quality ||
+            source.items.firstOrNull()?.id != feedKey || source.items.none { it.id == card.id }) return
+        // The full player owns its own handoff. Channel switches can use the same bounded preview cache as swipes.
         val keepMedia = when {
             current.tab != AppTab.HOME -> false
             current.selectedCard != null && current.playerReturnsToDetail -> false
-            current.selectedCard == null && switchedCard && current.homeFeed == HomeFeed.GUESS -> true
+            current.selectedCard == null && (feed != current.homeFeed || (switchedCard && feed == HomeFeed.GUESS)) -> true
             else -> return
         }
         recentFeedPreviews.remember(card, ownerId, quality, detail, video, positionMs, resumeAtStart, keepMedia)
@@ -2629,7 +2650,7 @@ class HongguoViewModel internal constructor(application: Application, castTransp
         flushPendingPlaybackPosition()
         cancelSearch()
         cancelDetailAndMedia()
-        homeJob?.cancel()
+        homeRequests.values.forEach { it.job?.cancel() }
         categoryJob?.cancel()
         filtersJob?.cancel()
         super.onCleared()

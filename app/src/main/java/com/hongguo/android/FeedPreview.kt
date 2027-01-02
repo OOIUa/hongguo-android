@@ -100,7 +100,7 @@ private class FeedPreviewOwner {
 @Composable
 internal fun rememberFeedPreview(
     card: DramaCard?, enabled: Boolean, ownerId: String?, quality: String, defaultMuted: Boolean,
-    model: HongguoViewModel, feedKey: String,
+    model: HongguoViewModel, feed: HomeFeed, feedKey: String,
     isPageSettled: () -> Boolean,
 ): FeedPreviewUi {
     val context = LocalContext.current
@@ -354,7 +354,7 @@ internal fun rememberFeedPreview(
                         rendered && media.player.playerError == null && !media.slot.handle.failed) {
                         val positionMs = media.player.currentPosition.coerceAtLeast(0L)
                         model.rememberRecentFeedPreview(card, ownerId, quality, detail, media.slot.video, positionMs,
-                            historyAtStart, feedKey, switchedCard = visibleKey != null && visibleKey != key)
+                            historyAtStart, feed, feedKey, switchedCard = visibleKey != null && visibleKey != key)
                     }
                 } finally {
                     model.immersivePlayback.releaseMedia(media)

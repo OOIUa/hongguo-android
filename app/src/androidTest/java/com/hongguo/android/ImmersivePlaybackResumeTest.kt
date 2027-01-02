@@ -33,6 +33,7 @@ import com.hongguo.api.core.Safeguards
 import com.hongguo.api.util.Config
 import java.io.File
 import java.nio.file.Files
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -71,7 +72,8 @@ class ImmersivePlaybackResumeTest {
         val video = cache.resolve("${card.firstEpisodeVid}_best.resolution.play.mp4")
         // Keep the process-wide download manager on the normal application directory.
         OfflineDownloadManager.get(target)
-        val model = compose.runOnIdle { HongguoViewModel(app) }
+        // Keep both pages pending so only the cached recommendation can play.
+        val model = compose.runOnIdle { HongguoViewModel(app, null) { _, _ -> awaitCancellation() } }
         val account = AccountViewModel(app)
         try {
             writeDownloadFixtureMp4(video, videoFrames = 180)
@@ -91,6 +93,16 @@ class ImmersivePlaybackResumeTest {
             }
             val preview = awaitPlayingSurface { model.immersivePlayback.hasSurfaceFor(id) }.player
             val before = seek(preview, 10_000L)
+            compose.runOnIdle { model.selectHomeFeed(HomeFeed.COMIC) }
+            compose.onNodeWithTag("immersive_feed").assertDoesNotExist()
+            compose.runOnIdle {
+                assertTrue(model.recentFeedPreviews.contains(card, null, "", null))
+                model.selectHomeFeed(HomeFeed.GUESS)
+            }
+            val restored = awaitPlayingSurface { model.immersivePlayback.hasSurfaceFor(id) }.player
+            compose.runOnIdle {
+                assertTrue("Preview restarted after switching channels", restored.currentPosition >= before - 400L)
+            }
             compose.runOnIdle { model.selectTab(AppTab.MINE) }
             compose.onNodeWithTag("immersive_home").assertDoesNotExist()
             compose.runOnIdle {

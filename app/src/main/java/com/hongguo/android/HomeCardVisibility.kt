@@ -5,7 +5,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -16,6 +18,22 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 
 internal val LocalHomeRatings = staticCompositionLocalOf<Map<String, Double>> { emptyMap() }
+
+/** Keep only saveable UI state for inactive channels, never a composition or its player.
+ * A replacement first card starts a new list, while pagination leaves the position intact. */
+@Composable
+internal fun HomeChannelContent(
+    state: HongguoUiState,
+    owner: String? = state.historyOwnerId,
+    content: @Composable () -> Unit,
+) {
+    key(owner) {
+        val channels = rememberSaveableStateHolder()
+        channels.SaveableStateProvider(state.homeFeed.name) {
+            key(state.home.items.firstOrNull()?.id) { content() }
+        }
+    }
+}
 
 internal val HomeFeed.channelLabel: String
     get() = when (this) {

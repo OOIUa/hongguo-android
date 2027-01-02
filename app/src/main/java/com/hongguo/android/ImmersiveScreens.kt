@@ -194,9 +194,11 @@ internal fun ImmersiveHome(
                     Text("重新加载", color = Color.White)
                 }
             }
-            else -> {
-                // A saved page index belongs to the same recommendation list, including its first card.
-                val pager = key(state.homeFeed, items.first().id) { rememberPagerState(pageCount = { items.size }) }
+        }
+        // Keep the state holder mounted even while a newly selected channel has no cards yet.
+        HomeChannelContent(state) {
+            if (items.isNotEmpty()) {
+                val pager = rememberPagerState(pageCount = { items.size })
                 val home = state.home
                 val canLoadMore = previewEnabled && home.loaded && !home.loading && !home.loadingMore &&
                     home.hasMore && home.error == null
@@ -221,7 +223,7 @@ internal fun ImmersiveHome(
                 val feedKey = items.first().id
                 val preview = rememberFeedPreview(settledCard, previewEnabled, state.historyOwnerId, state.playbackQuality,
                     defaultMuted = state.playbackMuted, model = model,
-                    feedKey = feedKey) {
+                    feed = state.homeFeed, feedKey = feedKey) {
                     previewEnabled && commentsCardId == null && !pager.isScrollInProgress &&
                         items.getOrNull(pager.currentPage)?.id == settledCard?.id && model.state.value.homeFeed == state.homeFeed
                 }

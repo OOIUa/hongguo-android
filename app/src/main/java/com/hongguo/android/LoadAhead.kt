@@ -50,8 +50,11 @@ internal fun LoadAheadEffect(
     val currentEnabled by rememberUpdatedState(enabled)
     val currentLoad by rememberUpdatedState(onLoad)
     LaunchedEffect(Unit) {
-        snapshotFlow { currentEnabled && shouldLoadAhead(currentFeed, totalItems() - 1 - lastVisibleIndex()) }
-            .collect { if (it) currentLoad() }
+        snapshotFlow {
+            // A restored grid has no visible rows until its first layout. It isn't at the end.
+            val last = lastVisibleIndex()
+            currentEnabled && last >= 0 && shouldLoadAhead(currentFeed, totalItems() - 1 - last)
+        }.collect { if (it) currentLoad() }
     }
     CoverPreloadEffect(feed.items, lastVisibleIndex, totalItems)
 }

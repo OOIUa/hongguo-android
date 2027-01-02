@@ -63,6 +63,17 @@ import java.util.Locale
 
 @Composable
 internal fun HomeScreen(state: HongguoUiState, model: HongguoViewModel) {
+    val tabs = rememberTabIndicator()
+    val indicator = Modifier.slidingIndicator(tabs, state.homeFeed, Orange, width = 32.dp, height = 2.dp)
+    Box(Modifier.fillMaxSize().homeFeedSwipe(current = state.homeFeed, onSwitch = model::selectHomeFeed)) {
+        HomeChannelContent(state) {
+            HomeGrid(state, model) { HomeFeedTabs(state, model, tabs, indicator) }
+        }
+    }
+}
+
+@Composable
+private fun HomeGrid(state: HongguoUiState, model: HongguoViewModel, tabs: @Composable () -> Unit) {
     val portraitGrid = rememberLazyGridState()
     val landscapeGrid = rememberLazyGridState()
     val controlsGrid = rememberLazyGridState()
@@ -85,45 +96,36 @@ internal fun HomeScreen(state: HongguoUiState, model: HongguoViewModel) {
         if (grid.isScrollInProgress) null
         else nextRecommendationAfterVisible(state.home.items, grid.layoutInfo.visibleItemsInfo.map { it.key })
     }
-    Box(
-        Modifier.fillMaxSize().homeFeedSwipe(
-            current = state.homeFeed,
-            onSwitch = model::selectHomeFeed,
-        ),
-    ) {
-        CatalogGrid(
-            feed = state.home, grid = grid, controlsGrid = controlsGrid, loadingLabel = state.homeFeed.loadingLabel,
-            tagPrefix = "home", emptyTitle = "这一页暂时没有剧集", columns = warmColumns(),
-            emptyHint = "可以刷新，或切换上方内容类型。", onOpen = model::openDrama,
-            onRetry = model::retryHome, onMore = model::loadMoreHome, skipLeading = 1,
-            feedTabs = { HomeFeedTabs(state, model) },
-            header = {
-                item(key = "home_search", span = { GridItemSpan(maxLineSpan) }) {
-                    CatalogSearchEntry("搜索剧名，发现好故事", "home_search") { model.selectTab(AppTab.SEARCH) }
+    CatalogGrid(
+        feed = state.home, grid = grid, controlsGrid = controlsGrid, loadingLabel = state.homeFeed.loadingLabel,
+        tagPrefix = "home", emptyTitle = "这一页暂时没有剧集", columns = warmColumns(),
+        emptyHint = "可以刷新，或切换上方内容类型。", onOpen = model::openDrama,
+        onRetry = model::retryHome, onMore = model::loadMoreHome, skipLeading = 1,
+        feedTabs = tabs,
+        header = {
+            item(key = "home_search", span = { GridItemSpan(maxLineSpan) }) {
+                CatalogSearchEntry("搜索剧名，发现好故事", "home_search") { model.selectTab(AppTab.SEARCH) }
+            }
+            state.home.items.firstOrNull()?.let { featured ->
+                item(key = featured.id, span = { GridItemSpan(maxLineSpan) }) {
+                    WarmFeaturedBanner(featured, onOpen = { model.openDrama(featured) }, onPlay = { model.playDrama(featured) })
                 }
-                state.home.items.firstOrNull()?.let { featured ->
-                    item(key = featured.id, span = { GridItemSpan(maxLineSpan) }) {
-                        WarmFeaturedBanner(featured, onOpen = { model.openDrama(featured) }, onPlay = { model.playDrama(featured) })
-                    }
+            }
+            if (state.history.isNotEmpty()) {
+                item(key = "home_continue", span = { GridItemSpan(maxLineSpan) }) {
+                    WarmContinueRail(state.history, onOpen = model::openLibrary,
+                        onHistory = model::openPlayHistory)
                 }
-                if (state.history.isNotEmpty()) {
-                    item(key = "home_continue", span = { GridItemSpan(maxLineSpan) }) {
-                        WarmContinueRail(state.history, onOpen = model::openLibrary,
-                            onHistory = model::openPlayHistory)
-                    }
-                }
-            },
-        )
-    }
+            }
+        },
+    )
 }
 
 @Composable
-private fun HomeFeedTabs(state: HongguoUiState, model: HongguoViewModel) {
+private fun HomeFeedTabs(state: HongguoUiState, model: HongguoViewModel, tabs: TabIndicatorState, indicator: Modifier) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        val tabs = rememberTabIndicator()
         // 推荐 is the default and sits last, so the row opens scrolled to its end.
-        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState(Int.MAX_VALUE))
-            .slidingIndicator(tabs, state.homeFeed, Orange, width = 32.dp, height = 2.dp),
+        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState(Int.MAX_VALUE)).then(indicator),
             horizontalArrangement = Arrangement.spacedBy(22.dp)) {
             HomeFeedOrder.forEach { feed ->
                 val label = feed.channelLabel

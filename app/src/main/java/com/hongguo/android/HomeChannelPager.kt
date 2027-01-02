@@ -19,6 +19,8 @@ internal class HomeChannelPager(
 
     private val streams = mutableMapOf<HomeFeed, GuessFeedPager>()
 
+    fun clear() = streams.clear()
+
     fun supports(feed: HomeFeed) = feed in histories
     fun activeSingleColumn(feed: HomeFeed) = feed in streams
 
